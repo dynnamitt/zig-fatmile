@@ -6,7 +6,7 @@
 
 ![Hex terrain at dusk](screenshot.png)
 
-Zig 0.17 scaffold: [raylib-zig](https://github.com/raylib-zig/raylib-zig) for window + rendering,
+Zig 0.17 World: [raylib-zig](https://github.com/raylib-zig/raylib-zig) for window + rendering,
 [zflecs](https://github.com/zig-gamedev/zflecs) for ECS. Both come in as Zig packages pinned in `build.zig.zon`.
 
 ```sh
