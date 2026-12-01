@@ -65,7 +65,7 @@ pub fn build(allocator: std.mem.Allocator, chunk: Chunk, style: Style) error{Out
 /// One mesh of the seam tris whose key is in `mask`, back to back: gap
 /// quads and junctions only, no faces. Rebuild it when the mask changes (a
 /// neighbour loads or unloads), rather than keeping a mesh per group.
-/// @param chunk {Chunk} the carrier, whose seam tris these are.
+/// @param chunk {*const Chunk} the carrier, whose seam tris these are.
 /// @param mask {Chunk.SeamMask} bit `i` takes the tris keyed `chunk.groups()[i]`,
 ///   e.g. from `Chunk.drawnSeams`.
 /// @param style {Style} colours and light.
@@ -81,7 +81,7 @@ pub fn buildSeams(allocator: std.mem.Allocator, chunk: *const Chunk, mask: Chunk
         // A ring cell's quads share one key, so pairs stay whole.
         const nq = item.cell.n_quad_tris;
         if (nq > 0 and inMask(chunk, mask, item.keys[0])) w.run(item.tris[0..nq], 0, nq);
-        for (item.tris[nq..], item.keys[nq..], nq..) |_, k, j| {
+        for (item.keys[nq..], nq..) |k, j| {
             if (inMask(chunk, mask, k)) w.run(item.tris[j..][0..1], 0, 0);
         }
     }

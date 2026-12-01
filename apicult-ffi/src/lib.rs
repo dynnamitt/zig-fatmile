@@ -25,13 +25,9 @@ use hexx::Hex;
 const MAGIC: &[u8; 4] = b"HXCK";
 const VERSION: u32 = 4;
 const HEADER_LEN: usize = 40;
-#[cfg(test)]
 const CELL_LEN: usize = 16;
-#[cfg(test)]
 const RING_LEN: usize = 4;
-#[cfg(test)]
 const KEY_LEN: usize = 16;
-#[cfg(test)]
 const TRI_LEN: usize = 36;
 const HASH_AT: usize = 32;
 
@@ -167,7 +163,14 @@ pub fn chunk_bytes(world: World, coord: Hex, edits: &[AcEdit]) -> Result<Vec<u8>
     }
 
     let counts = [cells.len(), tris.len(), ring.len(), seam_tris.len()];
-    let mut out: Vec<u8> = [MAGIC.as_slice(), &VERSION.to_le_bytes()].concat();
+    let len = HEADER_LEN
+        + cells.len() * CELL_LEN
+        + tris.len() * TRI_LEN
+        + ring.len() * RING_LEN
+        + seam_tris.len() * (KEY_LEN + TRI_LEN);
+    let mut out = Vec::with_capacity(len);
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&VERSION.to_le_bytes());
     out.extend_from_slice(&coord.x.to_le_bytes());
     out.extend_from_slice(&coord.y.to_le_bytes());
     for n in counts {
@@ -192,6 +195,7 @@ pub fn chunk_bytes(world: World, coord: Hex, edits: &[AcEdit]) -> Result<Vec<u8>
         }
     }
     put_tris(&mut out, &seam_tris);
+    debug_assert_eq!(out.len(), len);
     let hash = fnv1a64(&out[HEADER_LEN..]);
     out[HASH_AT..][..8].copy_from_slice(&hash.to_le_bytes());
     Ok(out)

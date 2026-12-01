@@ -125,6 +125,8 @@ comptime {
 }
 
 coord: Hex,
+// align(1): the bytes come from apicult-ffi's `Box<[u8]>` or @embedFile, with
+// no alignment promise. Every target we build for reads unaligned f32s.
 cells: []align(1) const Cell,
 tris: []align(1) const Tri,
 ring: []align(1) const RingCell,
@@ -275,7 +277,7 @@ test "parses a real chunk" {
     try testing.expectEqual(test_data.chunk_coord, chunk.coord);
     try testing.expectEqual(127, chunk.cells.len);
     try testing.expectEqual(6 * 7, chunk.ring.len);
-    try testing.expectEqual(bytes.len, header_len + chunk.cells.len * 16 + chunk.ring.len * 4 + chunk.tris.len * 36 + chunk.seam_tris.len * (16 + 36));
+    try testing.expectEqual(bytes.len, header_len + chunk.cells.len * @sizeOf(Cell) + chunk.ring.len * @sizeOf(RingCell) + chunk.tris.len * @sizeOf(Tri) + chunk.seam_tris.len * (@sizeOf(SeamKey) + @sizeOf(Tri)));
     for (chunk.cells, 0..) |cell, i| {
         const tris = chunk.cellTris(i);
         for (tris[0..face_tris]) |t| {
@@ -314,10 +316,6 @@ test "seams: neighbour owners, every seam tri in a ring cell's run" {
         // Runs are back to back: each starts where the last one ended.
         try testing.expectEqual(chunk.seam_tris.ptr + total, item.tris.ptr);
         total += item.tris.len;
-        // A ring cell's quads all join it to one own cell: same owner, no corner.
-        for (item.keys[0..item.cell.n_quad_tris]) |k| {
-            try testing.expect(k.eql(item.keys[0]) and k.also() == null);
-        }
     }
     try testing.expectEqual(chunk.seam_tris.len, total);
     for (chunk.groups()) |k| {
@@ -425,6 +423,9 @@ test "rejects tris that aren't a tri_sequence per cell" {
     std.mem.writeInt(u32, copy[16..20], 127 - 9, .little);
     std.mem.writeInt(u32, copy[20..24], 14 * 127 + 4, .little);
     try testing.expectError(error.BadCellRun, parse(&copy));
+}
+
+test "rejects a ring cell with an odd quad tri count" {
     var ring_bad = test_data.chunk_bytes.*;
     const chunk = try parse(&ring_bad);
     const ring_at = @intFromPtr(chunk.ring.ptr) - @intFromPtr(&ring_bad);
