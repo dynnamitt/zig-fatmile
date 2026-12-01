@@ -178,6 +178,12 @@ fn load(s: *TerrainStream, coord: core.Hex) !void {
     s.stale = true;
 }
 
+/// Whether `dig` would lower `cell`: it's loaded and above `core.world.min_height`.
+pub fn canDig(s: *const TerrainStream, cell: core.Hex) bool {
+    const h = (s.terrain.faceRim(cell) orelse return false)[0].y;
+    return core.Edits.dug(h) != h;
+}
+
 /// Digs `cell`: stores it `core.Edits.dig_depth` lower (down to
 /// `core.world.min_height`) and rebuilds every loaded chunk whose layout
 /// holds it, 1 to 3 (apicult's consumer rule 3), each from noise plus its
@@ -188,10 +194,9 @@ fn load(s: *TerrainStream, coord: core.Hex) !void {
 /// @returns {?[6]core.Vec3} the cell's face rim before the dig, or null if
 ///   nothing was dug (not loaded, or already at `core.world.min_height`).
 pub fn dig(s: *TerrainStream, cell: core.Hex) error{OutOfMemory}!?[6]core.Vec3 {
-    const rim = s.terrain.faceRim(cell) orelse return null;
-    const lowered = core.Edits.dug(rim[0].y);
-    if (lowered == rim[0].y) return null;
-    try s.edits.set(cell, core.Edits.height, lowered);
+    if (!s.canDig(cell)) return null;
+    const rim = s.terrain.faceRim(cell).?;
+    try s.edits.set(cell, core.Edits.height, core.Edits.dug(rim[0].y));
     var buf: [3]core.Hex = undefined;
     for (s.edits.chunksHolding(cell, &buf)) |c| {
         const i = core.Hex.indexOf(s.loaded.items(.coord), c) orelse continue;
