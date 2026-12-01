@@ -11,10 +11,15 @@ const game = @import("game");
 const Vec3 = core.Vec3;
 
 comptime {
-    // No fog on chips: a burst starts within the shovel's reach and its
-    // chips land a few metres out, all well short of where the fog begins.
-    const flight = (core.DigBurst.out_speed + core.DigBurst.tube_speed + core.DigBurst.jitter_speed) * core.DigBurst.lifetime;
-    std.debug.assert(game.player.reach + game.player.walk_speed * core.DigBurst.lifetime + flight < core.sky.fog_start);
+    // No fog on chips: a burst's rim is within a hex size of a point in the
+    // shovel's reach, and no chip flies farther than its top launch speed
+    // (the jitter is per axis, so up to √3 of it) and its fall allow, all
+    // well short of where the fog begins, even after the player walks away.
+    const b = core.DigBurst;
+    const t = b.lifetime;
+    const speed = b.up_speed + b.out_speed + b.tube_speed + @sqrt(3.0) * b.jitter_speed;
+    const flight = speed * t + 0.5 * b.gravity * t * t;
+    std.debug.assert(game.player.reach + core.world.hex_size + game.player.walk_speed * t + flight < core.sky.fog_start);
 }
 
 /// Draws every live burst's chips at their age `alpha` of the way into the

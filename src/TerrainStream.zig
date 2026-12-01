@@ -196,7 +196,10 @@ pub fn dig(s: *TerrainStream, cell: core.Hex) error{OutOfMemory}!?[6]core.Vec3 {
     for (s.edits.chunksHolding(cell, &buf)) |c| {
         const i = core.Hex.indexOf(s.loaded.items(.coord), c) orelse continue;
         s.unload(i);
-        s.loadOrMarkBroken(c);
+        // Not `broken` on a failure: it loaded before, so leave it to
+        // `update`, which retries it (nearest first) and marks it broken
+        // only if that fails too.
+        s.load(c) catch |err| std.log.err("terrain chunk {d},{d}: {t}; reloading after the dig", .{ c.q, c.r, err });
     }
     return rim;
 }
