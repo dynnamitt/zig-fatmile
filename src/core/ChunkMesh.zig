@@ -81,7 +81,7 @@ pub fn buildSeams(allocator: std.mem.Allocator, chunk: *const Chunk, mask: Chunk
         // A ring cell's quads share one key, so pairs stay whole.
         const nq = item.cell.n_quad_tris;
         if (nq > 0 and inMask(chunk, mask, item.keys[0])) w.run(item.tris[0..nq], 0, nq);
-        for (item.tris[nq..], item.keys[nq..], nq..) |_, k, j| {
+        for (item.keys[nq..], nq..) |k, j| {
             if (inMask(chunk, mask, k)) w.run(item.tris[j..][0..1], 0, 0);
         }
     }
