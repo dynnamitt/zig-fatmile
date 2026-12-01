@@ -1,9 +1,10 @@
 //! Stone meshes on the GPU (`core.StoneMesh`): per chunk one mesh of its
 //! stones at the far level, and, while the eye is near it, one at the near
-//! level. Each vertex carries its stone's centre, so the shader shows every
-//! stone at exactly one level by its own distance (`core.StoneMesh.showsNear`):
-//! a stone on the wrong side of the split has its vertices moved outside the
-//! clip volume, so its whole tris are clipped, and nothing is drawn twice.
+//! level. Each vertex carries its stone's centre, and each draw a range of
+//! distances (`showRange`): a stone whose centre lies outside it has its
+//! vertices moved outside the clip volume, so its whole tris are clipped.
+//! The near mesh shows within `core.StoneMesh.near_distance` and the far one
+//! from there to `far_distance`, so every stone shows at exactly one level.
 //! Fogged like the terrain.
 const std = @import("std");
 const rl = @import("raylib");
@@ -18,17 +19,13 @@ const vs_body =
     \\uniform vec3 viewPos;
     \\uniform float fogStart;
     \\uniform float fogEnd;
-    \\uniform float nearDistance;
-    \\uniform float farDistance;
-    \\uniform float nearLevel;
+    \\uniform vec2 showRange;
     \\OUT vec4 color;
     \\OUT float fog;
     \\void main() {
-    \\    // core.StoneMesh.showsNear, by the stone's centre, so a stone
-    \\    // shows whole at one level.
+    \\    // By the stone's centre, so a stone shows whole or not at all.
     \\    float d = length(vertexTexCoord - viewPos.xz);
-    \\    bool isNear = d < nearDistance;
-    \\    bool show = nearLevel > 0.5 ? isNear : (!isNear && d < farDistance);
+    \\    bool show = d >= showRange.x && d < showRange.y;
     \\    color = vertexColor;
     \\    fog = smoothstep(fogStart, fogEnd, length(vertexPosition.xz - viewPos.xz));
     \\    gl_Position = show ? mvp * vec4(vertexPosition, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
@@ -58,24 +55,19 @@ pub const Piece = struct {
 pub const Material = struct {
     material: rl.Material,
     view_pos: c_int,
-    near_distance: c_int,
-    near_level: c_int,
+    show_range: c_int,
 
     /// Call after the window opens.
     pub fn load() !Material {
         const shader = try glsl.load(vs_body, fs_body);
         errdefer rl.unloadShader(shader);
-        glsl.setFloat(shader, "fogStart", core.sky.fog_start);
-        glsl.setFloat(shader, "fogEnd", core.sky.fog_end);
-        glsl.setColor(shader, "fogColor", core.palette.sky_horizon);
-        glsl.setFloat(shader, "farDistance", core.StoneMesh.far_distance);
+        glsl.setFog(shader);
         var material = try rl.loadMaterialDefault();
         material.shader = shader;
         return .{
             .material = material,
             .view_pos = rl.getShaderLocation(shader, "viewPos"),
-            .near_distance = rl.getShaderLocation(shader, "nearDistance"),
-            .near_level = rl.getShaderLocation(shader, "nearLevel"),
+            .show_range = rl.getShaderLocation(shader, "showRange"),
         };
     }
 
@@ -83,8 +75,10 @@ pub const Material = struct {
         rl.unloadMaterial(m.material);
     }
 
-    fn set(m: Material, loc: c_int, v: f32) void {
-        rl.setShaderValue(m.material.shader, loc, &v, .float);
+    /// Shows only the stones whose centre lies `from` to `to` metres away.
+    fn showRange(m: Material, from: f32, to: f32) void {
+        const v: [2]f32 = .{ from, to };
+        rl.setShaderValue(m.material.shader, m.show_range, &v, .vec2);
     }
 };
 
@@ -115,14 +109,13 @@ pub fn draw(pieces: []const Piece, frustum: core.Frustum, eye: core.Vec3, m: Mat
     for (pieces) |p| {
         const far = p.far orelse continue;
         if (!frustum.touches(p.bounds) or core.sky.hiddenByFog(p.bounds, eye)) continue;
-        if (p.near) |near| {
-            m.set(m.near_level, 1);
-            m.set(m.near_distance, core.StoneMesh.near_distance);
+        const split = if (p.near) |near| split: {
+            m.showRange(0, core.StoneMesh.near_distance);
             rl.drawMesh(near, m.material, rl.Matrix.identity());
             n += 1;
-        }
-        m.set(m.near_level, 0);
-        m.set(m.near_distance, if (p.near != null) core.StoneMesh.near_distance else 0);
+            break :split core.StoneMesh.near_distance;
+        } else 0;
+        m.showRange(split, core.StoneMesh.far_distance);
         rl.drawMesh(far, m.material, rl.Matrix.identity());
         n += 1;
     }

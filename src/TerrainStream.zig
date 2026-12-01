@@ -7,9 +7,9 @@
 //! unloads. Each chunk's stones (`core.stones`) are spawned as entities
 //! (`game.stone`) under one parent, a few frames after it loads at most
 //! (`stone_loads_per_frame`, nearest first: new chunks load far off, in the
-//! fog), and are deleted with it; its stone meshes are built from those
-//! entities: one at the far level, and one at the near level while the eye
-//! is close (`core.StoneMesh.wantsNear`).
+//! fog), and are deleted with it; a dig keeps them, but for the ones round
+//! the dug cell. Its stone meshes: one at the far level, and one at the near
+//! level while the eye is close (`core.StoneMesh.wantsNear`).
 //! The world has no edge within any walkable distance
 //! (`core.Hex.toLowerRes` works in f32, which drifts thousands of km out).
 const std = @import("std");
@@ -215,14 +215,58 @@ fn nearestWithoutStones(s: *const TerrainStream, x: f32, z: f32) ?usize {
 fn addStones(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     s.stone_buf.clearRetainingCapacity();
     try core.stones.forChunk(.{}, s.loaded.items(.chunk)[i], &s.edits, s.gpa, &s.stone_buf);
-    const parent = game.stone.spawnChunk(s.world, s.loaded.items(.coord)[i], s.stone_buf.items);
+    const parent = game.stone.spawnChunk(s.world, s.stone_buf.items);
     errdefer game.stone.despawnChunk(s.world, parent);
-    const cpu = try s.stoneMesh(parent, .far);
+    // The stones just spawned are still in `stone_buf`.
+    const cpu = try core.StoneMesh.build(s.gpa, s.stone_buf.items, .far, style);
     defer cpu.deinit(s.gpa);
     s.loaded.items(.stone_parent)[i] = parent;
     // A near mesh, if the eye is close, comes from `updateNearStones`.
     s.loaded.items(.stones)[i] = .{ .bounds = cpu.bounds(), .far = stone_render.upload(cpu) };
 }
+
+/// Hands chunk `i`'s stones (entities and meshes) to the caller, leaving it none.
+fn takeStones(s: *TerrainStream, i: usize) struct { ?ecs.entity_t, stone_render.Piece } {
+    defer {
+        s.loaded.items(.stone_parent)[i] = null;
+        s.loaded.items(.stones)[i] = .{};
+    }
+    return .{ s.loaded.items(.stone_parent)[i], s.loaded.items(.stones)[i] };
+}
+
+fn freeStoneMeshes(p: stone_render.Piece) void {
+    if (p.far) |m| rl.unloadMesh(m);
+    if (p.near) |m| rl.unloadMesh(m);
+}
+
+/// After a dig of `cell`, gives reloaded chunk `i` back its stone entities
+/// under `parent`, but for those on tris touching `cell`, and rebuilds its
+/// far mesh from them (its near mesh comes from `updateNearStones`).
+fn keepStones(s: *TerrainStream, i: usize, parent: ecs.entity_t, cell: core.Hex) error{OutOfMemory}!void {
+    s.loaded.items(.stone_parent)[i] = parent;
+    try game.stone.despawnWhere(s.world, parent, s.gpa, Cleared{ .terrain = &s.terrain, .cell = cell });
+    const cpu = try s.stoneMesh(parent, .far);
+    defer cpu.deinit(s.gpa);
+    s.loaded.items(.stones)[i] = .{ .bounds = cpu.bounds(), .far = stone_render.upload(cpu) };
+}
+
+/// The stones a dig of `cell` clears: those whose tri touches it, the rule
+/// `core.stones.forChunk` places by.
+const Cleared = struct {
+    terrain: *const core.Terrain,
+    cell: core.Hex,
+
+    pub fn despawns(c: Cleared, stone: core.Stone) bool {
+        // Only a cell or its neighbours own tris touching it.
+        if (stone.cell.distance(c.cell) > 1) return false;
+        const tris = c.terrain.cellTris(stone.cell) orelse return false;
+        return core.stones.touchesEdit(.{}, tris[stone.tri], c);
+    }
+
+    pub fn edited(c: Cleared, h: core.Hex) bool {
+        return h.eql(c.cell);
+    }
+};
 
 /// The mesh of the stone entities under `parent` at level `lod`.
 fn stoneMesh(s: *TerrainStream, parent: ecs.entity_t, lod: core.StoneMesh.Lod) error{OutOfMemory}!core.StoneMesh {
@@ -281,7 +325,7 @@ pub fn canDig(s: *const TerrainStream, cell: core.Hex) bool {
 /// Digs `cell`: stores it `core.Edits.dig_depth` lower (down to
 /// `core.world.min_height`) and rebuilds every loaded chunk whose layout
 /// holds it, 1 to 3 (apicult's consumer rule 3), each from noise plus its
-/// edits, with its stones (none on the tris round a dug cell). Call it
+/// edits; their stones stay, but for those on the tris round the dug cell. Call it
 /// between ECS steps, never during one (systems read the terrain), and
 /// before `update`, whose refresh rebuilds the seams and the draw list for
 /// the reloaded chunks.
@@ -295,17 +339,26 @@ pub fn dig(s: *TerrainStream, cell: core.Hex) error{OutOfMemory}!?[6]core.Vec3 {
     var buf: [3]core.Hex = undefined;
     for (s.edits.chunksHolding(cell, &buf)) |c| {
         const i = core.Hex.indexOf(s.loaded.items(.coord), c) orelse continue;
+        // Its stones outlive the reload: placement is seeded per tri, so
+        // only those on tris round the dug cell change, and they go.
+        const parent, const old = s.takeStones(i);
+        freeStoneMeshes(old);
         s.unload(i);
         // Not `broken` on a failure: it loaded before, so leave it to
         // `update`, which retries it (nearest first) and marks it broken
         // only if that fails too.
         s.load(c) catch |err| {
             std.log.err("terrain chunk {d},{d}: {t}; reloading after the dig", .{ c.q, c.r, err });
+            if (parent) |p| game.stone.despawnChunk(s.world, p);
             continue;
         };
-        // Its stones now, not within `update`'s budget: the chunk is near,
-        // and its old stones are gone. On a failure `update` retries.
-        s.addStones(s.loaded.len - 1) catch std.log.err("out of memory: chunk {d},{d} has no stones yet", .{ c.q, c.r });
+        const p = parent orelse continue; // not spawned yet: `update` will
+        s.keepStones(s.loaded.len - 1, p, cell) catch {
+            // Start over within `update`'s budget.
+            std.log.err("out of memory: chunk {d},{d}'s stones will be placed again", .{ c.q, c.r });
+            game.stone.despawnChunk(s.world, p);
+            freeStoneMeshes(s.takeStones(s.loaded.len - 1)[1]);
+        };
     }
     return rim;
 }
@@ -317,8 +370,7 @@ fn unload(s: *TerrainStream, i: usize) void {
     rl.unloadMesh(l.mesh);
     if (l.seam_mesh) |m| rl.unloadMesh(m);
     if (l.stone_parent) |p| game.stone.despawnChunk(s.world, p);
-    if (l.stones.far) |m| rl.unloadMesh(m);
-    if (l.stones.near) |m| rl.unloadMesh(m);
+    freeStoneMeshes(l.stones);
     ac_free(l.bytes.ptr, l.bytes.len);
     s.loaded.swapRemove(i);
     s.stale = true;

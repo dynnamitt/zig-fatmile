@@ -1,7 +1,8 @@
 //! Stones' renderable triangles at one level of detail, as flat vertex
 //! arrays ready for a GPU upload, lit like the terrain (`ChunkMesh.Style`).
 //! Each vertex also carries its stone's centre, so a shader can show each
-//! stone at exactly one level by its own distance (`showsNear`).
+//! stone at exactly one level by its own distance: `near` within
+//! `near_distance`, `far` from there out to `far_distance`.
 //!
 //! - `near`: base → wall → top: the near-vertical wall, the inset bevel ring
 //!   and the flat top. 28 tris a stone.
@@ -48,14 +49,6 @@ pub const near_hysteresis: f32 = 8;
 pub fn wantsNear(box: Aabb, x: f32, z: f32, has: bool) bool {
     const d = box.distanceXz(x, z);
     return d < near_distance + if (has) near_hysteresis else 0;
-}
-
-/// Which level a stone at horizontal distance `d` from the eye is drawn at,
-/// or null past `far_distance`. The stone shader applies the same rule.
-pub fn showsNear(d: f32) ?Lod {
-    if (d < near_distance) return .near;
-    if (d < far_distance) return .far;
-    return null;
 }
 
 /// 3 floats per vertex.
@@ -187,10 +180,7 @@ test "the top is lit as a level face of stone colour" {
     try testing.expectEqual(want, std.mem.readInt(u32, m.colors[last * 4 ..][0..4], .big));
 }
 
-test "levels by distance, and when a chunk wants its near mesh" {
-    try testing.expectEqual(Lod.near, showsNear(0).?);
-    try testing.expectEqual(Lod.far, showsNear(near_distance).?);
-    try testing.expectEqual(null, showsNear(far_distance));
+test "when a chunk wants its near mesh" {
     const box = Aabb.ofPositions(&.{ 30, 0, 0, 40, 1, 10 });
     try testing.expect(!wantsNear(box, 0, 0, false));
     try testing.expect(wantsNear(box, 11, 5, false)); // 19 m off

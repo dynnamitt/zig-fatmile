@@ -30,7 +30,7 @@ pub const Settings = struct {
     /// Seeds every random draw.
     seed: u32 = world.stone_seed,
     /// How many stones a tri gets, by its centroid.
-    noise: Fbm = .{ .seed = world.stone_seed, .octaves = 3, .scale = 16 },
+    noise: Fbm = .{ .seed = world.stone_seed, .scale = 16 },
     /// Hex size of the terrain (centre to corner), to find the cells a tri touches.
     hex_size: f32 = world.hex_size,
     /// Most stones on one tri, where the noise is at or past `levels[1]`.
@@ -85,10 +85,12 @@ pub fn forChunk(s: Settings, chunk: Chunk, edited: anytype, gpa: std.mem.Allocat
     }
 }
 
-/// The cells a tri touches: the one each vertex lies in. A face's centre lies
-/// in its cell, and a rim corner in its cell's full hexagon too, since a
-/// cell's face is smaller than its hexagon (apicult's `max_radius_ratio` < 1).
-fn touchesEdit(s: Settings, t: Chunk.Tri, edited: anytype) bool {
+/// Whether a tri touches a cell `edited` names. A tri touches the cell each
+/// of its vertices lies in: a face's centre lies in its cell, and a rim
+/// corner in its cell's full hexagon too, since a cell's face is smaller than
+/// its hexagon (apicult's `max_radius_ratio` < 1).
+/// @param edited {anytype} has `fn edited(Hex) bool`.
+pub fn touchesEdit(s: Settings, t: Chunk.Tri, edited: anytype) bool {
     for ([_]Vec3{ t.a, t.b, t.c }) |v| {
         if (edited.edited(Hex.fromWorld(v.x, v.z, s.hex_size))) return true;
     }
@@ -106,6 +108,16 @@ pub fn forTri(s: Settings, t: Chunk.Tri, cell: Hex, index: u8, gpa: std.mem.Allo
     const c = up.tri.c;
     const area = b.sub(a).cross(c.sub(a)).length() / 2;
     if (!(area > 0)) return;
+    // The incircle: a stone's centre must be its reach from every edge,
+    // which leaves the tri shrunk round its incentre by `1 - reach / inradius`.
+    const la = b.sub(c).length();
+    const lb = c.sub(a).length();
+    const lc = a.sub(b).length();
+    const perimeter = la + lb + lc;
+    const inradius = 2 * area / perimeter;
+    // Too thin for the smallest stone.
+    if (s.max_fit * inradius < s.min_reach) return;
+    const incenter = a.scale(la).add(b.scale(lb)).add(c.scale(lc)).scale(1 / perimeter);
 
     const mid = a.add(b).add(c).scale(1.0 / 3.0);
     const level = (s.noise.sample(mid.x, mid.z) + 1) / 2;
@@ -119,22 +131,14 @@ pub fn forTri(s: Settings, t: Chunk.Tri, cell: Hex, index: u8, gpa: std.mem.Allo
     // rising angle in (e1, e2) turns counter-clockwise round `up`.
     const e1 = b.sub(a).normalize();
     const e2 = up.normal.cross(e1);
-    // The incircle: a stone's centre must be its reach from every edge,
-    // which leaves the tri shrunk round its incentre by `1 - reach / inradius`.
-    const la = b.sub(c).length();
-    const lb = c.sub(a).length();
-    const lc = a.sub(b).length();
-    const perimeter = la + lb + lc;
-    const incenter = a.scale(la).add(b.scale(lb)).add(c.scale(lc)).scale(1 / perimeter);
-    const inradius = 2 * area / perimeter;
     const first = out.items.len;
     for (0..n) |_| {
         const reach = @min(s.max_reach, s.max_fit * inradius, share * (1 + s.jitter * (2 * rng.unit() - 1)));
+        if (reach < s.min_reach) continue;
         const flat = shape(s, &rng) orelse continue;
         const height = reach * rng.range(s.height);
         const inset = rng.range(s.inset);
         const shade = rng.range(s.shade);
-        if (reach < s.min_reach) continue;
         const k = 1 - reach / inradius;
         const ka = incenter.add(a.sub(incenter).scale(k));
         const kb = incenter.add(b.sub(incenter).scale(k));
@@ -165,30 +169,6 @@ pub fn forTri(s: Settings, t: Chunk.Tri, cell: Hex, index: u8, gpa: std.mem.Allo
             break;
         }
     }
-}
-
-/// A tri's edge, for the tests' check that a stone lies inside its tri: a
-/// point on it, and the unit direction across it into the tri, in its plane.
-const Edge = struct { at: Vec3, inward: Vec3 };
-
-fn edgesOf(tri: [3]Vec3) [3]Edge {
-    var out: [3]Edge = undefined;
-    for (&out, 0..) |*e, i| {
-        const e0 = tri[i];
-        const along = tri[(i + 1) % 3].sub(e0);
-        const to_opposite = tri[(i + 2) % 3].sub(e0);
-        e.* = .{ .at = e0, .inward = to_opposite.sub(along.scale(to_opposite.dot(along) / along.dot(along))).normalize() };
-    }
-    return out;
-}
-
-/// Whether `p`, in the tri's plane, is inside it and at least `d` from
-/// each of its `edges`.
-fn insideBy(edges: [3]Edge, p: Vec3, d: f32) bool {
-    for (edges) |e| {
-        if (p.sub(e.at).dot(e.inward) < d) return false;
-    }
-    return true;
 }
 
 fn clearOf(placed: []const Stone, p: Vec3, reach: f32, spacing: f32) bool {
@@ -271,6 +251,30 @@ const Rng = struct {
 };
 
 const testing = std.testing;
+
+/// A tri's edge, for the tests' check that a stone lies inside its tri: a
+/// point on it, and the unit direction across it into the tri, in its plane.
+const Edge = struct { at: Vec3, inward: Vec3 };
+
+fn edgesOf(tri: [3]Vec3) [3]Edge {
+    var out: [3]Edge = undefined;
+    for (&out, 0..) |*e, i| {
+        const e0 = tri[i];
+        const along = tri[(i + 1) % 3].sub(e0);
+        const to_opposite = tri[(i + 2) % 3].sub(e0);
+        e.* = .{ .at = e0, .inward = to_opposite.sub(along.scale(to_opposite.dot(along) / along.dot(along))).normalize() };
+    }
+    return out;
+}
+
+/// Whether `p`, in the tri's plane, is inside it and at least `d` from
+/// each of its `edges`.
+fn insideBy(edges: [3]Edge, p: Vec3, d: f32) bool {
+    for (edges) |e| {
+        if (p.sub(e.at).dot(e.inward) < d) return false;
+    }
+    return true;
+}
 const test_data = @import("test_data.zig");
 
 const NoEdits = struct {

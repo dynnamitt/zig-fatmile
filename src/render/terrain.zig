@@ -97,9 +97,7 @@ pub fn loadMaterial() !rl.Material {
     // raylib's slot for a camera-position uniform. raylib doesn't fill it;
     // it keeps the location, so `draw` needn't look it up every frame.
     shader.locs[view_pos_slot] = rl.getShaderLocation(shader, "viewPos");
-    glsl.setFloat(shader, "fogStart", core.sky.fog_start);
-    glsl.setFloat(shader, "fogEnd", core.sky.fog_end);
-    glsl.setColor(shader, "fogColor", core.palette.sky_horizon);
+    glsl.setFog(shader);
     glsl.setFloat(shader, "lineWidth", line_width);
     glsl.setFloat(shader, "minLinePx", min_line_px);
     glsl.setColor(shader, "lineColor", core.palette.line);

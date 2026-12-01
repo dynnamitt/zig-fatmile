@@ -62,6 +62,14 @@ pub fn setColor(shader: rl.Shader, name: [:0]const u8, c: u32) void {
     rl.setShaderValue(shader, rl.getShaderLocation(shader, name), &v, .vec4);
 }
 
+/// Sets the distance fog's uniforms (`core.sky.fog`), as the terrain and
+/// stone shaders name them: `fogStart`, `fogEnd` and `fogColor`.
+pub fn setFog(shader: rl.Shader) void {
+    setFloat(shader, "fogStart", core.sky.fog_start);
+    setFloat(shader, "fogEnd", core.sky.fog_end);
+    setColor(shader, "fogColor", core.palette.sky_horizon);
+}
+
 /// The current camera's view-projection matrix, from rlgl: call between
 /// `beginMode3D` and `endMode3D`. raymath's multiply(a, b) is b·a as
 /// maths, so this is projection·view.
