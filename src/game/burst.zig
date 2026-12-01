@@ -51,7 +51,7 @@ test "a burst ages one step at a time and is deleted after its lifetime" {
     defer _ = ecs.fini(world);
     register(world);
     const rim: [6]core.Vec3 = @splat(.zero);
-    const e = spawn(world, .init(rim, 1));
+    const e = spawn(world, .init(rim, 0, 1));
     const dt = core.FixedClock.step_dt;
     _ = ecs.progress(world, dt);
     const b = ecs.get(world, e, Burst).?;

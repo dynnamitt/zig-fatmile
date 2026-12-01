@@ -30,6 +30,9 @@ const Loaded = struct {
     seam_bounds: core.Aabb = .empty,
 };
 
+/// How the terrain is coloured and lit; dig bursts take their colour from it too.
+pub const style: core.ChunkMesh.Style = .{};
+
 /// apicult-ffi (`apicult-ffi/src/lib.rs`): HXCK bytes of chunk `q`, `r` with
 /// `n_edits` stored edits of its own cells and entangled ring, freed with
 /// `ac_free`; null (`out_len` 0, `out_err` an `AcError` code) if apicult
@@ -115,7 +118,7 @@ fn refresh(s: *TerrainStream) error{OutOfMemory}!void {
         mesh.* = null;
         bounds.* = .empty;
         if (want == 0) continue;
-        const cpu = core.ChunkMesh.buildSeams(s.gpa, &chunk, want, .{}) catch {
+        const cpu = core.ChunkMesh.buildSeams(s.gpa, &chunk, want, style) catch {
             complete = false;
             continue;
         };
@@ -166,7 +169,7 @@ fn load(s: *TerrainStream, coord: core.Hex) !void {
     const chunk = try core.Chunk.parse(bytes);
     if (!chunk.coord.eql(coord)) return error.WrongChunk;
 
-    const cpu = try core.ChunkMesh.build(s.gpa, chunk, .{});
+    const cpu = try core.ChunkMesh.build(s.gpa, chunk, style);
     defer cpu.deinit(s.gpa);
     try s.loaded.ensureUnusedCapacity(s.gpa, 1);
     try s.terrain.insert(chunk);
@@ -176,27 +179,25 @@ fn load(s: *TerrainStream, coord: core.Hex) !void {
 }
 
 /// Digs `cell`: stores it `core.Edits.dig_depth` lower (down to
-/// `core.Edits.min_height`) and rebuilds every loaded chunk whose layout
+/// `core.world.min_height`) and rebuilds every loaded chunk whose layout
 /// holds it, 1 to 3 (apicult's consumer rule 3), each from noise plus its
-/// edits. The draw list is refreshed before returning, so the next draw is
-/// current. Call it between ECS steps, never during one (systems read the
-/// terrain).
+/// edits. Call it between ECS steps, never during one (systems read the
+/// terrain), and before `update`, whose refresh rebuilds the seams and the
+/// draw list for the reloaded chunks.
 /// @param cell {core.Hex} a loaded cell; any other is ignored.
 /// @returns {?[6]core.Vec3} the cell's face rim before the dig, or null if
-///   nothing was dug (not loaded, or already at `core.Edits.min_height`).
+///   nothing was dug (not loaded, or already at `core.world.min_height`).
 pub fn dig(s: *TerrainStream, cell: core.Hex) error{OutOfMemory}!?[6]core.Vec3 {
     const rim = s.terrain.faceRim(cell) orelse return null;
     const lowered = core.Edits.dug(rim[0].y);
     if (lowered == rim[0].y) return null;
     try s.edits.set(cell, core.Edits.height, lowered);
     var buf: [3]core.Hex = undefined;
-    for (core.Edits.chunksHolding(cell, core.world.chunk_radius, &buf)) |c| {
+    for (s.edits.chunksHolding(cell, &buf)) |c| {
         const i = core.Hex.indexOf(s.loaded.items(.coord), c) orelse continue;
         s.unload(i);
         s.loadOrMarkBroken(c);
     }
-    // On failure `pieces` is left empty and `stale` set: the next `update` retries.
-    s.refresh() catch std.log.err("out of memory: terrain draw list is behind after a dig", .{});
     return rim;
 }
 

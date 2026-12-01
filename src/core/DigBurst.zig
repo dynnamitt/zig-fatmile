@@ -9,7 +9,6 @@
 //! seed, so `chips(t)` regenerates them from it, in the same order.
 const std = @import("std");
 const Vec3 = @import("vec.zig").Vec3;
-const ChunkMesh = @import("ChunkMesh.zig");
 const DigBurst = @This();
 
 /// Chips per burst: 8 per rim side, 6 deep.
@@ -33,16 +32,16 @@ pub const jitter_speed: f32 = 1;
 
 /// The old face's rim corners, in order round the cell; all at the old height.
 rim: [6]Vec3,
-/// The old face's colour, lit as the terrain lights a flat face.
+/// The chips' colour: the old face's (`ChunkMesh.Style.flatColor` at the old height).
 color: u32,
 seed: u64,
 
 /// The burst of a cell whose face rim was `rim` before the dig.
 /// @param rim {[6]Vec3} the old face's corners, in order; their y is the old height.
+/// @param color {u32} the old face's colour.
 /// @param seed {u64} picks the chips' spread; the same seed, the same burst.
-pub fn init(rim: [6]Vec3, seed: u64) DigBurst {
-    const style: ChunkMesh.Style = .{};
-    return .{ .rim = rim, .color = style.flatColor(rim[0].y), .seed = seed };
+pub fn init(rim: [6]Vec3, color: u32, seed: u64) DigBurst {
+    return .{ .rim = rim, .color = color, .seed = seed };
 }
 
 /// Old face centre (the rim's mean).
@@ -119,7 +118,7 @@ const test_centre: Vec3 = .{ .x = 10, .y = 7, .z = -4 };
 const test_radius: f32 = 3.5;
 
 test "at the dig every chip is inside the torus: top at the old height, within the rim" {
-    const b: DigBurst = .init(testRim(test_centre, test_radius), 1);
+    const b: DigBurst = .init(testRim(test_centre, test_radius), 0, 1);
     var it = b.chips(0);
     var n: usize = 0;
     var top: f32 = -std.math.inf(f32);
@@ -139,7 +138,7 @@ test "at the dig every chip is inside the torus: top at the old height, within t
 }
 
 test "chips fly up and out, then are gone at the lifetime" {
-    const b: DigBurst = .init(testRim(test_centre, test_radius), 2);
+    const b: DigBurst = .init(testRim(test_centre, test_radius), 0, 2);
     const Stats = struct { mean_y: f32, mean_d: f32, max_size: f32 };
     const stats = struct {
         fn of(burst: DigBurst, t: f32) Stats {
@@ -167,22 +166,13 @@ test "chips fly up and out, then are gone at the lifetime" {
 
 test "the same seed gives the same burst, another seed another" {
     const rim = testRim(test_centre, test_radius);
-    var a = DigBurst.init(rim, 7).chips(0.3);
-    var same = DigBurst.init(rim, 7).chips(0.3);
-    var other = DigBurst.init(rim, 8).chips(0.3);
+    var a = DigBurst.init(rim, 0, 7).chips(0.3);
+    var same = DigBurst.init(rim, 0, 7).chips(0.3);
+    var other = DigBurst.init(rim, 0, 8).chips(0.3);
     var differ = false;
     while (a.next()) |x| {
         try testing.expectEqual(x, same.next().?);
         differ = differ or !std.meta.eql(x, other.next().?);
     }
     try testing.expect(differ);
-}
-
-test "the colour is the old face's" {
-    const style: ChunkMesh.Style = .{};
-    const low: DigBurst = .init(testRim(.{ .x = 0, .y = 2, .z = 0 }, 3), 1);
-    const high: DigBurst = .init(testRim(.{ .x = 0, .y = 18, .z = 0 }, 3), 1);
-    try testing.expectEqual(style.flatColor(2), low.color);
-    try testing.expectEqual(style.flatColor(18), high.color);
-    try testing.expect(low.color != high.color);
 }

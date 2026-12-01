@@ -35,17 +35,17 @@ pub fn draw(world: *ecs.world_t, alpha: f32, dir: Vec3) void {
     while (ecs.each_next(&it)) {
         const bursts = ecs.field(&it, game.burst.Burst, 0) orelse continue;
         for (bursts) |b| {
-            const c = b.shape.color;
-            rl.gl.rlColor4ub(@truncate(c >> 24), @truncate(c >> 16), @truncate(c >> 8), 0xFF);
-            var chips = b.shape.chips(b.ageAt(alpha));
+            const age = b.ageAt(alpha);
+            if (age >= core.DigBurst.lifetime) continue; // every chip has shrunk away
+            const c = rl.getColor(b.shape.color);
+            rl.gl.rlColor4ub(c.r, c.g, c.b, 0xFF);
+            var chips = b.shape.chips(age);
             while (chips.next()) |chip| {
-                if (chip.size <= 0) continue;
+                var p: [6]Vec3 = undefined;
+                for (&p, corners) |*v, corner| v.* = chip.at.add(corner.scale(chip.size));
                 // A fan of 4 tris from corner 0.
                 for (1..5) |k| {
-                    for ([_]Vec3{ corners[0], corners[k], corners[k + 1] }) |v| {
-                        const p = chip.at.add(v.scale(chip.size));
-                        rl.gl.rlVertex3f(p.x, p.y, p.z);
-                    }
+                    for ([_]Vec3{ p[0], p[k], p[k + 1] }) |v| rl.gl.rlVertex3f(v.x, v.y, v.z);
                 }
             }
         }

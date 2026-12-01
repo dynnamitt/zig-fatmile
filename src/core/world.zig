@@ -9,3 +9,7 @@ pub const radius_seed: u32 = 137;
 pub const hex_size: f32 = 4;
 /// Top of the height noise, in metres.
 pub const max_height: f32 = 20;
+/// Its bottom: apicult maps the noise to `0..=max_height`, a fixed 0 it
+/// takes no setting for, so this one isn't passed to `ac_chunk`. The lowest
+/// a dig takes a cell.
+pub const min_height: f32 = 0;

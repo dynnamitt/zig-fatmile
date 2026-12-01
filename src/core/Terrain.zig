@@ -76,13 +76,6 @@ fn cellTris(t: *const Terrain, h: Hex) ?[]align(1) const Chunk.Tri {
     return loaded.chunk.cellTris(i);
 }
 
-/// A loaded cell's height (its face's), or null if its chunk isn't loaded.
-pub fn cellHeight(t: *const Terrain, h: Hex) ?f32 {
-    const loaded = t.chunks.getPtr(h.toLowerRes(t.chunk_radius)) orelse return null;
-    const i = loaded.cells.get(h) orelse return null;
-    return loaded.chunk.cells[i].height;
-}
-
 /// A loaded cell's face rim: its corners in order round it, at its height.
 /// @returns {?[6]Vec3} the corners, or null if its chunk isn't loaded.
 pub fn faceRim(t: *const Terrain, h: Hex) ?[6]Vec3 {
@@ -233,16 +226,6 @@ test "nothing outside the loaded chunks; remove unloads" {
     try testing.expect(!t.chunks.contains(.zero));
     try testing.expectEqual(null, t.heightAt(0, 0));
     t.remove(.zero); // removing twice is fine
-}
-
-test "cellHeight: a loaded cell's face height; null off the terrain" {
-    var t = try testTerrain();
-    defer t.deinit();
-    const chunk = t.chunks.get(.zero).?.chunk;
-    const cell = chunk.cells[5];
-    try std.testing.expectEqual(cell.height, t.cellHeight(cell.hex()).?);
-    try std.testing.expectEqual(cell.height, chunk.cellTris(5)[0].a.y);
-    try std.testing.expectEqual(null, t.cellHeight(.{ .q = 500, .r = 0 }));
 }
 
 test "faceRim: 6 corners in order round the cell, at its height, its radius out" {

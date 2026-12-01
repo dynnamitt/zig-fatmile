@@ -41,13 +41,14 @@ pub fn draw(cam: rl.Camera3D, sky: Sky, pieces: []const terrain.Piece, material:
     rl.beginMode3D(cam);
     defer rl.endMode3D();
     const view_proj = glsl.viewProj();
-    const eye: core.Vec3 = .{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
+    const eye = vec3(cam.position);
     const n = terrain.draw(pieces, terrain.frustumOf(view_proj), eye, material);
     chips.draw(world, alpha, vec3(cam.target).sub(eye).normalize());
     sky.draw(view_proj);
     return n;
 }
 
-fn vec3(v: rl.Vector3) core.Vec3 {
+/// A raylib vector as a `core.Vec3`.
+pub fn vec3(v: rl.Vector3) core.Vec3 {
     return .{ .x = v.x, .y = v.y, .z = v.z };
 }
