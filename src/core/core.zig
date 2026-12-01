@@ -14,6 +14,7 @@ pub const world = @import("world.zig");
 pub const Terrain = @import("Terrain.zig");
 pub const Edits = @import("Edits.zig");
 pub const ChunkMesh = @import("ChunkMesh.zig");
+pub const DigBurst = @import("DigBurst.zig");
 pub const ground = @import("ground.zig");
 pub const streaming = @import("streaming.zig");
 pub const motion = @import("motion.zig");

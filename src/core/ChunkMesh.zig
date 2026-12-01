@@ -23,6 +23,13 @@ pub const Style = struct {
     sun: Vec3 = sky.sun,
     /// Light on faces turned away from the sun.
     ambient: f32 = 0.55,
+
+    /// The colour of a flat, level face at `height`: its ground colour in
+    /// the sun's light from straight above.
+    pub fn flatColor(s: Style, height: f32) u32 {
+        const up_light = s.ambient + (1 - s.ambient) * @max(0, s.sun.normalize().y);
+        return palette.shade(palette.ground(height / s.max_height), up_light);
+    }
 };
 
 /// 3 floats per vertex.
@@ -206,10 +213,8 @@ test "faces are flat-shaded at their cell's height colour" {
     defer m.deinit(testing.allocator);
     const cell = chunk.cells[0];
     // A flat face: normal straight up, fully lit by the sun's vertical part.
-    const up_light = style.ambient + (1 - style.ambient) * style.sun.normalize().y;
-    const want = palette.shade(palette.ground(cell.height / style.max_height), up_light);
     const i = 0; // cell 0's first vertex
-    try testing.expectEqual(want, std.mem.readInt(u32, m.colors[i * 4 ..][0..4], .big));
+    try testing.expectEqual(style.flatColor(cell.height), std.mem.readInt(u32, m.colors[i * 4 ..][0..4], .big));
 }
 
 test "rims: lines only in gap quads, each vertex on one of the quad's rims" {

@@ -83,6 +83,15 @@ pub fn cellHeight(t: *const Terrain, h: Hex) ?f32 {
     return loaded.chunk.cells[i].height;
 }
 
+/// A loaded cell's face rim: its corners in order round it, at its height.
+/// @returns {?[6]Vec3} the corners, or null if its chunk isn't loaded.
+pub fn faceRim(t: *const Terrain, h: Hex) ?[6]Vec3 {
+    const face = (t.cellTris(h) orelse return null)[0..Chunk.face_tris];
+    var rim: [6]Vec3 = undefined;
+    for (face, &rim) |tri, *v| v.* = tri.b; // face tris are (centre, corner, next corner)
+    return rim;
+}
+
 /// Cell whose flat top (its face, not a gap or junction) covers a world
 /// point. Its height is that cell's `height`.
 /// @param x {f32} world x, m.
@@ -234,6 +243,22 @@ test "cellHeight: a loaded cell's face height; null off the terrain" {
     try std.testing.expectEqual(cell.height, t.cellHeight(cell.hex()).?);
     try std.testing.expectEqual(cell.height, chunk.cellTris(5)[0].a.y);
     try std.testing.expectEqual(null, t.cellHeight(.{ .q = 500, .r = 0 }));
+}
+
+test "faceRim: 6 corners in order round the cell, at its height, its radius out" {
+    var t = try testTerrain();
+    defer t.deinit();
+    const chunk = t.chunks.get(.zero).?.chunk;
+    const cell = chunk.cells[5];
+    const rim = t.faceRim(cell.hex()).?;
+    const centre = chunk.cellTris(5)[0].a;
+    for (rim, 0..) |v, k| {
+        try std.testing.expectEqual(cell.height, v.y);
+        try std.testing.expectApproxEqAbs(cell.radius, v.sub(centre).length(), 1e-4);
+        // Neighbouring corners are one side apart: a regular hexagon's side is its radius.
+        try std.testing.expectApproxEqAbs(cell.radius, rim[(k + 1) % 6].sub(v).length(), 1e-4);
+    }
+    try std.testing.expectEqual(null, t.faceRim(.{ .q = 500, .r = 0 }));
 }
 
 test "faceAt: a face's own cell; null over a gap or off the terrain" {
