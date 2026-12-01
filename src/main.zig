@@ -55,6 +55,8 @@ var was_touching = false;
 var stats: core.FrameStats = .{};
 /// Debug: metres the camera floats above the player's eye. No upper limit.
 var lift: f32 = 0;
+/// A diggable cell is under the pointer this frame; see `fatmile_can_dig`.
+var can_dig = false;
 /// Seeds each dig burst's spread.
 var burst_seed: std.Random.SplitMix64 = .init(0x5eed_d16);
 
@@ -104,6 +106,7 @@ fn frame() callconv(.c) void {
     view.eye.y += lift;
     const cam = scene.camera(view);
     const cell = cellUnderPointer(cam);
+    can_dig = if (cell) |c| stream.canDig(c) else false;
     // Between steps, never during one: systems read the terrain. The dig
     // goes first, so `update`'s refresh covers the chunks it rebuilds.
     if (cell) |c| if (rl.isMouseButtonPressed(.right) or rl.isKeyPressed(.f)) {
@@ -133,6 +136,14 @@ fn frame() callconv(.c) void {
     hud.drawStats(stats, stream.loaded.len, draws, auto_walk, lift);
     hud.drawHint();
     shovel.draw(cell != null);
+}
+
+/// Whether F (or right-click) would dig now. The web page (web/shell.html)
+/// reads it every animation frame and shows its dig button while it holds;
+/// the button then presses F, the game's own input. Natively nothing calls
+/// it, but it's the same code.
+export fn fatmile_can_dig() bool {
+    return can_dig;
 }
 
 /// The cell whose face is under the mouse pointer, within the shovel's reach
