@@ -27,8 +27,13 @@ pub const Style = struct {
     /// A tri's colour: the ground colour at `height`, lit by the sun on a
     /// surface facing unit `normal`.
     pub fn color(s: Style, height: f32, normal: Vec3) u32 {
-        const light = s.ambient + (1 - s.ambient) * @max(0, normal.dot(s.sun.normalize()));
-        return palette.shade(palette.ground(height / s.max_height), light);
+        return palette.shade(palette.ground(height / s.max_height), s.light(normal));
+    }
+
+    /// The light on a surface facing unit `normal`, as a fraction (`0..1`):
+    /// the one lighting rule, for the terrain and what lies on it.
+    pub fn light(s: Style, normal: Vec3) f32 {
+        return s.ambient + (1 - s.ambient) * @max(0, normal.dot(s.sun.normalize()));
     }
 
     /// The colour of a flat, level face at `height`.

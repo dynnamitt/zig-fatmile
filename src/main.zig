@@ -69,19 +69,19 @@ pub fn main() !void {
     defer sky.unload();
     shovel = try .load();
     defer shovel.unload();
-    stream = try .init(std.heap.c_allocator);
+    world = ecs.init();
+    defer _ = ecs.fini(world);
+    // Before the world ends: it holds the stream's stone entities.
+    stream = try .init(std.heap.c_allocator, world);
     defer stream.deinit();
     ground = stream.terrain.asGround();
+    game.register(world, &ground);
+    if (config.threads > 0) ecs.set_threads(world, config.threads); // -Dthreads, native only
 
     // Everything round the spawn point loads before the first frame, so the
     // player starts on the ground.
-    stream.update(0, 0, std.math.maxInt(usize));
+    stream.update(0, 0, std.math.maxInt(usize), std.math.maxInt(usize));
     const spawn_y = stream.terrain.heightAt(0, 0) orelse return error.NoGroundAtSpawn;
-
-    world = ecs.init();
-    defer _ = ecs.fini(world);
-    game.register(world, &ground);
-    if (config.threads > 0) ecs.set_threads(world, config.threads); // -Dthreads, native only
     player = game.player.spawn(world, .{ .x = 0, .y = spawn_y, .z = 0 }, 0);
 
     if (builtin.os.tag == .emscripten) {
@@ -118,12 +118,12 @@ fn frame() callconv(.c) void {
         if (old_rim) |rim| _ = game.burst.spawn(world, .init(rim, TerrainStream.style.flatColor(rim[0].y), burst_seed.next()));
     };
     const at = ecs.get(world, player, game.player.Position).?.at;
-    stream.update(at.x, at.z, TerrainStream.loads_per_frame);
+    stream.update(at.x, at.z, TerrainStream.loads_per_frame, TerrainStream.stone_loads_per_frame);
 
     rl.beginDrawing();
     defer rl.endDrawing();
     rl.clearBackground(rl.getColor(core.palette.background)); // the sky covers it
-    const draws = scene.draw(cam, sky, stream.pieces.items, stream.material, world, clock.alpha());
+    const draws = scene.draw(cam, sky, stream.pieces.items, stream.material, stream.loaded.items(.stones), stream.stone_material, world, clock.alpha());
 
     // CPU work = ECS steps + chunk loads + issuing draw calls, up to here.
     // Flush raylib's last draw batch first so it counts. GPU time isn't

@@ -65,6 +65,13 @@ pub fn get(e: *const Edits, cell: Hex, channel: u32) ?f32 {
     return list.items[find(list.items, cell, channel) orelse return null].value;
 }
 
+/// Whether `cell` has any stored edit, of either channel.
+pub fn edited(e: *const Edits, cell: Hex) bool {
+    const list = e.by_chunk.get(cell.toLowerRes(e.chunk_radius)) orelse return false;
+    for (list.items) |x| if (x.hex().eql(cell)) return true;
+    return false;
+}
+
 fn find(list: []const Edit, cell: Hex, channel: u32) ?usize {
     for (list, 0..) |x, i| if (x.hex().eql(cell) and x.channel == channel) return i;
     return null;
@@ -139,7 +146,10 @@ test "set replaces, get reads back, per channel" {
     defer e.deinit();
     const cell: Hex = .{ .q = 3, .r = -2 };
     try testing.expectEqual(null, e.get(cell, height));
+    try testing.expect(!e.edited(cell));
     try e.set(cell, height, 5);
+    try testing.expect(e.edited(cell));
+    try testing.expect(!e.edited(.{ .q = 3, .r = -1 }));
     try e.set(cell, height, 4);
     try e.set(cell, size, 1.5);
     try testing.expectEqual(4, e.get(cell, height));

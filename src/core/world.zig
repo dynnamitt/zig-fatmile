@@ -1,6 +1,6 @@
-//! The world's generator settings: the one place they're set. All of them go
-//! to apicult-ffi's `ac_chunk`; every other setting is apicult-desigual's
-//! `HGridSettings::default()`. apicult-ffi's `WORLD` repeats them for its
+//! The world's generator settings: the one place they're set. All but
+//! `stone_seed` go to apicult-ffi's `ac_chunk`; every other terrain setting
+//! is apicult-desigual's `HGridSettings::default()`. apicult-ffi's `WORLD` repeats them for its
 //! tests and the fixture (`test_data.zig`): change both together.
 pub const chunk_radius: u32 = 6;
 pub const height_seed: u32 = 43;
@@ -13,3 +13,6 @@ pub const max_height: f32 = 20;
 /// takes no setting for, so this one isn't passed to `ac_chunk`. The lowest
 /// a dig takes a cell.
 pub const min_height: f32 = 0;
+/// Seeds the stones (`stones`): their noise and every random draw. The game
+/// places them itself; apicult never sees it.
+pub const stone_seed: u32 = 271;
