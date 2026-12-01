@@ -55,6 +55,8 @@ var was_touching = false;
 var stats: core.FrameStats = .{};
 /// Debug: metres the camera floats above the player's eye. No upper limit.
 var lift: f32 = 0;
+/// Seeds each dig burst's spread.
+var burst_seed: std.Random.SplitMix64 = .init(0x5eed_d16);
 
 pub fn main() !void {
     rl.setConfigFlags(.{ .window_resizable = true });
@@ -97,19 +99,28 @@ fn frame() callconv(.c) void {
     // Fixed steps, never raylib's raw dt: one long frame would otherwise
     // apply a huge step, and dt=0 (first frame) makes flecs measure its own clock.
     for (0..clock.advance(rl.getFrameTime())) |_| _ = ecs.progress(world, core.FixedClock.step_dt);
-    // Between steps, never during one: systems read the terrain.
-    const at = ecs.get(world, player, game.player.Position).?.at;
-    stream.update(at.x, at.z, TerrainStream.loads_per_frame);
     lift = @max(0, lift + axis(.e, .q) * (lift_base_rate + lift_gain * lift) * rl.getFrameTime());
-
-    rl.beginDrawing();
-    defer rl.endDrawing();
-    rl.clearBackground(rl.getColor(core.palette.background)); // the sky covers it
     var view = game.player.view(world, player, clock.alpha());
     view.eye.y += lift;
     const cam = scene.camera(view);
     const cell = cellUnderPointer(cam);
-    const draws = scene.draw(cam, sky, stream.pieces.items, stream.material);
+    // Between steps, never during one: systems read the terrain. The dig
+    // goes first, so `update`'s refresh covers the chunks it rebuilds.
+    if (cell) |c| if (rl.isMouseButtonPressed(.right) or rl.isKeyPressed(.f)) {
+        const old_rim = stream.dig(c) catch blk: {
+            std.log.err("out of memory: couldn't dig cell {d},{d}", .{ c.q, c.r });
+            break :blk null;
+        };
+        // The old top bursts out as the cell drops; a new seed per dig.
+        if (old_rim) |rim| _ = game.burst.spawn(world, .init(rim, TerrainStream.style.flatColor(rim[0].y), burst_seed.next()));
+    };
+    const at = ecs.get(world, player, game.player.Position).?.at;
+    stream.update(at.x, at.z, TerrainStream.loads_per_frame);
+
+    rl.beginDrawing();
+    defer rl.endDrawing();
+    rl.clearBackground(rl.getColor(core.palette.background)); // the sky covers it
+    const draws = scene.draw(cam, sky, stream.pieces.items, stream.material, world, clock.alpha());
 
     // CPU work = ECS steps + chunk loads + issuing draw calls, up to here.
     // Flush raylib's last draw batch first so it counts. GPU time isn't
@@ -129,12 +140,8 @@ fn frame() callconv(.c) void {
 /// cell out of reach), or null.
 fn cellUnderPointer(cam: rl.Camera3D) ?core.Hex {
     const ray = rl.getScreenToWorldRay(rl.getMousePosition(), cam);
-    const hit = stream.terrain.raycast(vec3(ray.position), vec3(ray.direction), game.player.reach) orelse return null;
+    const hit = stream.terrain.raycast(scene.vec3(ray.position), scene.vec3(ray.direction), game.player.reach) orelse return null;
     return stream.terrain.faceAt(hit.x, hit.z);
-}
-
-fn vec3(v: rl.Vector3) core.Vec3 {
-    return .{ .x = v.x, .y = v.y, .z = v.z };
 }
 
 /// Mouse, touch, keyboard and gamepad 0 → the player's intent. Mouse look is

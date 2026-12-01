@@ -30,20 +30,22 @@ const Loaded = struct {
     seam_bounds: core.Aabb = .empty,
 };
 
-/// One stored edit for `ac_chunk`: the final value of one channel of a cell.
-pub const AcEdit = extern struct { q: i32, r: i32, channel: u32, value: f32 };
-/// `AcEdit.channel` values (apicult-ffi's `AC_HEIGHT`, `AC_SIZE`).
-pub const ac_height: u32 = 0;
-pub const ac_size: u32 = 1;
+/// How the terrain is coloured and lit; dig bursts take their colour from it too.
+pub const style: core.ChunkMesh.Style = .{};
+
 /// apicult-ffi (`apicult-ffi/src/lib.rs`): HXCK bytes of chunk `q`, `r` with
 /// `n_edits` stored edits of its own cells and entangled ring, freed with
 /// `ac_free`; null (`out_len` 0, `out_err` an `AcError` code) if apicult
 /// can't build it.
-extern fn ac_chunk(chunk_radius: u32, hex_size: f32, max_height: f32, height_seed: u32, radius_seed: u32, q: i32, r: i32, edits: ?[*]const AcEdit, n_edits: usize, out_len: *usize, out_err: *u32) ?[*]u8;
+extern fn ac_chunk(chunk_radius: u32, hex_size: f32, max_height: f32, height_seed: u32, radius_seed: u32, q: i32, r: i32, edits: ?[*]const core.Edits.Edit, n_edits: usize, out_len: *usize, out_err: *u32) ?[*]u8;
 extern fn ac_free(ptr: [*]u8, len: usize) void;
 
 gpa: std.mem.Allocator,
 terrain: core.Terrain,
+/// The dug cells: every chunk is built from noise plus its edits.
+edits: core.Edits,
+/// Scratch for one chunk's edits, reused by every `load`.
+edit_buf: std.ArrayListUnmanaged(core.Edits.Edit) = .empty,
 loaded: std.MultiArrayList(Loaded) = .empty,
 /// Chunks that failed to load, so they aren't retried every frame.
 broken: std.ArrayList(core.Hex) = .empty,
@@ -61,6 +63,7 @@ pub fn init(gpa: std.mem.Allocator) !TerrainStream {
     return .{
         .gpa = gpa,
         .terrain = .init(gpa, core.world.chunk_radius, core.world.hex_size),
+        .edits = .init(gpa, core.world.chunk_radius),
         .material = try terrain_render.loadMaterial(),
     };
 }
@@ -71,6 +74,8 @@ pub fn deinit(s: *TerrainStream) void {
     s.broken.deinit(s.gpa);
     s.pieces.deinit(s.gpa);
     s.terrain.deinit();
+    s.edits.deinit();
+    s.edit_buf.deinit(s.gpa);
     rl.unloadMaterial(s.material);
 }
 
@@ -84,10 +89,7 @@ pub fn update(s: *TerrainStream, x: f32, z: f32, budget: usize) void {
     for (plan.unload) |c| {
         s.unload(core.Hex.indexOf(s.loaded.items(.coord), c).?);
     }
-    for (plan.load) |c| s.load(c) catch |err| {
-        std.log.err("terrain chunk {d},{d}: {t}", .{ c.q, c.r, err });
-        s.broken.append(s.gpa, c) catch std.log.err("out of memory: chunk {d},{d} will be retried", .{ c.q, c.r });
-    };
+    for (plan.load) |c| s.loadOrMarkBroken(c);
     if (!s.stale) return;
     if (s.refresh()) {
         s.refresh_failure_logged = false;
@@ -116,7 +118,7 @@ fn refresh(s: *TerrainStream) error{OutOfMemory}!void {
         mesh.* = null;
         bounds.* = .empty;
         if (want == 0) continue;
-        const cpu = core.ChunkMesh.buildSeams(s.gpa, &chunk, want, .{}) catch {
+        const cpu = core.ChunkMesh.buildSeams(s.gpa, &chunk, want, style) catch {
             complete = false;
             continue;
         };
@@ -143,11 +145,22 @@ const World = struct {
     }
 };
 
+/// Loads `coord`, or logs why not and lists it in `broken`.
+fn loadOrMarkBroken(s: *TerrainStream, coord: core.Hex) void {
+    s.load(coord) catch |err| {
+        std.log.err("terrain chunk {d},{d}: {t}", .{ coord.q, coord.r, err });
+        s.broken.append(s.gpa, coord) catch std.log.err("out of memory: chunk {d},{d} will be retried", .{ coord.q, coord.r });
+    };
+}
+
 fn load(s: *TerrainStream, coord: core.Hex) !void {
     const w = core.world;
+    s.edit_buf.clearRetainingCapacity();
+    try s.edits.forChunk(coord, &s.edit_buf, s.gpa);
     var len: usize = 0;
     var err: u32 = 0;
-    const ptr = ac_chunk(w.chunk_radius, w.hex_size, w.max_height, w.height_seed, w.radius_seed, coord.q, coord.r, null, 0, &len, &err) orelse {
+    const edits = s.edit_buf.items;
+    const ptr = ac_chunk(w.chunk_radius, w.hex_size, w.max_height, w.height_seed, w.radius_seed, coord.q, coord.r, edits.ptr, edits.len, &len, &err) orelse {
         std.log.err("apicult can't build chunk {d},{d}: error {d} (apicult-ffi's AcError)", .{ coord.q, coord.r, err });
         return error.GeneratorFailed;
     };
@@ -156,13 +169,39 @@ fn load(s: *TerrainStream, coord: core.Hex) !void {
     const chunk = try core.Chunk.parse(bytes);
     if (!chunk.coord.eql(coord)) return error.WrongChunk;
 
-    const cpu = try core.ChunkMesh.build(s.gpa, chunk, .{});
+    const cpu = try core.ChunkMesh.build(s.gpa, chunk, style);
     defer cpu.deinit(s.gpa);
     try s.loaded.ensureUnusedCapacity(s.gpa, 1);
     try s.terrain.insert(chunk);
     // Its seam mesh comes from the next `refresh`.
     s.loaded.appendAssumeCapacity(.{ .coord = coord, .bytes = bytes, .chunk = chunk, .mesh = terrain_render.upload(cpu), .bounds = cpu.bounds() });
     s.stale = true;
+}
+
+/// Digs `cell`: stores it `core.Edits.dig_depth` lower (down to
+/// `core.world.min_height`) and rebuilds every loaded chunk whose layout
+/// holds it, 1 to 3 (apicult's consumer rule 3), each from noise plus its
+/// edits. Call it between ECS steps, never during one (systems read the
+/// terrain), and before `update`, whose refresh rebuilds the seams and the
+/// draw list for the reloaded chunks.
+/// @param cell {core.Hex} a loaded cell; any other is ignored.
+/// @returns {?[6]core.Vec3} the cell's face rim before the dig, or null if
+///   nothing was dug (not loaded, or already at `core.world.min_height`).
+pub fn dig(s: *TerrainStream, cell: core.Hex) error{OutOfMemory}!?[6]core.Vec3 {
+    const rim = s.terrain.faceRim(cell) orelse return null;
+    const lowered = core.Edits.dug(rim[0].y);
+    if (lowered == rim[0].y) return null;
+    try s.edits.set(cell, core.Edits.height, lowered);
+    var buf: [3]core.Hex = undefined;
+    for (s.edits.chunksHolding(cell, &buf)) |c| {
+        const i = core.Hex.indexOf(s.loaded.items(.coord), c) orelse continue;
+        s.unload(i);
+        // Not `broken` on a failure: it loaded before, so leave it to
+        // `update`, which retries it (nearest first) and marks it broken
+        // only if that fails too.
+        s.load(c) catch |err| std.log.err("terrain chunk {d},{d}: {t}; reloading after the dig", .{ c.q, c.r, err });
+    }
+    return rim;
 }
 
 /// Frees chunk `i`. `pieces` still names its meshes until the next `refresh`.

@@ -7,12 +7,14 @@ const core = @import("core");
 
 pub const flecs = @import("flecs.zig");
 pub const player = @import("player.zig");
+pub const burst = @import("burst.zig");
 
 /// Registers every component and system on `world`. `ground` is what the
 /// player walks on; it must outlive `world` and only change between
 /// `ecs.progress` calls.
 pub fn register(world: *ecs.world_t, ground: *const core.ground.Ground) void {
     player.register(world, ground);
+    burst.register(world);
 }
 
 test {

@@ -23,6 +23,18 @@ pub const Style = struct {
     sun: Vec3 = sky.sun,
     /// Light on faces turned away from the sun.
     ambient: f32 = 0.55,
+
+    /// A tri's colour: the ground colour at `height`, lit by the sun on a
+    /// surface facing unit `normal`.
+    pub fn color(s: Style, height: f32, normal: Vec3) u32 {
+        const light = s.ambient + (1 - s.ambient) * @max(0, normal.dot(s.sun.normalize()));
+        return palette.shade(palette.ground(height / s.max_height), light);
+    }
+
+    /// The colour of a flat, level face at `height`.
+    pub fn flatColor(s: Style, height: f32) u32 {
+        return s.color(height, Vec3.up);
+    }
 };
 
 /// 3 floats per vertex.
@@ -132,7 +144,6 @@ pub fn upFacing(t: Chunk.Tri) UpTri {
 
 const Writer = struct {
     mesh: ChunkMesh,
-    sun: Vec3,
     style: Style,
     n: usize = 0,
 
@@ -145,7 +156,7 @@ const Writer = struct {
         const rims = try allocator.alloc(f32, n * 2);
         errdefer allocator.free(rims);
         const bridges = try allocator.alloc(f32, n * 2);
-        return .{ .mesh = .{ .positions = positions, .colors = colors, .rims = rims, .bridges = bridges }, .sun = style.sun.normalize(), .style = style };
+        return .{ .mesh = .{ .positions = positions, .colors = colors, .rims = rims, .bridges = bridges }, .style = style };
     }
 
     /// Writes a run of tris: `faces` face tris, then `quad_tris` gap-quad
@@ -155,10 +166,9 @@ const Writer = struct {
         for (tris, 0..) |t, i| {
             const up = upFacing(t);
             const avg = (t.a.y + t.b.y + t.c.y) / 3;
-            const light = w.style.ambient + (1 - w.style.ambient) * @max(0, up.normal.dot(w.sun));
             const in_quad = i >= faces and i < faces + quad_tris;
             const edges: ?Edges = if (in_quad) quadEdges(quads[(i - faces) & ~@as(usize, 1) ..][0..2].*) else null;
-            w.tri(up, palette.shade(palette.ground(avg / w.style.max_height), light), edges);
+            w.tri(up, w.style.color(avg, up.normal), edges);
         }
     }
 
@@ -206,10 +216,8 @@ test "faces are flat-shaded at their cell's height colour" {
     defer m.deinit(testing.allocator);
     const cell = chunk.cells[0];
     // A flat face: normal straight up, fully lit by the sun's vertical part.
-    const up_light = style.ambient + (1 - style.ambient) * style.sun.normalize().y;
-    const want = palette.shade(palette.ground(cell.height / style.max_height), up_light);
     const i = 0; // cell 0's first vertex
-    try testing.expectEqual(want, std.mem.readInt(u32, m.colors[i * 4 ..][0..4], .big));
+    try testing.expectEqual(style.flatColor(cell.height), std.mem.readInt(u32, m.colors[i * 4 ..][0..4], .big));
 }
 
 test "rims: lines only in gap quads, each vertex on one of the quad's rims" {
