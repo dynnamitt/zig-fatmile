@@ -182,9 +182,13 @@ fn load(s: *TerrainStream, coord: core.Hex) !void {
 /// current. Call it between ECS steps, never during one (systems read the
 /// terrain).
 /// @param cell {core.Hex} a loaded cell; any other is ignored.
-pub fn dig(s: *TerrainStream, cell: core.Hex) error{OutOfMemory}!void {
-    const current = s.terrain.cellHeight(cell) orelse return;
-    try s.edits.set(cell, core.Edits.height, core.Edits.dug(current));
+/// @returns {?[6]core.Vec3} the cell's face rim before the dig, or null if
+///   nothing was dug (not loaded, or already at `core.Edits.min_height`).
+pub fn dig(s: *TerrainStream, cell: core.Hex) error{OutOfMemory}!?[6]core.Vec3 {
+    const rim = s.terrain.faceRim(cell) orelse return null;
+    const lowered = core.Edits.dug(rim[0].y);
+    if (lowered == rim[0].y) return null;
+    try s.edits.set(cell, core.Edits.height, lowered);
     var buf: [3]core.Hex = undefined;
     for (core.Edits.chunksHolding(cell, core.world.chunk_radius, &buf)) |c| {
         const i = core.Hex.indexOf(s.loaded.items(.coord), c) orelse continue;
@@ -193,6 +197,7 @@ pub fn dig(s: *TerrainStream, cell: core.Hex) error{OutOfMemory}!void {
     }
     // On failure `pieces` is left empty and `stale` set: the next `update` retries.
     s.refresh() catch std.log.err("out of memory: terrain draw list is behind after a dig", .{});
+    return rim;
 }
 
 /// Frees chunk `i`. `pieces` still names its meshes until the next `refresh`.

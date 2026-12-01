@@ -55,6 +55,8 @@ var was_touching = false;
 var stats: core.FrameStats = .{};
 /// Debug: metres the camera floats above the player's eye. No upper limit.
 var lift: f32 = 0;
+/// Seeds each dig burst's spread.
+var burst_seed: std.Random.SplitMix64 = .init(0x5eed_d16);
 
 pub fn main() !void {
     rl.setConfigFlags(.{ .window_resizable = true });
@@ -111,9 +113,14 @@ fn frame() callconv(.c) void {
     const cell = cellUnderPointer(cam);
     // Between steps, like `update`: the dig rebuilds terrain the systems read.
     if (cell) |c| if (rl.isMouseButtonPressed(.right) or rl.isKeyPressed(.f)) {
-        stream.dig(c) catch std.log.err("out of memory: couldn't dig cell {d},{d}", .{ c.q, c.r });
+        const old_rim = stream.dig(c) catch blk: {
+            std.log.err("out of memory: couldn't dig cell {d},{d}", .{ c.q, c.r });
+            break :blk null;
+        };
+        // The old top bursts out as the cell drops; a new seed per dig.
+        if (old_rim) |rim| _ = game.burst.spawn(world, .init(rim, burst_seed.next()));
     };
-    const draws = scene.draw(cam, sky, stream.pieces.items, stream.material);
+    const draws = scene.draw(cam, sky, stream.pieces.items, stream.material, world, clock.alpha());
 
     // CPU work = ECS steps + chunk loads + issuing draw calls, up to here.
     // Flush raylib's last draw batch first so it counts. GPU time isn't

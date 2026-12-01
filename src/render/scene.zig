@@ -6,6 +6,8 @@ const core = @import("core");
 const terrain = @import("terrain.zig");
 const glsl = @import("glsl.zig");
 const Sky = @import("Sky.zig");
+const chips = @import("chips.zig");
+const ecs = @import("zflecs");
 
 const p = game.player;
 
@@ -29,9 +31,11 @@ pub fn camera(v: p.View) rl.Camera3D {
     };
 }
 
-/// Draws the world: the terrain pieces in view, then the sky behind them.
+/// Draws the world: the terrain pieces in view, the dig bursts' chips at
+/// their age `alpha` of the way into the current step, then the sky behind
+/// them.
 /// @returns {usize} how many terrain meshes were drawn.
-pub fn draw(cam: rl.Camera3D, sky: Sky, pieces: []const terrain.Piece, material: rl.Material) usize {
+pub fn draw(cam: rl.Camera3D, sky: Sky, pieces: []const terrain.Piece, material: rl.Material, world: *ecs.world_t, alpha: f32) usize {
     const height = @max(0, cam.position.y);
     rl.gl.rlSetClipPlanes(@max(near, height * near_per_height), far + height); // read by beginMode3D
     rl.beginMode3D(cam);
@@ -39,6 +43,11 @@ pub fn draw(cam: rl.Camera3D, sky: Sky, pieces: []const terrain.Piece, material:
     const view_proj = glsl.viewProj();
     const eye: core.Vec3 = .{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
     const n = terrain.draw(pieces, terrain.frustumOf(view_proj), eye, material);
+    chips.draw(world, alpha, vec3(cam.target).sub(eye).normalize());
     sky.draw(view_proj);
     return n;
+}
+
+fn vec3(v: rl.Vector3) core.Vec3 {
+    return .{ .x = v.x, .y = v.y, .z = v.z };
 }
