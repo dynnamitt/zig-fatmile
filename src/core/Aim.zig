@@ -1,4 +1,6 @@
-//! Where the shovel aims: it follows the last input used. The mouse moving
+//! Where the shovel aims. By default (`free` off) always the screen centre,
+//! aiming along the view: the mouse turns the view instead (mouse look). With
+//! `free` on, it follows the last input used: the mouse moving
 //! frees the shovel to the mouse position, where the dig hits the cell
 //! under it; a touch or the gamepad (a stick crossing its deadzone, a
 //! button) puts it back at the screen centre, aiming along the view. The
@@ -44,7 +46,13 @@ pub const Input = struct {
     pad_button: bool = false,
 };
 
+/// Whether the mouse moving frees the shovel; off, it stays at the centre.
+free: bool = false,
 mode: Mode = .centre,
+/// This frame's mouse motion is the mouse's own: no touch this frame or
+/// last moved its position, and there was a last frame to move from (null
+/// `last_mouse` also after the cursor was locked or released).
+mouse_own: bool = false,
 /// Where the shovel is drawn in `.mouse` mode, px.
 pointer: [2]f32 = .{ 0, 0 },
 /// Last frame's mouse position; null before the first frame.
@@ -75,10 +83,11 @@ pub fn update(a: *Aim, in: Input) [2]f32 {
     a.last_mouse = in.mouse;
     a.last_touch_id = in.touch_id;
     a.touched_last = touched;
+    a.mouse_own = last != null and !touched and !touched_last;
 
     if (touched or stick_moved or in.pad_button) {
         a.mode = .centre;
-    } else if (!touched_last and a.mode == .centre) {
+    } else if (a.free and !touched_last and a.mode == .centre) {
         if (last) |l| if (!std.meta.eql(l, in.mouse)) {
             a.mode = .mouse;
             // A drag that frees the shovel holds it where the mouse was.
@@ -90,6 +99,14 @@ pub fn update(a: *Aim, in: Input) [2]f32 {
     return a.pointer;
 }
 
+/// Switches `free`, back at the centre, forgetting the last mouse position:
+/// the cursor's lock or release moves it, which mustn't free the shovel.
+pub fn toggleFree(a: *Aim) void {
+    a.free = !a.free;
+    a.mode = .centre;
+    a.last_mouse = null;
+}
+
 fn onScreen(at: [2]f32, screen_size: [2]f32) [2]f32 {
     return .{ std.math.clamp(at[0], 0, screen_size[0]), std.math.clamp(at[1], 0, screen_size[1]) };
 }
@@ -99,7 +116,7 @@ const screen: [2]f32 = .{ 800, 450 };
 const centre: [2]f32 = .{ 400, 225 };
 
 test "starts at the centre; the mouse moving frees it" {
-    var a: Aim = .{};
+    var a: Aim = .{ .free = true };
     try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 10, 10 } }));
     try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 10, 10 } }));
     try testing.expectEqual([2]f32{ 12, 10 }, a.update(.{ .screen = screen, .mouse = .{ 12, 10 } }));
@@ -109,14 +126,14 @@ test "starts at the centre; the mouse moving frees it" {
 }
 
 test "a click alone keeps the centre" {
-    var a: Aim = .{};
+    var a: Aim = .{ .free = true };
     _ = a.update(.{ .screen = screen, .mouse = .{ 10, 10 } });
     _ = a.update(.{ .screen = screen, .mouse = .{ 10, 10 } });
     try testing.expectEqual(Mode.centre, a.mode);
 }
 
 test "the gamepad takes it back to the centre" {
-    var a: Aim = .{};
+    var a: Aim = .{ .free = true };
     _ = a.update(.{ .screen = screen, .mouse = .{ 0, 0 } });
     _ = a.update(.{ .screen = screen, .mouse = .{ 5, 0 } });
     try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 5, 0 }, .pad_button = true }));
@@ -126,7 +143,7 @@ test "the gamepad takes it back to the centre" {
 }
 
 test "a stick resting past its deadzone doesn't hold the centre" {
-    var a: Aim = .{};
+    var a: Aim = .{ .free = true };
     const drift: [4]f32 = .{ 0, 0, 0.2, 0 };
     _ = a.update(.{ .screen = screen, .mouse = .{ 0, 0 }, .sticks = drift });
     try testing.expectEqual(Mode.centre, a.mode);
@@ -137,7 +154,7 @@ test "a stick resting past its deadzone doesn't hold the centre" {
 }
 
 test "a touch, and the mouse jump as it lands and lifts, keep the centre" {
-    var a: Aim = .{};
+    var a: Aim = .{ .free = true };
     _ = a.update(.{ .screen = screen, .mouse = .{ 0, 0 } });
     _ = a.update(.{ .screen = screen, .mouse = .{ 3, 0 } });
     // The finger lands: the mouse position jumps to it.
@@ -151,7 +168,7 @@ test "a touch, and the mouse jump as it lands and lifts, keep the centre" {
 }
 
 test "a tap between two frames shows only as a new touch id" {
-    var a: Aim = .{};
+    var a: Aim = .{ .free = true };
     _ = a.update(.{ .screen = screen, .mouse = .{ 0, 0 } });
     _ = a.update(.{ .screen = screen, .mouse = .{ 3, 0 } });
     try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 500, 100 }, .touch_id = 7 }));
@@ -159,7 +176,7 @@ test "a tap between two frames shows only as a new touch id" {
 }
 
 test "a drag holds the shovel; it stays on the screen" {
-    var a: Aim = .{};
+    var a: Aim = .{ .free = true };
     _ = a.update(.{ .screen = screen, .mouse = .{ 0, 0 } });
     _ = a.update(.{ .screen = screen, .mouse = .{ 100, 100 } });
     try testing.expectEqual([2]f32{ 100, 100 }, a.update(.{ .screen = screen, .mouse = .{ 300, 100 }, .dragging = true }));
@@ -167,7 +184,32 @@ test "a drag holds the shovel; it stays on the screen" {
 }
 
 test "a drag from the centre frees the shovel where it began" {
-    var a: Aim = .{};
+    var a: Aim = .{ .free = true };
     _ = a.update(.{ .screen = screen, .mouse = .{ 100, 100 } });
     try testing.expectEqual([2]f32{ 100, 100 }, a.update(.{ .screen = screen, .mouse = .{ 150, 100 }, .dragging = true }));
+}
+
+test "not free: the mouse never moves it; a touch's jump isn't the mouse's own" {
+    var a: Aim = .{};
+    _ = a.update(.{ .screen = screen, .mouse = .{ 0, 0 } });
+    try testing.expect(!a.mouse_own); // no last frame
+    try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 50, 0 } }));
+    try testing.expect(a.mouse_own);
+    _ = a.update(.{ .screen = screen, .mouse = .{ 400, 300 }, .touched = true, .touch_id = 1 });
+    try testing.expect(!a.mouse_own);
+    _ = a.update(.{ .screen = screen, .mouse = .{ 420, 300 }, .touch_id = 1 }); // the lift
+    try testing.expect(!a.mouse_own);
+    _ = a.update(.{ .screen = screen, .mouse = .{ 421, 300 }, .touch_id = 1 });
+    try testing.expect(a.mouse_own);
+}
+
+test "toggleFree goes back to the centre and ignores the cursor's jump" {
+    var a: Aim = .{ .free = true };
+    _ = a.update(.{ .screen = screen, .mouse = .{ 0, 0 } });
+    _ = a.update(.{ .screen = screen, .mouse = .{ 5, 0 } });
+    a.toggleFree();
+    try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 90, 90 } }));
+    a.toggleFree();
+    try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 400, 225 } }));
+    try testing.expectEqual([2]f32{ 401, 225 }, a.update(.{ .screen = screen, .mouse = .{ 401, 225 } }));
 }

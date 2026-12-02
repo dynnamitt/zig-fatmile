@@ -19,7 +19,7 @@ zig build -Dtarget=wasm32-emscripten -Doptimize=ReleaseSmall   # browser build �
 
 A low-poly first-person hex-terrain world: walk, dig with a shovel, clear pines and giant mushrooms, and eventually ride bikes. The plan is in [issue #1](https://github.com/dynnamitt/zig-fatmile/issues/1).
 
-Today you can walk the hex terrain: drag with the left mouse button (or one finger) to look, R or the page's **auto-walk** button to walk on without holding anything, WASD or the left stick to walk, arrows or the right stick to turn. For debugging, E raises the camera above you and Q lowers it again, with no upper limit; the speed grows with height. You can't climb slopes steeper than 45°, but you can always go down them. Chunks load around you as you walk; the readout in the corner counts them.
+Today you can walk the hex terrain: move the mouse to look (the cursor is locked; M frees it, and then you look by dragging with the left button and the shovel follows the mouse; on the web, click to lock it again after Escape), drag one finger to look on a touchscreen, R or the page's **auto-walk** button to walk on without holding anything, WASD or the left stick to walk, arrows or the right stick to turn. For debugging, E raises the camera above you and Q lowers it again, with no upper limit; the speed grows with height. You can't climb slopes steeper than 45°, but you can always go down them. Chunks load around you as you walk; the readout in the corner counts them.
 
 ## Terrain
 
