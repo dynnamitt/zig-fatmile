@@ -31,3 +31,11 @@ pub const OneCell = struct {
         return null;
     }
 };
+
+/// The cells in `list` edited.
+pub const EditedCells = struct {
+    list: []const Hex,
+    pub fn edited(e: EditedCells, h: Hex) bool {
+        return Hex.indexOf(e.list, h) != null;
+    }
+};

@@ -174,7 +174,7 @@ fn refresh(s: *TerrainStream) error{OutOfMemory}!void {
         piece.seams = null;
         piece.bounds = own;
         if (want == 0) continue;
-        const cpu = core.ChunkMesh.buildSeams(s.gpa, &chunk, want, style) catch {
+        const cpu = core.ChunkMesh.buildSeams(s.gpa, &chunk, want, &s.edits, style) catch {
             complete = false;
             continue;
         };
@@ -296,7 +296,7 @@ const Cleared = struct {
     terrain: *const core.Terrain,
     cell: core.Hex,
 
-    pub fn despawns(c: Cleared, prop: anytype) bool {
+    pub fn picks(c: Cleared, prop: anytype) bool {
         return switch (@TypeOf(prop)) {
             core.Stone => core.stones.clearedBy(c.terrain, c.cell, prop),
             core.Shroom => core.shrooms.clearedBy(c.terrain, c.cell, prop),
@@ -354,7 +354,7 @@ fn load(s: *TerrainStream, coord: core.Hex) !void {
     const chunk = try core.Chunk.parse(bytes);
     if (!chunk.coord.eql(coord)) return error.WrongChunk;
 
-    const cpu = try core.ChunkMesh.build(s.gpa, chunk, style);
+    const cpu = try core.ChunkMesh.build(s.gpa, chunk, &s.edits, style);
     defer cpu.deinit(s.gpa);
     try s.loaded.ensureUnusedCapacity(s.gpa, 1);
     try s.terrain.insert(chunk);
@@ -363,25 +363,49 @@ fn load(s: *TerrainStream, coord: core.Hex) !void {
     s.stale = true;
 }
 
-/// Whether `dig` would lower `cell`: it's loaded and above `core.world.min_height`.
-pub fn canDig(s: *const TerrainStream, cell: core.Hex) bool {
-    const h = (s.terrain.faceRim(cell) orelse return false)[0].y;
-    return core.Edits.dug(h) != h;
+/// What a dig of `cell` would do (`core.dig`): `verdictAt`, and for a
+/// `can_dig` cell `.shroom` if a loaded shroom entity `core.dig.blocks` it.
+pub fn canDig(s: *const TerrainStream, cell: core.Hex) core.dig.Verdict {
+    const v = core.dig.verdictAt(&s.terrain, cell);
+    if (v != .can_dig) return v;
+    const blocked: Blocked = .{ .terrain = &s.terrain, .cell = cell };
+    var buf: [3]core.Hex = undefined;
+    for (s.edits.chunksHolding(cell, &buf)) |c| {
+        // A holding chunk without its props yet would place them after the
+        // dig, skipping the dug parts, so a blocking shroom would never show.
+        const i = core.Hex.indexOf(s.loaded.items(.coord), c) orelse return .no_cell;
+        const parent = s.loaded.items(.props)[i] orelse return .no_cell;
+        if (game.chunk.any(s.world, parent, core.Shroom, blocked)) return .shroom;
+    }
+    return v;
 }
 
-/// Digs `cell`: stores it `core.Edits.dig_depth` lower (down to
-/// `core.world.min_height`) and rebuilds every loaded chunk whose layout
-/// holds it, 1 to 3 (apicult's consumer rule 3), each from noise plus its
-/// edits; their stones and shrooms stay, but for those on the parts round the dug cell. Call it
-/// between ECS steps, never during one (systems read the terrain), and
-/// before `update`, whose refresh rebuilds the seams for the reloaded chunks.
-/// @param cell {core.Hex} a loaded cell; any other is ignored.
+/// The shrooms that stop a dig of `cell` (`core.dig.blocks`).
+const Blocked = struct {
+    terrain: *const core.Terrain,
+    cell: core.Hex,
+
+    pub fn picks(b: Blocked, shroom: core.Shroom) bool {
+        return core.dig.blocks(b.terrain, b.cell, shroom);
+    }
+};
+
+/// Digs `cell` to the height `canDig` gives and rebuilds every loaded chunk
+/// whose layout holds it, 1 to 3 (apicult's consumer rule 3), each from
+/// noise plus its edits; their stones and shrooms stay, but for those on the
+/// parts round the dug cell. Call it between ECS steps, never during one
+/// (systems read the terrain), and before `update`, whose refresh rebuilds
+/// the seams for the reloaded chunks.
+/// @param cell {core.Hex} the cell to dig.
 /// @returns {?[6]core.Vec3} the cell's face rim before the dig, or null if
-///   nothing was dug (not loaded, or already at `core.world.min_height`).
+///   nothing was dug (`canDig` isn't `can_dig`).
 pub fn dig(s: *TerrainStream, cell: core.Hex) error{OutOfMemory}!?[6]core.Vec3 {
-    if (!s.canDig(cell)) return null;
+    const to = switch (s.canDig(cell)) {
+        .can_dig => |h| h,
+        else => return null,
+    };
     const rim = s.terrain.faceRim(cell).?;
-    try s.edits.dig(cell, rim[0].y);
+    try s.edits.dig(cell, rim[0].y, to);
     var buf: [3]core.Hex = undefined;
     for (s.edits.chunksHolding(cell, &buf)) |c| {
         const i = core.Hex.indexOf(s.loaded.items(.coord), c) orelse continue;

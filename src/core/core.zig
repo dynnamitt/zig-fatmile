@@ -13,6 +13,7 @@ pub const Chunk = @import("Chunk.zig");
 pub const world = @import("world.zig");
 pub const Terrain = @import("Terrain.zig");
 pub const Edits = @import("Edits.zig");
+pub const dig = @import("dig.zig");
 pub const ChunkMesh = @import("ChunkMesh.zig");
 pub const DigBurst = @import("DigBurst.zig");
 pub const Fbm = @import("Fbm.zig");

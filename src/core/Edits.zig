@@ -55,12 +55,13 @@ pub fn deinit(e: *Edits) void {
     e.originals.deinit(e.allocator);
 }
 
-/// Digs `cell`, whose height is `current`: stores it `dug(current)`, and
-/// on its first dig keeps `current` as its `original`.
-pub fn dig(e: *Edits, cell: Hex, current: f32) error{OutOfMemory}!void {
+/// Digs `cell`, whose height is `current`, down to `to` (the dig rule's
+/// `dig.Verdict.can_dig`), and on its first dig keeps `current` as its
+/// `original`.
+pub fn dig(e: *Edits, cell: Hex, current: f32, to: f32) error{OutOfMemory}!void {
     const gop = try e.originals.getOrPut(e.allocator, cell);
     if (!gop.found_existing) gop.value_ptr.* = current;
-    e.set(cell, height, dug(current)) catch |err| {
+    e.set(cell, height, to) catch |err| {
         if (!gop.found_existing) _ = e.originals.remove(cell);
         return err;
     };
@@ -220,9 +221,9 @@ test "dig: lowers the cell and keeps its first height" {
     defer e.deinit();
     const cell: Hex = .{ .q = -2, .r = 5 };
     try testing.expectEqual(null, e.original(cell));
-    try e.dig(cell, 7);
-    try e.dig(cell, 6);
-    try testing.expectEqual(5, e.get(cell, height));
+    try e.dig(cell, 7, 6);
+    try e.dig(cell, 6, 5.5);
+    try testing.expectEqual(5.5, e.get(cell, height));
     try testing.expectEqual(7, e.original(cell));
     try testing.expect(e.edited(cell));
     try testing.expectEqual(null, e.original(.{ .q = -2, .r = 4 }));

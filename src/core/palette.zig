@@ -32,6 +32,12 @@ pub const stone_side: u32 = 0x3E3036FF;
 pub const stone_bevel: u32 = 0x56454AFF;
 pub const stone_top: u32 = 0x6E5C5CFF;
 
+/// The shovel crosshair's ring: its handle's colour (the palest ground stop), `HANDLE` in
+/// artwork/shovel-pointer.sh.
+pub const crosshair: u32 = ground_stops[3];
+/// The outline of a shovel that can't dig the cell under it.
+pub const shovel_blocked: u32 = 0xD8322AFF; // signal red
+
 /// Ground colour by height, low to high: teal hollows, sand slopes, pale crests.
 pub const ground_stops = [_]u32{ 0x1E4A48FF, teal, sand, 0xE8DCB8FF };
 

@@ -58,8 +58,9 @@ var aim: core.Aim = .{};
 var stats: core.FrameStats = .{};
 /// Debug: metres the camera floats above the player's eye. No upper limit.
 var lift: f32 = 0;
-/// A diggable cell is under the shovel this frame; see `fatmile_can_dig`.
-var can_dig = false;
+/// What a dig of the cell under the shovel would do this frame; see
+/// `fatmile_can_dig`.
+var verdict: core.dig.Verdict = .no_cell;
 /// Seeds each dig burst's spread.
 var burst_seed: std.Random.SplitMix64 = .init(0x5eed_d16);
 
@@ -124,7 +125,7 @@ fn frame() callconv(.c) void {
     }));
     const ray = scene.viewThrough(view, shovel_at);
     const cell = stream.terrain.faceAlong(ray.eye, ray.dir, game.player.reach);
-    can_dig = if (cell) |c| stream.canDig(c) else false;
+    verdict = if (cell) |c| stream.canDig(c) else .no_cell;
     // Between steps, never during one: systems read the terrain. The dig
     // goes first, so `update`'s refresh covers the chunks it rebuilds.
     if (cell) |c| if (digPressed()) {
@@ -133,7 +134,10 @@ fn frame() callconv(.c) void {
             break :blk null;
         };
         // The old top bursts out as the cell drops; a new seed per dig.
-        if (old_rim) |rim| _ = game.burst.spawn(world, .init(rim, TerrainStream.style.flatColor(rim[0].y), burst_seed.next()));
+        if (old_rim) |rim| {
+            _ = game.burst.spawn(world, .init(rim, TerrainStream.style.flatColor(rim[0].y), burst_seed.next()));
+            verdict = stream.canDig(c); // the shovel and dig button show the dug cell's new state
+        }
     };
     const at = ecs.get(world, player, game.player.Position).?.at;
     stream.update(at.x, at.z, TerrainStream.loads_per_frame, TerrainStream.prop_loads_per_frame);
@@ -153,7 +157,7 @@ fn frame() callconv(.c) void {
     stats.add(rl.getFrameTime(), @floatCast(rl.getTime() - work_start));
     hud.drawStats(stats, stream.loaded.len, draws, auto_walk, lift);
     hud.drawHint();
-    shovel.draw(shovel_at, cell != null);
+    shovel.draw(shovel_at, verdict);
 }
 
 /// Whether `digPressed` would dig now. The web page (web/shell.html)
@@ -161,7 +165,7 @@ fn frame() callconv(.c) void {
 /// the button then presses F, the game's own input. Natively nothing calls
 /// it, but it's the same code.
 export fn fatmile_can_dig() bool {
-    return can_dig;
+    return verdict == .can_dig;
 }
 
 /// F, right-click or the gamepad's dig button, pressed this frame.

@@ -5,6 +5,7 @@
 //! Faces stay clean.
 const std = @import("std");
 const Chunk = @import("Chunk.zig");
+const Hex = @import("Hex.zig");
 const Vec3 = @import("vec.zig").Vec3;
 const Aabb = @import("Aabb.zig");
 const palette = @import("palette.zig");
@@ -58,6 +59,12 @@ rims: []f32,
 /// 2 floats per vertex (the second GPU texcoord): likewise, to the quad's
 /// two bridge edges, which cross the gap.
 bridges: []f32,
+/// 4 equal bytes per vertex (GPU bone indices: raylib's one byte attribute
+/// besides colour): 1 on the tris of an aligned gap quad or junction, else
+/// 0. A gap quad is aligned when its two cells' heights are exactly equal
+/// and one of them is edited, a junction when its three cells' are and one
+/// is edited; level cells straight from the generator never are.
+aligned: []u8,
 
 /// A gap quad's edges: its two rims (each along one cell's side), then its
 /// two bridges. Each lies wholly in one of the quad's two tris.
@@ -75,11 +82,12 @@ pub fn bounds(m: ChunkMesh) Aabb {
 
 /// The mesh of `chunk`'s own triangles.
 /// @param chunk {Chunk} the parsed chunk.
+/// @param edits {anytype} has `fn edited(Hex) bool` (`Edits`), for `aligned`.
 /// @param style {Style} colours and light.
 /// @returns {ChunkMesh} every tri of `chunk.tris`; free with `deinit`.
-pub fn build(allocator: std.mem.Allocator, chunk: Chunk, style: Style) error{OutOfMemory}!ChunkMesh {
+pub fn build(allocator: std.mem.Allocator, chunk: Chunk, edits: anytype, style: Style) error{OutOfMemory}!ChunkMesh {
     var w: Writer = try .init(allocator, chunk.tris.len, style);
-    for (0..chunk.cells.len) |i| w.run(chunk.cellTris(i), Chunk.face_tris, Chunk.quad_tris);
+    for (0..chunk.cells.len) |i| w.run(chunk.cellTris(i), Chunk.face_tris, Chunk.quad_tris, edits);
     std.debug.assert(w.n == chunk.tris.len);
     return w.mesh;
 }
@@ -90,9 +98,10 @@ pub fn build(allocator: std.mem.Allocator, chunk: Chunk, style: Style) error{Out
 /// @param chunk {*const Chunk} the carrier, whose seam tris these are.
 /// @param mask {Chunk.SeamMask} bit `i` takes the tris keyed `chunk.groups()[i]`,
 ///   e.g. from `Chunk.drawnSeams`.
+/// @param edits {anytype} has `fn edited(Hex) bool` (`Edits`), for `aligned`.
 /// @param style {Style} colours and light.
 /// @returns {ChunkMesh} those tris, none if `mask` is 0; free with `deinit`.
-pub fn buildSeams(allocator: std.mem.Allocator, chunk: *const Chunk, mask: Chunk.SeamMask, style: Style) error{OutOfMemory}!ChunkMesh {
+pub fn buildSeams(allocator: std.mem.Allocator, chunk: *const Chunk, mask: Chunk.SeamMask, edits: anytype, style: Style) error{OutOfMemory}!ChunkMesh {
     var n: usize = 0;
     for (chunk.seam_keys) |k| {
         if (inMask(chunk, mask, k)) n += 1;
@@ -102,9 +111,9 @@ pub fn buildSeams(allocator: std.mem.Allocator, chunk: *const Chunk, mask: Chunk
     while (it.next()) |item| {
         // A ring cell's quads share one key, so pairs stay whole.
         const nq = item.cell.n_quad_tris;
-        if (nq > 0 and inMask(chunk, mask, item.keys[0])) w.run(item.tris[0..nq], 0, nq);
+        if (nq > 0 and inMask(chunk, mask, item.keys[0])) w.run(item.tris[0..nq], 0, nq, edits);
         for (item.keys[nq..], nq..) |k, j| {
-            if (inMask(chunk, mask, k)) w.run(item.tris[j..][0..1], 0, 0);
+            if (inMask(chunk, mask, k)) w.run(item.tris[j..][0..1], 0, 0, edits);
         }
     }
     std.debug.assert(w.n == n);
@@ -121,6 +130,7 @@ pub fn deinit(m: ChunkMesh, allocator: std.mem.Allocator) void {
     allocator.free(m.colors);
     allocator.free(m.rims);
     allocator.free(m.bridges);
+    allocator.free(m.aligned);
 }
 
 /// The edges of a gap quad (`Chunk.quadCorners`): its rims `d`–`a` and
@@ -128,6 +138,21 @@ pub fn deinit(m: ChunkMesh, allocator: std.mem.Allocator) void {
 fn quadEdges(pair: [2]Chunk.Tri) Edges {
     const a, const b, const c, const d = Chunk.quadCorners(pair);
     return .{ .{ d, a }, .{ b, c }, .{ a, b }, .{ c, d } };
+}
+
+fn editedAt(edits: anytype, p: Vec3) bool {
+    return edits.edited(Hex.fromWorld(p.x, p.z, world.hex_size));
+}
+
+/// A gap quad's two cells are level (exactly) and one of them is dug.
+fn quadAligned(pair: [2]Chunk.Tri, edits: anytype) bool {
+    const a, const b, _, _ = Chunk.quadCorners(pair);
+    return a.y == b.y and (editedAt(edits, a) or editedAt(edits, b));
+}
+
+/// A junction's three cells are level (exactly) and one of them is dug.
+fn junctionAligned(t: Chunk.Tri, edits: anytype) bool {
+    return t.a.y == t.b.y and t.b.y == t.c.y and (editedAt(edits, t.a) or editedAt(edits, t.b) or editedAt(edits, t.c));
 }
 
 /// Distance from `p` to the line through `l[0]` and `l[1]`.
@@ -162,29 +187,35 @@ const Writer = struct {
         const rims = try allocator.alloc(f32, n * 2);
         errdefer allocator.free(rims);
         const bridges = try allocator.alloc(f32, n * 2);
-        return .{ .mesh = .{ .positions = positions, .colors = colors, .rims = rims, .bridges = bridges }, .style = style };
+        errdefer allocator.free(bridges);
+        const aligned = try allocator.alloc(u8, n * 4);
+        return .{ .mesh = .{ .positions = positions, .colors = colors, .rims = rims, .bridges = bridges, .aligned = aligned }, .style = style };
     }
 
     /// Writes a run of tris: `faces` face tris, then `quad_tris` gap-quad
     /// tris in `[a,b,c], [a,c,d]` pairs, then junction tris.
-    fn run(w: *Writer, tris: []align(1) const Chunk.Tri, faces: usize, quad_tris: usize) void {
+    /// Heights come from vertex y: ring cells have no `Cell` record.
+    fn run(w: *Writer, tris: []align(1) const Chunk.Tri, faces: usize, quad_tris: usize, edits: anytype) void {
         const quads = tris[faces..][0..quad_tris];
         for (tris, 0..) |t, i| {
             const up = upFacing(t);
             const avg = (t.a.y + t.b.y + t.c.y) / 3;
             const in_quad = i >= faces and i < faces + quad_tris;
-            const edges: ?Edges = if (in_quad) quadEdges(quads[(i - faces) & ~@as(usize, 1) ..][0..2].*) else null;
-            w.tri(up, w.style.color(avg, up.normal), edges);
+            const pair: [2]Chunk.Tri = if (in_quad) quads[(i - faces) & ~@as(usize, 1) ..][0..2].* else undefined;
+            const edges: ?Edges = if (in_quad) quadEdges(pair) else null;
+            const aligned = if (in_quad) quadAligned(pair, edits) else i >= faces and junctionAligned(t, edits);
+            w.tri(up, w.style.color(avg, up.normal), edges, aligned);
         }
     }
 
     /// `edges`: the gap quad's edges if the tri is half of one. Each vertex's
     /// distances come from its own position, so winding doesn't matter.
-    fn tri(w: *Writer, up: UpTri, color: u32, edges: ?Edges) void {
+    fn tri(w: *Writer, up: UpTri, color: u32, edges: ?Edges, aligned: bool) void {
         for ([_]Vec3{ up.tri.a, up.tri.b, up.tri.c }, 0..) |v, k| {
             const i = w.n * 3 + k;
             w.mesh.positions[i * 3 ..][0..3].* = .{ v.x, v.y, v.z };
             std.mem.writeInt(u32, w.mesh.colors[i * 4 ..][0..4], color, .big); // RGBA byte order
+            w.mesh.aligned[i * 4 ..][0..4].* = @splat(@intFromBool(aligned));
             const e = edges orelse {
                 w.mesh.rims[i * 2 ..][0..2].* = @splat(no_rim);
                 w.mesh.bridges[i * 2 ..][0..2].* = @splat(no_rim);
@@ -199,10 +230,11 @@ const Writer = struct {
 
 const testing = std.testing;
 const test_data = @import("test_data.zig");
+const no_edits: test_data.NoEdits = .{};
 
 test "builds every terrain tri, wound counter-clockwise from above" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
-    const m = try build(testing.allocator, chunk, .{});
+    const m = try build(testing.allocator, chunk, no_edits, .{});
     defer m.deinit(testing.allocator);
     try testing.expectEqual(3 * chunk.tris.len, m.vertexCount());
     for (0..m.vertexCount() / 3) |t| {
@@ -218,7 +250,7 @@ test "builds every terrain tri, wound counter-clockwise from above" {
 test "faces are flat-shaded at their cell's height colour" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
     const style: Style = .{};
-    const m = try build(testing.allocator, chunk, style);
+    const m = try build(testing.allocator, chunk, no_edits, style);
     defer m.deinit(testing.allocator);
     const cell = chunk.cells[0];
     // A flat face: normal straight up, fully lit by the sun's vertical part.
@@ -228,7 +260,7 @@ test "faces are flat-shaded at their cell's height colour" {
 
 test "rims: lines only in gap quads, each vertex on one of the quad's rims" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
-    const m = try build(testing.allocator, chunk, .{});
+    const m = try build(testing.allocator, chunk, no_edits, .{});
     defer m.deinit(testing.allocator);
     var quads: usize = 0;
     for (chunk.cells, 0..) |cell, c| {
@@ -261,7 +293,7 @@ test "seam mesh: each group's tris, lines in their quads, none in their junction
     const chunk = try Chunk.parse(test_data.chunk_bytes);
     var total: usize = 0;
     for (chunk.groups(), 0..) |key, g| {
-        const m = try buildSeams(testing.allocator, &chunk, @as(Chunk.SeamMask, 1) << @intCast(g), .{});
+        const m = try buildSeams(testing.allocator, &chunk, @as(Chunk.SeamMask, 1) << @intCast(g), no_edits, .{});
         defer m.deinit(testing.allocator);
         var want: usize = 0;
         for (chunk.seam_keys) |k| want += @intFromBool(k.eql(key));
@@ -272,7 +304,7 @@ test "seam mesh: each group's tris, lines in their quads, none in their junction
     }
     try testing.expectEqual(chunk.seam_tris.len, total);
 
-    const all = try buildSeams(testing.allocator, &chunk, ~@as(Chunk.SeamMask, 0), .{});
+    const all = try buildSeams(testing.allocator, &chunk, ~@as(Chunk.SeamMask, 0), no_edits, .{});
     defer all.deinit(testing.allocator);
     try testing.expectEqual(3 * chunk.seam_tris.len, all.vertexCount());
     var quad_verts: usize = 0;
@@ -286,7 +318,7 @@ test "seam mesh: each group's tris, lines in their quads, none in their junction
     var quad_tris: usize = 0;
     for (chunk.ring) |c| quad_tris += c.n_quad_tris;
     try testing.expectEqual(3 * quad_tris, quad_verts);
-    const none = try buildSeams(testing.allocator, &chunk, 0, .{});
+    const none = try buildSeams(testing.allocator, &chunk, 0, no_edits, .{});
     defer none.deinit(testing.allocator);
     try testing.expectEqual(0, none.vertexCount());
     try testing.expect(none.bounds().isEmpty());
@@ -294,7 +326,7 @@ test "seam mesh: each group's tris, lines in their quads, none in their junction
 
 test "bounds hold the chunk, from the ground to its highest cell" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
-    const m = try build(testing.allocator, chunk, .{});
+    const m = try build(testing.allocator, chunk, no_edits, .{});
     defer m.deinit(testing.allocator);
     const b = m.bounds();
     for (chunk.cells) |cell| {
@@ -308,4 +340,132 @@ test "partition lines stand out from the darkest ground" {
     const style: Style = .{};
     const darkest = palette.shade(palette.ground(0), style.ambient);
     try testing.expect(palette.luma(palette.line) * 1.5 < palette.luma(darkest));
+}
+
+const EditedCells = test_data.EditedCells;
+
+fn cellAt(v: Vec3) Hex {
+    return .fromWorld(v.x, v.z, world.hex_size);
+}
+
+/// Test-only height override: puts every vertex in `cells`, own and seam
+/// tris alike, and those own cells' `height` at `h`. Checks first that no
+/// other vertex is at `h`, so nothing else is level with them.
+/// @param chunk {*const Chunk} parsed from a mutable copy of its bytes,
+///   which its slices point into (so `@constCast` writes that copy).
+fn setHeights(chunk: *const Chunk, cells: []const Hex, h: f32) !void {
+    for ([_][]align(1) const Chunk.Tri{ chunk.tris, chunk.seam_tris }) |tris| {
+        for (@constCast(tris)) |*t| for ([_]*align(1) Vec3{ &t.a, &t.b, &t.c }) |v| {
+            if (Hex.indexOf(cells, cellAt(v.*)) != null) v.y = h else try testing.expect(v.y != h);
+        };
+    }
+    for (@constCast(chunk.cells)) |*c| {
+        if (Hex.indexOf(cells, c.hex()) != null) c.height = h;
+    }
+}
+
+/// Builds `chunk`'s own mesh (`mask` null) or its seam mesh of `mask`, and
+/// checks its `aligned` tri by tri, for a chunk whose only level cells are
+/// `level`: a tri is aligned when its corners lie in 2 or 3 of `level` and
+/// none outside, one of them edited. Its 3 vertices agree.
+/// @returns {usize} the number of aligned tris.
+fn alignedCount(chunk: *const Chunk, mask: ?Chunk.SeamMask, level: []const Hex, edits: EditedCells) !usize {
+    const m = if (mask) |k| try buildSeams(testing.allocator, chunk, k, edits, .{}) else try build(testing.allocator, chunk.*, edits, .{});
+    defer m.deinit(testing.allocator);
+    try testing.expectEqual(m.vertexCount() * 4, m.aligned.len);
+    var n: usize = 0;
+    for (0..m.vertexCount() / 3) |t| {
+        const p = m.positions[t * 9 ..][0..9];
+        var cells: [3]Hex = undefined;
+        for (&cells, 0..) |*c, k| c.* = cellAt(.{ .x = p[k * 3], .y = p[k * 3 + 1], .z = p[k * 3 + 2] });
+        const inside = for (cells) |c| {
+            if (Hex.indexOf(level, c) == null) break false;
+        } else true;
+        const spans = !(cells[0].eql(cells[1]) and cells[1].eql(cells[2]));
+        const dug = edits.edited(cells[0]) or edits.edited(cells[1]) or edits.edited(cells[2]);
+        const want = inside and spans and dug;
+        for (m.aligned[t * 12 ..][0..12]) |a| try testing.expectEqual(@intFromBool(want), a);
+        n += @intFromBool(want);
+    }
+    return n;
+}
+
+/// The fixture's centre cell and its first neighbour, both own cells.
+fn ownPair(chunk: *const Chunk) [2]Hex {
+    const cell = chunk.cells[0].hex();
+    return .{ cell, cell.neighbors()[0] };
+}
+
+fn heightOf(chunk: *const Chunk, cell: Hex) f32 {
+    return chunk.cells[chunk.cellIndex(cell).?].height;
+}
+
+test "aligned: a cell dug level with one neighbour aligns their shared quad alone" {
+    var copy = test_data.chunk_bytes.*;
+    const chunk = try Chunk.parse(&copy);
+    const pair = ownPair(&chunk);
+    try setHeights(&chunk, &pair, heightOf(&chunk, pair[1]));
+    try testing.expectEqual(2, try alignedCount(&chunk, null, &pair, .{ .list = pair[0..1] }));
+}
+
+test "aligned: a level pair across a chunk border, in the seam mesh that draws it" {
+    var copy = test_data.chunk_bytes.*;
+    const chunk = try Chunk.parse(&copy);
+    var it = chunk.ringIterator();
+    const item = while (it.next()) |item| {
+        if (item.cell.n_quad_tris > 0) break item;
+    } else unreachable;
+    // A ring cell's quad: `d`–`a` along the ring cell (its owner), `b`–`c` along an own cell.
+    const a, const b, _, _ = Chunk.quadCorners(item.tris[0..2].*);
+    const pair = [2]Hex{ cellAt(a), cellAt(b) };
+    try testing.expect(chunk.cellIndex(pair[0]) == null and chunk.cellIndex(pair[1]) != null);
+    try setHeights(&chunk, &pair, heightOf(&chunk, pair[1]));
+    // The neighbour chunk's cell is the dug one.
+    const edits: EditedCells = .{ .list = pair[0..1] };
+    const mask = @as(Chunk.SeamMask, 1) << @intCast(chunk.groupOf(item.keys[0]).?);
+    try testing.expectEqual(2, try alignedCount(&chunk, mask, &pair, edits));
+    // The neighbour owns the quad: none of the carrier's own tris is aligned.
+    try testing.expectEqual(0, try alignedCount(&chunk, null, &pair, edits));
+}
+
+test "aligned: three cells level round a junction: it, and its quads that touch an edit" {
+    var copy = test_data.chunk_bytes.*;
+    const chunk = try Chunk.parse(&copy);
+    const junction = chunk.cellTris(0)[Chunk.face_tris + Chunk.quad_tris];
+    const cells = [3]Hex{ cellAt(junction.a), cellAt(junction.b), cellAt(junction.c) };
+    for (cells) |c| try testing.expect(chunk.cellIndex(c) != null);
+    try setHeights(&chunk, &cells, heightOf(&chunk, cells[0]));
+    // Two dug: the junction and all 3 quads. One dug: the quad between the
+    // other two has no edit.
+    try testing.expectEqual(1 + 3 * 2, try alignedCount(&chunk, null, &cells, .{ .list = cells[0..2] }));
+    try testing.expectEqual(1 + 2 * 2, try alignedCount(&chunk, null, &cells, .{ .list = cells[0..1] }));
+}
+
+test "aligned: never without an edit among the level cells" {
+    var copy = test_data.chunk_bytes.*;
+    const chunk = try Chunk.parse(&copy);
+    const pair = ownPair(&chunk);
+    try setHeights(&chunk, &pair, heightOf(&chunk, pair[1]));
+    // Level as generated, and an edit elsewhere: no edit among them.
+    const far = chunk.cells[chunk.cells.len - 1].hex();
+    for ([_][]const Hex{ &.{}, &.{far} }) |list| {
+        try testing.expectEqual(0, try alignedCount(&chunk, null, &pair, .{ .list = list }));
+        try testing.expectEqual(0, try alignedCount(&chunk, ~@as(Chunk.SeamMask, 0), &pair, .{ .list = list }));
+    }
+    // Control: the same pair once one of them is dug.
+    try testing.expectEqual(2, try alignedCount(&chunk, null, &pair, .{ .list = pair[0..1] }));
+}
+
+test "aligned: 0.0001 m apart is not level" {
+    var copy = test_data.chunk_bytes.*;
+    const chunk = try Chunk.parse(&copy);
+    const pair = ownPair(&chunk);
+    const h = heightOf(&chunk, pair[1]);
+    const edits: EditedCells = .{ .list = pair[0..1] };
+    try setHeights(&chunk, pair[0..1], h + 0.0001);
+    try testing.expect(heightOf(&chunk, pair[0]) != h);
+    try testing.expectEqual(0, try alignedCount(&chunk, null, pair[0..1], edits));
+    // Control: exactly level.
+    try setHeights(&chunk, &pair, h);
+    try testing.expectEqual(2, try alignedCount(&chunk, null, &pair, edits));
 }
