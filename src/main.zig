@@ -65,6 +65,8 @@ pub fn main() !void {
     rl.setConfigFlags(.{ .window_resizable = true });
     rl.initWindow(width, height, "zig-fatmile");
     defer rl.closeWindow();
+    // The mouse only drags the view; the shovel at the centre is the aim.
+    rl.hideCursor();
 
     sky = try .load();
     defer sky.unload();
@@ -105,8 +107,10 @@ fn frame() callconv(.c) void {
     lift = @max(0, lift + axis(.e, .q) * (lift_base_rate + lift_gain * lift) * rl.getFrameTime());
     var view = game.player.view(world, player, clock.alpha());
     view.eye.y += lift;
-    const cam = scene.camera(view);
-    const cell = cellAhead(view);
+    // The shovel sits at the screen centre for every input: no pointer, so
+    // touch, mouse and gamepad all dig the cell the view looks at, within
+    // reach of the camera (the debug lift can put every cell out of reach).
+    const cell = stream.terrain.faceAlong(view.eye, view.dir, game.player.reach);
     can_dig = if (cell) |c| stream.canDig(c) else false;
     // Between steps, never during one: systems read the terrain. The dig
     // goes first, so `update`'s refresh covers the chunks it rebuilds.
@@ -124,7 +128,7 @@ fn frame() callconv(.c) void {
     rl.beginDrawing();
     defer rl.endDrawing();
     rl.clearBackground(rl.getColor(core.palette.background)); // the sky covers it
-    const draws = scene.draw(cam, sky, stream.loaded.items(.piece), stream.material, stream.loaded.items(.stones), stream.stone_material, world, clock.alpha());
+    const draws = scene.draw(view, sky, stream.loaded.items(.piece), stream.material, stream.loaded.items(.stones), stream.stone_material, world, clock.alpha());
 
     // CPU work = ECS steps + chunk loads + issuing draw calls, up to here.
     // Flush raylib's last draw batch first so it counts. GPU time isn't
@@ -139,7 +143,7 @@ fn frame() callconv(.c) void {
     shovel.draw(cell != null);
 }
 
-/// Whether F (or right-click) would dig now. The web page (web/shell.html)
+/// Whether `digPressed` would dig now. The web page (web/shell.html)
 /// reads it every animation frame and shows its dig button while it holds;
 /// the button then presses F, the game's own input. Natively nothing calls
 /// it, but it's the same code.
@@ -147,19 +151,10 @@ export fn fatmile_can_dig() bool {
     return can_dig;
 }
 
-/// The cell whose face is at the screen centre, where the shovel is, within
-/// its reach (`game.player.reach` from the camera, so the debug lift can put
-/// every cell out of reach), or null. The aim is the view, for every input:
-/// no pointer, so touch, mouse and gamepad all dig what they look at.
-fn cellAhead(view: game.player.View) ?core.Hex {
-    const hit = stream.terrain.raycast(view.eye, view.dir, game.player.reach) orelse return null;
-    return stream.terrain.faceAt(hit.x, hit.z);
-}
-
 /// F, right-click or the gamepad's dig button, pressed this frame.
 fn digPressed() bool {
     return rl.isKeyPressed(.f) or rl.isMouseButtonPressed(.right) or
-        (rl.isGamepadAvailable(0) and rl.isGamepadButtonPressed(0, pad_dig));
+        rl.isGamepadButtonPressed(0, pad_dig); // false with no gamepad
 }
 
 /// Mouse, touch, keyboard and gamepad 0 → the player's intent. Mouse and
@@ -174,13 +169,12 @@ fn readInput(intent: *game.player.Intent) void {
     // Finger 0 by its id (a lifted first finger hands index 0 to the next);
     // natively there are no touches. Else the mouse, while its left button
     // is held.
-    const held: ?core.Drag.Pointer, const at = if (rl.getTouchPointCount() > 0)
-        .{ .{ .touch = rl.getTouchPointId(0) }, rl.getTouchPosition(0) }
+    const d = drag.update(if (rl.getTouchPointCount() > 0)
+        .{ .by = .{ .touch = rl.getTouchPointId(0) }, .at = xy(rl.getTouchPosition(0)) }
     else if (rl.isMouseButtonDown(.left))
-        .{ .mouse, rl.getMousePosition() }
+        .{ .by = .mouse, .at = xy(rl.getMousePosition()) }
     else
-        .{ null, rl.getMousePosition() };
-    const d = drag.update(held, .{ at.x, at.y });
+        null);
     intent.look_delta[0] -= d[0] * mouse_sensitivity;
     intent.look_delta[1] -= d[1] * mouse_sensitivity;
 
@@ -195,6 +189,10 @@ fn readInput(intent: *game.player.Intent) void {
     if (auto_walk) walk[1] += 1; // capped to full speed in core.motion
     intent.walk = walk;
     intent.look_rate = .{ turn[0] * turn_rate, turn[1] * turn_rate };
+}
+
+fn xy(v: rl.Vector2) [2]f32 {
+    return .{ v.x, v.y };
 }
 
 /// 1 while `pos` is held, -1 while `neg` is, 0 for both or neither.

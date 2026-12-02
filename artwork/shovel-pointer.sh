@@ -1,9 +1,9 @@
 #!/bin/sh
-# showel.svg → src/render/shovel.png, the mouse pointer: recoloured to one
+# showel.svg → src/render/shovel.png, the crosshair: recoloured to one
 # hue of the theme (sand, as src/core/palette.zig), turned 45° clockwise
 # (blade down-left), shrunk to a pixel sprite with a 1 px outline.
 # Needs ImageMagick 7 with librsvg. Run from anywhere; rerun after editing
-# showel.svg. The game finds the blade tip (the pointer's hotspot) itself.
+# showel.svg. The game finds the blade tip (its hotspot, on the screen centre) itself.
 set -eu
 cd "$(dirname "$0")"
 

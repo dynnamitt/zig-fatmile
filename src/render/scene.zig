@@ -2,7 +2,6 @@
 //! player's eyes.
 const rl = @import("raylib");
 const game = @import("game");
-const core = @import("core");
 const terrain = @import("terrain.zig");
 const glsl = @import("glsl.zig");
 const Sky = @import("Sky.zig");
@@ -21,7 +20,7 @@ const near_per_height = 0.001;
 const fovy = 70;
 
 /// Camera for a `game.player.View`.
-pub fn camera(v: p.View) rl.Camera3D {
+fn camera(v: p.View) rl.Camera3D {
     const target = v.eye.add(v.dir);
     return .{
         .position = .{ .x = v.eye.x, .y = v.eye.y, .z = v.eye.z },
@@ -34,23 +33,17 @@ pub fn camera(v: p.View) rl.Camera3D {
 
 /// Draws the world: the terrain pieces in view, the stones on them, the dig
 /// bursts' chips at their age `alpha` of the way into the current step, then
-/// the sky behind them.
+/// the sky behind them, all through `view`.
 /// @returns {usize} how many terrain and stone meshes were drawn.
-pub fn draw(cam: rl.Camera3D, sky: Sky, pieces: []const terrain.Piece, material: rl.Material, stone_pieces: []const stones.Piece, stone_material: stones.Material, world: *ecs.world_t, alpha: f32) usize {
-    const height = @max(0, cam.position.y);
+pub fn draw(view: p.View, sky: Sky, pieces: []const terrain.Piece, material: rl.Material, stone_pieces: []const stones.Piece, stone_material: stones.Material, world: *ecs.world_t, alpha: f32) usize {
+    const height = @max(0, view.eye.y);
     rl.gl.rlSetClipPlanes(@max(near, height * near_per_height), far + height); // read by beginMode3D
-    rl.beginMode3D(cam);
+    rl.beginMode3D(camera(view));
     defer rl.endMode3D();
     const view_proj = glsl.viewProj();
-    const eye = vec3(cam.position);
     const frustum = terrain.frustumOf(view_proj);
-    const n = terrain.draw(pieces, frustum, eye, material) + stones.draw(stone_pieces, frustum, eye, stone_material);
-    chips.draw(world, alpha, vec3(cam.target).sub(eye).normalize());
+    const n = terrain.draw(pieces, frustum, view.eye, material) + stones.draw(stone_pieces, frustum, view.eye, stone_material);
+    chips.draw(world, alpha, view.dir);
     sky.draw(view_proj);
     return n;
-}
-
-/// A raylib vector as a `core.Vec3`.
-pub fn vec3(v: rl.Vector3) core.Vec3 {
-    return .{ .x = v.x, .y = v.y, .z = v.z };
 }
