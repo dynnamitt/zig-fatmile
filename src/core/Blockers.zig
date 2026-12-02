@@ -2,14 +2,15 @@
 //! (infants are walked over, like stones), kept per chunk. The stream sets
 //! a chunk's when its props are placed or a dig clears some, and removes
 //! them when it unloads. `ground.walk` pushes each move out of them
-//! (`pushOut`). A shroom stands on its chunk's own cells, its cap over
+//! (`pushOut`), and the shovel's aim stops at them (`raycast`). A shroom stands on its chunk's own cells, its cap over
 //! them, so a point's chunk and the 6 round it hold every one that can
-//! reach it.
+//! reach it, or a ray far shorter than a chunk from it.
 const std = @import("std");
 const Hex = @import("Hex.zig");
 const Shroom = @import("Shroom.zig");
 const ground = @import("ground.zig");
 const world = @import("world.zig");
+const Vec3 = @import("vec.zig").Vec3;
 const Blockers = @This();
 
 /// Push-out passes per move, so a walker wedged between touching circles
@@ -41,6 +42,41 @@ pub const Blocker = struct {
             .{ .x = s.center.x, .z = s.center.z, .r = s.stem_reach, .lo = s.center.y - s.sink, .hi = under },
             .{ .x = s.center.x, .z = s.center.z, .r = s.cap_reach * @cos(std.math.pi / 6.0), .lo = under, .hi = s.topY() },
         };
+    }
+
+    /// How far along a ray it is first met: where the ray is both within
+    /// the circle and between `lo` and `hi`.
+    /// @param origin {Vec3} where the ray starts.
+    /// @param dir {Vec3} its direction, unit length.
+    /// @returns {?f32} the distance, 0 if `origin` is inside, or null if
+    ///   the ray misses it.
+    pub fn hitAlong(b: Blocker, origin: Vec3, dir: Vec3) ?f32 {
+        const inf = std.math.inf(f32);
+        // Within the circle seen from above: between the roots of
+        // |o + t d|² = r² (a ray that is straight up or down is in or out).
+        const ox = origin.x - b.x;
+        const oz = origin.z - b.z;
+        const a = dir.x * dir.x + dir.z * dir.z;
+        const half_b = ox * dir.x + oz * dir.z;
+        const c = ox * ox + oz * oz - b.r * b.r;
+        var in: [2]f32 = .{ -inf, inf };
+        if (a < 1e-12) {
+            if (c > 0) return null;
+        } else {
+            const disc = half_b * half_b - a * c;
+            if (disc < 0) return null;
+            in = .{ (-half_b - @sqrt(disc)) / a, (-half_b + @sqrt(disc)) / a };
+        }
+        // Between lo and hi.
+        if (@abs(dir.y) < 1e-12) {
+            if (origin.y < b.lo or origin.y > b.hi) return null;
+        } else {
+            const t_lo = (b.lo - origin.y) / dir.y;
+            const t_hi = (b.hi - origin.y) / dir.y;
+            in = .{ @max(in[0], @min(t_lo, t_hi)), @min(in[1], @max(t_lo, t_hi)) };
+        }
+        if (in[0] > in[1] or in[1] < 0) return null;
+        return @max(in[0], 0);
     }
 };
 
@@ -89,9 +125,7 @@ pub fn remove(b: *Blockers, coord: Hex) void {
 /// @param head {f32} the head's height above the feet, m.
 /// @returns {[2]f32} the point's x and z, outside them.
 pub fn pushOut(b: *const Blockers, x: f32, z: f32, feet: f32, head: f32) [2]f32 {
-    const home = Hex.fromWorld(x, z, world.hex_size).toLowerRes(world.chunk_radius);
-    var lists: [7][]const Shroom = undefined;
-    for (&lists, [_]Hex{home} ++ home.neighbors()) |*l, c| l.* = b.by_chunk.get(c) orelse &.{};
+    const lists = b.near(x, z);
     var p: [2]f32 = .{ x, z };
     for (0..passes) |_| {
         var pushed = false;
@@ -112,8 +146,31 @@ pub fn pushOut(b: *const Blockers, x: f32, z: f32, feet: f32, head: f32) [2]f32 
     return p;
 }
 
+/// How far a ray goes before it meets a stem or cap (`Blocker.hitAlong`),
+/// so the shovel can't aim through a shroom.
+/// @param origin {Vec3} where the ray starts.
+/// @param dir {Vec3} its direction, unit length.
+/// @param max_dist {f32} how far to look, m: far shorter than a chunk.
+/// @returns {?f32} the distance to the first hit, or null within `max_dist`.
+pub fn raycast(b: *const Blockers, origin: Vec3, dir: Vec3, max_dist: f32) ?f32 {
+    var first: ?f32 = null;
+    for (b.near(origin.x, origin.z)) |list| for (list) |s| for (Blocker.ofShroom(s)) |bl| {
+        const t = bl.hitAlong(origin, dir) orelse continue;
+        if (t <= @min(first orelse max_dist, max_dist)) first = t;
+    };
+    return first;
+}
+
+/// The shroom lists of the chunk holding world point `x`, `z` and the 6
+/// round it.
+fn near(b: *const Blockers, x: f32, z: f32) [7][]const Shroom {
+    const home = Hex.fromWorld(x, z, world.hex_size).toLowerRes(world.chunk_radius);
+    var lists: [7][]const Shroom = undefined;
+    for (&lists, [_]Hex{home} ++ home.neighbors()) |*l, c| l.* = b.by_chunk.get(c) orelse &.{};
+    return lists;
+}
+
 const testing = std.testing;
-const Vec3 = @import("vec.zig").Vec3;
 
 const Flat = struct {
     pub fn heightAt(_: *const Flat, _: f32, _: f32) ?f32 {
@@ -203,4 +260,30 @@ test "a shroom that appears round the walker pushes it out without a move" {
     defer b.deinit();
     const p = ground.walk(flat, .{ .x = 0.1, .y = 0, .z = 0 }, 0, 0, 1, &b, ground.head_height);
     try testing.expectApproxEqAbs(0.4 * apothem + ground.body_radius, p.x, 1e-4);
+}
+
+test "hitAlong: the side, the underside from below, inside, and misses" {
+    const cap: Blocker = .{ .x = 0, .z = 0, .r = 2, .lo = 3, .hi = 4 };
+    const up = Vec3.up;
+    const level: Vec3 = .{ .x = 1, .y = 0, .z = 0 };
+    try testing.expectApproxEqAbs(3, cap.hitAlong(.{ .x = -5, .y = 3.5, .z = 0 }, level).?, 1e-5); // its side
+    try testing.expectApproxEqAbs(1.3, cap.hitAlong(.{ .x = 0.5, .y = 1.7, .z = 0 }, up).?, 1e-5); // its underside, looking up
+    try testing.expectEqual(0, cap.hitAlong(.{ .x = 0, .y = 3.5, .z = 0 }, level).?); // inside
+    try testing.expectEqual(null, cap.hitAlong(.{ .x = -5, .y = 1.7, .z = 0 }, level)); // under it
+    try testing.expectEqual(null, cap.hitAlong(.{ .x = -5, .y = 3.5, .z = 3 }, level)); // beside it
+    try testing.expectEqual(null, cap.hitAlong(.{ .x = 5, .y = 3.5, .z = 0 }, level)); // behind
+    try testing.expectEqual(null, cap.hitAlong(.{ .x = 3, .y = 0, .z = 0 }, up)); // straight up, outside
+}
+
+test "raycast: the nearest stem or cap within reach" {
+    var b = try testBlockers(&.{ Shroom.forTest(.youth, 2, 0, 0.2, 0.4, 0.5, 0.8), Shroom.forTest(.ancient, 5, 0, 1, 4, 3, 4.5) });
+    defer b.deinit();
+    const eye: Vec3 = .{ .x = 0, .y = 1.7, .z = 0 };
+    const down = (Vec3{ .x = 1, .y = -0.6, .z = 0 }).normalize();
+    // Down towards the youth: its cap's top.
+    try testing.expect(b.raycast(eye, down, 7.2).? < 3);
+    // Level over the youth: the ancient's stem.
+    try testing.expectApproxEqAbs(4, b.raycast(eye, .{ .x = 1, .y = 0, .z = 0 }, 7.2).?, 1e-4);
+    try testing.expectEqual(null, b.raycast(eye, .{ .x = 1, .y = 0, .z = 0 }, 3.9));
+    try testing.expectEqual(null, b.raycast(eye, .{ .x = -1, .y = 0, .z = 0 }, 7.2));
 }

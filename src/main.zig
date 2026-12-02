@@ -113,7 +113,8 @@ fn frame() callconv(.c) void {
     // The shovel follows the last input (`core.Aim`): after the mouse it
     // digs the cell under the mouse, after a touch or the gamepad the cell
     // the view looks at, from the screen centre. Either way within reach of
-    // the camera (the debug lift can put every cell out of reach).
+    // the camera (the debug lift can put every cell out of reach), and not
+    // through a shroom: a ray stopped by one aims at no cell.
     const shovel_at = vec2(aim.update(.{
         .screen = .{ @floatFromInt(rl.getScreenWidth()), @floatFromInt(rl.getScreenHeight()) },
         .mouse = xy(rl.getMousePosition()),
@@ -124,7 +125,8 @@ fn frame() callconv(.c) void {
         .pad_button = padPressed(),
     }));
     const ray = scene.viewThrough(view, shovel_at);
-    const cell = stream.terrain.faceAlong(ray.eye, ray.dir, game.player.reach);
+    const reach = stream.blockers.raycast(ray.eye, ray.dir, game.player.reach) orelse game.player.reach;
+    const cell = stream.terrain.faceAlong(ray.eye, ray.dir, reach);
     verdict = if (cell) |c| stream.canDig(c) else .no_cell;
     // Between steps, never during one: systems read the terrain. The dig
     // goes first, so `update`'s refresh covers the chunks it rebuilds.
