@@ -69,6 +69,14 @@
       pressKey("R");
       this.setAttribute("aria-pressed", this.getAttribute("aria-pressed") !== "true");
     });
+    // The mouse over the buttons isn't the game's: GLFW follows mousemove
+    // on the window (in its capture phase, registered after this script),
+    // so without this the shovel would chase the mouse onto the dig button
+    // and dig the cell behind it. This listener comes first and stops it.
+    var buttons = document.getElementById("buttons");
+    window.addEventListener("mousemove", function (e) {
+      if (buttons.contains(e.target)) e.stopImmediatePropagation();
+    }, true);
     // Dig lowers the cell under the shovel. After a touch the shovel stays
     // at the screen centre (drag the view to aim it); after the mouse it
     // follows the mouse (core.Aim).

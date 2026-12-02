@@ -113,11 +113,15 @@ fn frame() callconv(.c) void {
     // digs the cell under the mouse, after a touch or the gamepad the cell
     // the view looks at, from the screen centre. Either way within reach of
     // the camera (the debug lift can put every cell out of reach).
-    const mouse = rl.getMousePosition();
-    const shovel_at: rl.Vector2 = switch (aim.update(.{ .mouse = xy(mouse), .clicked = mouseClicked(), .touched = rl.getTouchPointCount() > 0, .pad = padUsed() })) {
-        .mouse => mouse,
-        .centre => .init(@floatFromInt(@divTrunc(rl.getScreenWidth(), 2)), @floatFromInt(@divTrunc(rl.getScreenHeight(), 2))),
-    };
+    const shovel_at = vec2(aim.update(.{
+        .screen = .{ @floatFromInt(rl.getScreenWidth()), @floatFromInt(rl.getScreenHeight()) },
+        .mouse = xy(rl.getMousePosition()),
+        .touched = rl.getTouchPointCount() > 0,
+        .touch_id = rl.getTouchPointId(0),
+        .dragging = drag.held != null,
+        .sticks = sticks(),
+        .pad_button = padPressed(),
+    }));
     const ray = scene.viewThrough(view, shovel_at);
     const cell = stream.terrain.faceAlong(ray.eye, ray.dir, game.player.reach);
     can_dig = if (cell) |c| stream.canDig(c) else false;
@@ -200,20 +204,23 @@ fn readInput(intent: *game.player.Intent) void {
     intent.look_rate = .{ turn[0] * turn_rate, turn[1] * turn_rate };
 }
 
-/// A mouse button went down this frame (on the web, also a finger landing;
-/// `core.Aim` tells those apart by the touch count).
-fn mouseClicked() bool {
-    return rl.isMouseButtonPressed(.left) or rl.isMouseButtonPressed(.right) or rl.isMouseButtonPressed(.middle);
+/// Gamepad 0's sticks (left x, y, right x, y), zero inside the deadzone or
+/// with no gamepad.
+fn sticks() [4]f32 {
+    if (!rl.isGamepadAvailable(0)) return @splat(0);
+    return .{ stick(.left_x), stick(.left_y), stick(.right_x), stick(.right_y) };
 }
 
-/// Gamepad 0 was used this frame: a stick past its deadzone or a button
-/// pressed. False with no gamepad.
-fn padUsed() bool {
+/// Any button of gamepad 0 went down this frame. False with no gamepad.
+fn padPressed() bool {
     if (!rl.isGamepadAvailable(0)) return false;
-    for ([_]rl.GamepadAxis{ .left_x, .left_y, .right_x, .right_y }) |a| if (stick(a) != 0) return true;
     for (@backingInt(rl.GamepadButton.left_face_up)..@backingInt(rl.GamepadButton.right_thumb) + 1) |b|
         if (rl.isGamepadButtonPressed(0, @fromBackingInt(@intCast(b)))) return true;
     return false;
+}
+
+fn vec2(v: [2]f32) rl.Vector2 {
+    return .init(v[0], v[1]);
 }
 
 fn xy(v: rl.Vector2) [2]f32 {
