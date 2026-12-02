@@ -37,3 +37,7 @@ cargo update --manifest-path apicult-ffi/Cargo.toml -p apicult-desigual
 ```
 
 Live demo, redeployed from `main` on every push: https://dynnamitt.github.io/zig-fatmile/
+
+## License
+
+GNU General Public License v3.0: see [LICENSE](LICENSE).
