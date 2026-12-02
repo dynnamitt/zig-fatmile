@@ -53,6 +53,8 @@ var clock: core.FixedClock = .{};
 var auto_walk = false;
 /// The pointer held last frame, so only a drag turns the view.
 var drag: core.Drag = .{};
+/// Whether the shovel follows the mouse or sits at the centre.
+var aim: core.Aim = .{};
 var stats: core.FrameStats = .{};
 /// Debug: metres the camera floats above the player's eye. No upper limit.
 var lift: f32 = 0;
@@ -65,7 +67,7 @@ pub fn main() !void {
     rl.setConfigFlags(.{ .window_resizable = true });
     rl.initWindow(width, height, "zig-fatmile");
     defer rl.closeWindow();
-    // The mouse only drags the view; the shovel at the centre is the aim.
+    // The shovel is the pointer: at the mouse or the centre (`core.Aim`).
     rl.hideCursor();
 
     sky = try .load();
@@ -107,10 +109,17 @@ fn frame() callconv(.c) void {
     lift = @max(0, lift + axis(.e, .q) * (lift_base_rate + lift_gain * lift) * rl.getFrameTime());
     var view = game.player.view(world, player, clock.alpha());
     view.eye.y += lift;
-    // The shovel sits at the screen centre for every input: no pointer, so
-    // touch, mouse and gamepad all dig the cell the view looks at, within
-    // reach of the camera (the debug lift can put every cell out of reach).
-    const cell = stream.terrain.faceAlong(view.eye, view.dir, game.player.reach);
+    // The shovel follows the last input (`core.Aim`): after the mouse it
+    // digs the cell under the mouse, after a touch or the gamepad the cell
+    // the view looks at, from the screen centre. Either way within reach of
+    // the camera (the debug lift can put every cell out of reach).
+    const mouse = rl.getMousePosition();
+    const shovel_at: rl.Vector2 = switch (aim.update(.{ .mouse = xy(mouse), .clicked = mouseClicked(), .touched = rl.getTouchPointCount() > 0, .pad = padUsed() })) {
+        .mouse => mouse,
+        .centre => .init(@floatFromInt(@divTrunc(rl.getScreenWidth(), 2)), @floatFromInt(@divTrunc(rl.getScreenHeight(), 2))),
+    };
+    const ray = scene.viewThrough(view, shovel_at);
+    const cell = stream.terrain.faceAlong(ray.eye, ray.dir, game.player.reach);
     can_dig = if (cell) |c| stream.canDig(c) else false;
     // Between steps, never during one: systems read the terrain. The dig
     // goes first, so `update`'s refresh covers the chunks it rebuilds.
@@ -140,7 +149,7 @@ fn frame() callconv(.c) void {
     stats.add(rl.getFrameTime(), @floatCast(rl.getTime() - work_start));
     hud.drawStats(stats, stream.loaded.len, draws, auto_walk, lift);
     hud.drawHint();
-    shovel.draw(cell != null);
+    shovel.draw(shovel_at, cell != null);
 }
 
 /// Whether `digPressed` would dig now. The web page (web/shell.html)
@@ -189,6 +198,22 @@ fn readInput(intent: *game.player.Intent) void {
     if (auto_walk) walk[1] += 1; // capped to full speed in core.motion
     intent.walk = walk;
     intent.look_rate = .{ turn[0] * turn_rate, turn[1] * turn_rate };
+}
+
+/// A mouse button went down this frame (on the web, also a finger landing;
+/// `core.Aim` tells those apart by the touch count).
+fn mouseClicked() bool {
+    return rl.isMouseButtonPressed(.left) or rl.isMouseButtonPressed(.right) or rl.isMouseButtonPressed(.middle);
+}
+
+/// Gamepad 0 was used this frame: a stick past its deadzone or a button
+/// pressed. False with no gamepad.
+fn padUsed() bool {
+    if (!rl.isGamepadAvailable(0)) return false;
+    for ([_]rl.GamepadAxis{ .left_x, .left_y, .right_x, .right_y }) |a| if (stick(a) != 0) return true;
+    for (@backingInt(rl.GamepadButton.left_face_up)..@backingInt(rl.GamepadButton.right_thumb) + 1) |b|
+        if (rl.isGamepadButtonPressed(0, @fromBackingInt(@intCast(b)))) return true;
+    return false;
 }
 
 fn xy(v: rl.Vector2) [2]f32 {

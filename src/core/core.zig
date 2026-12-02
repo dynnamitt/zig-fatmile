@@ -32,6 +32,7 @@ pub const ground = @import("ground.zig");
 pub const streaming = @import("streaming.zig");
 pub const motion = @import("motion.zig");
 pub const Drag = @import("Drag.zig");
+pub const Aim = @import("Aim.zig");
 
 test {
     @import("std").testing.refAllDecls(@This());

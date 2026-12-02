@@ -31,6 +31,13 @@ fn camera(v: p.View) rl.Camera3D {
     };
 }
 
+/// The view through screen point `at` (px): from the eye, along the ray
+/// that pixel shows, for aiming with the mouse.
+pub fn viewThrough(v: p.View, at: rl.Vector2) p.View {
+    const ray = rl.getScreenToWorldRay(at, camera(v));
+    return .{ .eye = v.eye, .dir = .{ .x = ray.direction.x, .y = ray.direction.y, .z = ray.direction.z } };
+}
+
 /// Draws the world: the terrain pieces in view, the stones and shrooms on them, the dig
 /// bursts' chips at their age `alpha` of the way into the current step, then
 /// the sky behind them, all through `view`.
