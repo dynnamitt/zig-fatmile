@@ -140,6 +140,17 @@ pub fn touchesEdit(p: *const Part, hex_size: f32, edited: anytype) bool {
     return false;
 }
 
+/// Whether a dig of `cell` touches the part: `touchesEdit` with `cell` the
+/// only edit. The rule a dig clears stones and shrooms by.
+pub fn touchesCell(p: *const Part, hex_size: f32, cell: Hex) bool {
+    return p.touchesEdit(hex_size, struct {
+        cell: Hex,
+        pub fn edited(o: @This(), h: Hex) bool {
+            return h.eql(o.cell);
+        }
+    }{ .cell = cell });
+}
+
 /// Along the part's normal, twice its area (Newell's method).
 fn areaVector(p: *const Part) Vec3 {
     var sum = Vec3.zero;
