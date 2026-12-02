@@ -64,6 +64,9 @@ pub fn verdict(h_cell: f32, neighbours: [6]?f32) Verdict {
     return .{ .can_dig = .{ .height = @max(Edits.dug(h_cell), target), .toward = toward } };
 }
 
+/// At most this many gaps: one per neighbour.
+pub const max_gaps = 6;
+
 /// The gap quad between a cell's face and a neighbour's, seen from above,
 /// for the shovel's arrows: from the midpoint of the cell's face edge that
 /// faces the neighbour to the neighbour's, and each edge's half length.
@@ -76,10 +79,10 @@ pub const Gap = struct {
 
 /// The gaps from loaded cell `cell` to its targets `toward` (`Dig.toward`).
 /// @param terrain {*const Terrain} holds `cell` and its neighbours.
-/// @param out {*[6]Gap} where they are written.
+/// @param out {*[max_gaps]Gap} where they are written.
 /// @returns {[]Gap} one per bit of `toward`, in `Hex.neighbors` order, a
 ///   prefix of `out`; none where neither cell of the quad is loaded.
-pub fn gaps(terrain: *const Terrain, cell: Hex, toward: u6, out: *[6]Gap) []Gap {
+pub fn gaps(terrain: *const Terrain, cell: Hex, toward: u6, out: *[max_gaps]Gap) []Gap {
     var n: usize = 0;
     for (cell.neighbors(), 0..) |nb, i| {
         if (toward >> @intCast(i) & 1 == 0) continue;
@@ -105,6 +108,28 @@ fn gapTo(terrain: *const Terrain, cell: Hex, nb: Hex) ?Gap {
         }
     }
     return null;
+}
+
+/// A circle seen from above, centre `x`, `z`, round every gap's ends and
+/// their half widths: the shader skips the arrows outside it.
+pub const Bound = struct { x: f32, z: f32, radius: f32 };
+
+/// The circle round `list`, centred on the mean of its ends.
+/// @param list {[]const Gap} the gaps, from `gaps`.
+/// @returns {Bound} the circle; radius 0 at the origin for none.
+pub fn bound(list: []const Gap) Bound {
+    if (list.len == 0) return .{ .x = 0, .z = 0, .radius = 0 };
+    var x: f32 = 0;
+    var z: f32 = 0;
+    for (list) |g| {
+        x += g.from.x + g.to.x;
+        z += g.from.z + g.to.z;
+    }
+    const k: f32 = @floatFromInt(2 * list.len);
+    const c: Vec3 = .{ .x = x / k, .y = 0, .z = z / k };
+    var r: f32 = 0;
+    for (list) |g| r = @max(r, g.from.planDistance(c) + g.half_from, g.to.planDistance(c) + g.half_to);
+    return .{ .x = c.x, .z = c.z, .radius = r };
 }
 
 fn mid(e: [2]Vec3) Vec3 {
@@ -233,7 +258,7 @@ test "gaps: one per target, from the cell's facing edge to the neighbour's" {
         } else break cl;
     } else unreachable;
     const c = cell.hex().toWorld(world.hex_size);
-    var buf: [6]Gap = undefined;
+    var buf: [max_gaps]Gap = undefined;
     try testing.expectEqual(0, gaps(&terrain, cell.hex(), 0, &buf).len);
     try testing.expectEqual(0, gaps(&terrain, .{ .q = 500, .r = 0 }, 0b111111, &buf).len);
     const all = gaps(&terrain, cell.hex(), 0b111111, &buf);
@@ -257,6 +282,26 @@ test "gaps: one per target, from the cell's facing edge to the neighbour's" {
     const one = gaps(&terrain, cell.hex(), 0b000100, &buf);
     try testing.expectEqual(1, one.len);
     try testing.expectEqual(all[2], one[0]);
+}
+
+test "bound: holds every gap's edge corners, seen from above" {
+    const chunk = try Chunk.parse(test_data.chunk_bytes);
+    var terrain = try fixtureTerrain(chunk);
+    defer terrain.deinit();
+    try testing.expectEqual(0, bound(&.{}).radius);
+    var buf: [max_gaps]Gap = undefined;
+    for (chunk.cells) |cell| {
+        for ([_]u6{ 0b000001, 0b001010, 0b111111 }) |toward| {
+            const list = gaps(&terrain, cell.hex(), toward, &buf);
+            if (list.len == 0) continue;
+            const b = bound(list);
+            const c: Vec3 = .{ .x = b.x, .y = 0, .z = b.z };
+            // A corner lies half the edge's length either side of its midpoint.
+            for (list) |g| for ([_]Vec3{ g.from, g.to }, [_]f32{ g.half_from, g.half_to }) |m, h| {
+                try testing.expect(m.planDistance(c) + h <= b.radius + 1e-4);
+            };
+        }
+    }
 }
 
 test "blocks: youth, adults and ancients on a part the dig touches; never infants" {

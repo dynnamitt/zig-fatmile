@@ -119,8 +119,9 @@ pub const Material = struct {
     material: rl.Material,
     arrows: arrows.Locs,
 
+    /// Frees the material and its shader.
     pub fn unload(m: Material) void {
-        rl.unloadMaterial(m.material); // frees the shader too
+        rl.unloadMaterial(m.material);
     }
 };
 

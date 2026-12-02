@@ -22,8 +22,8 @@ const rate: f64 = 1.5;
 const shade: f32 = 0.4;
 pub const ground_alpha: f32 = 0.5;
 pub const rock_alpha: f32 = 0.7;
-/// At most one arrow per neighbour (`core.dig.Dig.toward`).
-pub const max = 6;
+/// At most one arrow per neighbour.
+const max = core.dig.max_gaps;
 
 /// The fragment shader's part: its uniforms and `float arrows(vec2 local)`,
 /// the colour factor there (1 off the arrows).
@@ -66,8 +66,10 @@ pub const Locs = struct {
     phase: i32,
     bound: i32,
 
-    /// Looks them up in a shader with `fs`, and sets its surface's alpha
-    /// (`ground_alpha`, `rock_alpha`).
+    /// Looks them up in a shader with `fs`, and sets its surface's alpha.
+    /// @param shader {rl.Shader} a shader whose fragment part holds `fs`.
+    /// @param alpha {f32} `ground_alpha` or `rock_alpha`.
+    /// @returns {Locs} the locations, for `set`.
     pub fn load(shader: rl.Shader, alpha: f32) Locs {
         glsl.setFloat(shader, "arrowAlpha", alpha);
         return .{
@@ -80,10 +82,13 @@ pub const Locs = struct {
     }
 };
 
-/// Sets the arrows' uniforms at `locs`: `gaps` relative to `eye` (none: no
-/// arrows, and only the count is set), the circle round them, and the
-/// belt's phase.
-/// @param gaps {[]const core.dig.Gap} at most `max`.
+/// Sets the arrows' uniforms: the gaps relative to the eye (none: no
+/// arrows, and only the count is set), the circle round them
+/// (`core.dig.bound`), and the belt's phase.
+/// @param shader {rl.Shader} a shader whose fragment part holds `fs`.
+/// @param locs {Locs} its locations (`Locs.load`).
+/// @param eye {core.Vec3} the eye, which the uniforms are relative to.
+/// @param gaps {[]const core.dig.Gap} at most `core.dig.max_gaps`.
 pub fn set(shader: rl.Shader, locs: Locs, eye: core.Vec3, gaps: []const core.dig.Gap) void {
     std.debug.assert(gaps.len <= max);
     const count: f32 = @floatFromInt(gaps.len);
@@ -91,19 +96,12 @@ pub fn set(shader: rl.Shader, locs: Locs, eye: core.Vec3, gaps: []const core.dig
     if (gaps.len == 0) return;
     var ends: [max][4]f32 = undefined;
     var halves: [max][2]f32 = undefined;
-    var centre: [2]f32 = .{ 0, 0 };
     for (gaps, ends[0..gaps.len], halves[0..gaps.len]) |g, *e, *h| {
         e.* = .{ g.from.x - eye.x, g.from.z - eye.z, g.to.x - eye.x, g.to.z - eye.z };
         h.* = .{ g.half_from, g.half_to };
-        centre = .{ centre[0] + (e[0] + e[2]) / 2, centre[1] + (e[1] + e[3]) / 2 };
     }
-    centre = .{ centre[0] / count, centre[1] / count };
-    var r: f32 = 0;
-    for (ends[0..gaps.len], halves[0..gaps.len]) |e, h| {
-        r = @max(r, std.math.hypot(e[0] - centre[0], e[1] - centre[1]) + h[0]);
-        r = @max(r, std.math.hypot(e[2] - centre[0], e[3] - centre[1]) + h[1]);
-    }
-    const bound: [3]f32 = .{ centre[0], centre[1], r * r };
+    const b = core.dig.bound(gaps);
+    const bound: [3]f32 = .{ b.x - eye.x, b.z - eye.z, b.radius * b.radius };
     const n: i32 = @intCast(gaps.len);
     rl.setShaderValueV(shader, locs.ends, &ends, .vec4, n);
     rl.setShaderValueV(shader, locs.halves, &halves, .vec2, n);

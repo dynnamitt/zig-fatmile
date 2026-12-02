@@ -55,7 +55,8 @@ pub const Style = struct {
 positions: []f32,
 /// RGBA bytes per vertex. The alpha byte isn't transparency: it is the
 /// aligned flag, 0x00 on the tris of an aligned gap quad or junction, else
-/// 0xFF (so the terrain still reads opaque to an alpha test). A gap quad is
+/// 0xFF; so the terrain's shader must not use it as alpha (an alpha test or
+/// blend would drop the aligned tris). A gap quad is
 /// aligned when its two cells' heights are exactly equal and one of them is
 /// edited, a junction when its three cells' are and one is edited; level
 /// cells straight from the generator never are.

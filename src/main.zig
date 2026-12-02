@@ -146,7 +146,7 @@ fn frame() callconv(.c) void {
     defer rl.endDrawing();
     rl.clearBackground(rl.getColor(core.palette.background)); // the sky covers it
     // The dig arrows: on the gaps to the cell's targets, while it can be dug.
-    var gap_buf: [6]core.dig.Gap = undefined;
+    var gap_buf: [core.dig.max_gaps]core.dig.Gap = undefined;
     const arrows = switch (verdict) {
         .can_dig => |d| core.dig.gaps(&stream.terrain, cell.?, d.toward, &gap_buf),
         else => gap_buf[0..0],
