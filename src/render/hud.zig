@@ -26,8 +26,10 @@ pub fn drawStats(stats: core.FrameStats, chunks: usize, draws: usize, auto_walk:
     if (lift > 0) drawLine(std.fmt.bufPrintSentinel(&buf, "lift {d:.0} m", .{lift}, 0) catch "lift ?", 3 + @as(i32, @intFromBool(auto_walk)));
 }
 
-/// Bottom-left controls hint, one control a line, for a `free` mouse or
-/// mouse look.
+/// Bottom-left controls hint, one control a line, stacked up from the
+/// bottom margin.
+/// @param {bool} free - a free mouse (drag looks, the shovel follows the
+///   mouse), else mouse look
 pub fn drawHint(free: bool) void {
     const common = [_][:0]const u8{ "WASD: walk", "R: auto-walk", "F/right-click/RT: dig" };
     const free_lines = [_][:0]const u8{ "drag: look", "mouse: aim", "M: mouse look" } ++ common;

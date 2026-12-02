@@ -218,7 +218,10 @@ fn readInput(intent: *game.player.Intent) [2]f32 {
         if (aim.free) {
             rl.enableCursor();
             rl.hideCursor(); // the shovel is the pointer
-        } else rl.disableCursor();
+        } else {
+            rl.showCursor(); // seen while unlocked (web), to click with
+            rl.disableCursor();
+        }
     } else if (!aim.free and aim.mouse_own and rl.isMouseButtonPressed(.left)) {
         // The browser drops the lock on Escape (the mouse then turns the
         // view unlocked); a click takes it back. Natively it is still held.
