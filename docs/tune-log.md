@@ -1,0 +1,121 @@
+# Tune log (todo)
+
+What each drawn feature costs the GPU, and the knobs that set it. Every knob listed here
+is meant to become a **Tunable**: a value the explorer can change while the game runs, to
+test the look against the cost directly. Until then it's a constant in code.
+
+How to keep it (CLAUDE.md asks for this):
+
+- A change that makes a feature cost more or less GPU work gets a **log entry** (newest
+  first) and an update to the feature's **table**. That covers triangles per prop or per
+  cell, a new ring or level of detail, how many props are placed, how far a mesh is drawn,
+  the loaded range, and draw calls.
+- Give the triangles per unit, the knob that sets them, where it lives, and a count on
+  the fixture chunk (`src/core/testdata/chunk_0_0.bin`, world chunk 0,0) where one
+  applies. Say whether a number was measured or estimated.
+- A change that only recolours or moves things, at the same triangle count, needs no
+  entry unless it adds per-vertex or per-frame work.
+
+Scale for the per-chunk numbers: a chunk is 127 cells (`world.chunk_radius` = 6, 4 m
+hexes). `streaming.chunk_range` loads 2 rings of chunks round the player (19 chunks) and
+keeps 3 (up to 37). The fog hides everything past `sky.fog_end` = 110 m.
+
+## Budget snapshot
+
+The fixture chunk, measured on 2026-12-02. It is a patchy chunk, with more shrooms than
+most.
+
+| what | tris per unit | units in the chunk | tris in the chunk | drawn |
+|---|---|---|---|---|
+| terrain, own tris | 14 per cell | 127 cells | 1,778 | always, to the fog |
+| terrain, seam tris | — | 118 in the ring, a drawn subset | ≤ 118 | always |
+| stones, far | 16 | 1,231 | 19,696 | always, to the fog |
+| stones, near | 28 | 1,231 | 34,468 | within 20 m (+8 m kept) |
+| shrooms, far (youth to ancient) | 48 | 7 | 336 | always, to the fog |
+| shrooms, near | 96 | 7 | 672 | within 20 m (+8 m kept) |
+| infant shrooms | 48 | 470 | 22,560 | within 40 m (+8 m kept) |
+| dig burst chips | 4 per chip | 288 chips a burst | 1,152 a burst | 1.1 s per dig |
+| sky | 2 | 1 quad | 2 | always, full screen |
+
+Draw calls per chunk: terrain up to 2 (own and seams), stones up to 2 (far and near),
+shrooms up to 3 (far, near and infants). Near meshes overlap the far ones in vertices
+sent: within 20 m both meshes run their vertex shader, and `showRange` clips one of each
+pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 after.
+
+## Shrooms (`core.shroom_mesh`, `core.shrooms`, `core.Species`)
+
+| knob | where | value | cost |
+|---|---|---|---|
+| near level | `shroom_mesh.tris(.near)` | 96 tris | per youth, adult and ancient within `near_distance` |
+| far level | `shroom_mesh.tris(.far)` | 48 tris | per big shroom, to the fog; per infant |
+| stem foot ring | `Species.foot_at` (0.15), `foot_light` (1.12) | +12 tris a shroom, both levels | remove the ring to save 12 per shroom |
+| infant draw distance | `shroom_mesh.infant_distance` | 40 m | infant tris on screen grow with its square |
+| near/far switch | `PropMesh.near_distance` | 20 m | shared with stones |
+| near mesh kept | `PropMesh.hysteresis` | 8 m | fewer rebuilds, more memory |
+| infant density | `shrooms.Settings.max_cover` (0.015), `levels` ({0.55, 0.72}), `clump` (0.8) | 470 infants in the fixture | the biggest shroom cost |
+| big shroom odds | `Species.Shape.odds` | youth 0.65, adult 0.17, ancient 0.1 | few, cheap |
+| cap tone | `Species.tone` ({0.82, 1.15}), `tone_bias` (1) | 0 tris | a colour only |
+| props per frame | `TerrainStream.prop_loads_per_frame` | 1 chunk | CPU and upload per frame, not tris |
+
+## Stones (`core.stone_mesh`, `core.stones`)
+
+| knob | where | value | cost |
+|---|---|---|---|
+| near level | `stone_mesh.tris(.near)` | 28 tris | per stone within `near_distance` |
+| far level | `stone_mesh.tris(.far)` | 16 tris | per stone, to the fog |
+| density | `stones.Settings.max_cover`, `levels`, `clump` | 1,231 stones in the fixture | the biggest prop cost per chunk |
+| sizes | `stones.Settings.min_reach`, `max_reach`, `small_bias` | — | smaller stones: more of them for the same cover |
+| draw distance | `PropMesh.far_distance` = `sky.fog_end` | 110 m | todo: a stone-only cutoff, like the infants' |
+
+## Terrain and chunk seams (`core.ChunkMesh`, `TerrainStream`)
+
+| knob | where | value | cost |
+|---|---|---|---|
+| tris per cell | apicult's `tri_sequence` | 14 | fixed by the generator |
+| chunk size | `world.chunk_radius` | 6 (127 cells) | 1,778 own tris a chunk |
+| seams | `Chunk.SeamKey.drawn` | ≤ 118 tris a chunk | todo: measure the drawn share |
+| loaded range | `streaming.chunk_range` | load 2, keep 3 | 19 to 37 chunks of everything above |
+| fog | `sky.fog_start`, `fog_end` | 40 m, 110 m | culls whole chunks past `fog_end` |
+
+## Others
+
+| feature | knob | where | value | cost |
+|---|---|---|---|---|
+| dig burst chips | chips a burst | `DigBurst.n_chips` | 288 × 4 tris | immediate mode, rebuilt every frame while alive |
+| dig burst chips | lifetime | `DigBurst.lifetime` | 1.1 s | how long the cost lasts |
+| sky | — | `render/Sky.zig` | 2 tris | fragment cost: every uncovered pixel |
+| trees | — | not built yet (#1) | — | todo |
+
+## Log
+
+### 2026-12-02: simplify pass
+
+- Infants are now their own piece per chunk, with a box of their own. Before, they were culled by the box round all of a chunk's shrooms. The spawn view at -9.4, 13.7 draws 35 meshes, down from 38. Measured; tri counts are unchanged.
+- A near mesh now reads only its own kind of prop from the ECS. This is CPU only.
+- The stem foot ring now sits on the base-to-bulge line at both levels, so it no longer jumps at 20 m. Tri counts are unchanged.
+
+### 2026-12-02: shroom colours (#27)
+
+- Added a stem foot ring at 15% of the stem: **+12 tris a shroom**. Near goes from 84 to
+  96, far from 36 to 48, and infants (far shape) from 36 to 48. In the fixture's infants
+  that's +5,640 tris (16,920 → 22,560), drawn within 40 m only.
+- Cap tone: no triangles. It's one random draw per shroom at placement and a colour scale
+  in the mesh. It shifted where infants land, since later draws in the same stream moved.
+
+### 2026-12-02: shrooms drawn (#27)
+
+- Shroom meshes: near 84 tris and far 36 for youth, adults and ancients. Infants have the
+  far shape only.
+- Infants got their own mesh per chunk, built only within `infant_distance` (40 m). Built
+  for every loaded chunk, the fixture's 470 infants would cost about 1 MB of vertex data a
+  chunk.
+- Shroom far meshes are built when a chunk gets its props. Near meshes follow the stones'
+  near rule (20 m).
+- Draw calls: up to 3 more per chunk. The spawn view went from 23 to 38. Frame time under
+  software rendering stayed about the same (13–15 ms before, 14–16 ms after).
+
+### Earlier (stones, terrain)
+
+- Stones: near 28 tris, far 16, near within 20 m, from before this log. A placeholder
+  until a stone change gets its own entry.
+- Terrain: 14 tris a cell, plus the drawn seams. Placeholder.

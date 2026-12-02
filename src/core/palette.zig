@@ -25,7 +25,7 @@ pub const sun: u32 = 0xFFF0D2FF; // warm white
 /// The moon's crescent: decoration, it lights nothing.
 pub const moon: u32 = 0xA8D8CEFF; // pale teal
 
-/// Stones (`StoneMesh`): dusky plum basalt, dark against the sand and
+/// Stones (`stone_mesh`): dusky plum basalt, dark against the sand and
 /// warm against the teal hollows. Walls, then the bevel ring, then the top,
 /// each a little lighter, so the top edge reads even out of the sun.
 pub const stone_side: u32 = 0x3E3036FF;
@@ -34,6 +34,18 @@ pub const stone_top: u32 = 0x6E5C5CFF;
 
 /// Ground colour by height, low to high: teal hollows, sand slopes, pale crests.
 pub const ground_stops = [_]u32{ 0x1E4A48FF, teal, sand, 0xE8DCB8FF };
+
+/// Shrooms (`shroom_mesh`, the steinsopp): a stem of the palest ground
+/// stop, its net band under the cap a little darker.
+pub const shroom_stem: u32 = ground_stops[3];
+pub const shroom_net: u32 = 0xD2C196FF;
+/// Caps, youngest age first: tan to deep umber, darker with age, kept off
+/// the ground's copper lines (`line_high`).
+pub const shroom_caps = [4]u32{ 0xB59068FF, 0x8E5A34FF, 0x7A4426FF, 0x5E3220FF };
+/// A cap's paler margin blends towards this tan.
+pub const shroom_margin: u32 = 0xC9A577FF;
+/// The pores under a cap, youngest age first: cream, yellow, olive.
+pub const shroom_pores = [4]u32{ 0xF0E8CCFF, 0xEDE3C0FF, 0xD8C060FF, 0x9A9A48FF };
 
 /// Ground colour at `t` = height / max height (clamped to 0..1).
 pub fn ground(t: f32) u32 {
@@ -65,8 +77,19 @@ pub fn luma(c: u32) f32 {
 
 /// `c` with its RGB scaled by `k` (0..1); alpha kept.
 pub fn shade(c: u32, k: f32) u32 {
-    const kk = std.math.clamp(k, 0, 1);
-    return lerp(c & 0xFF, c, kk) | (c & 0xFF);
+    return scale(c, @min(k, 1));
+}
+
+/// `c` with its RGB scaled by `k` (0 or more), each channel stopping at
+/// full; alpha kept. Above 1 it lightens.
+pub fn scale(c: u32, k: f32) u32 {
+    var out: u32 = c & 0xFF;
+    inline for (.{ 24, 16, 8 }) |shift| {
+        const ch: f32 = @floatFromInt((c >> shift) & 0xFF);
+        const v: u32 = @intFromFloat(@round(@min(255, ch * @max(0, k))));
+        out |= v << shift;
+    }
+    return out;
 }
 
 const testing = std.testing;
@@ -89,6 +112,12 @@ test "luma weighs green most, ignores alpha" {
     try testing.expectEqual(0, luma(0x000000FF));
     try testing.expectApproxEqAbs(255, luma(0xFFFFFF00), 1e-3);
     try testing.expect(luma(0x00FF00FF) > luma(0xFF0000FF));
+}
+
+test "scale lightens and darkens RGB, stopping at full, keeps alpha" {
+    try testing.expectEqual(0x404020FF, scale(0x808040FF, 0.5));
+    try testing.expectEqual(0xC0FF6080, scale(0x80C04080, 1.5));
+    try testing.expectEqual(0x00000012, scale(0xFFFFFF12, -1));
 }
 
 test "shade darkens RGB, keeps alpha" {

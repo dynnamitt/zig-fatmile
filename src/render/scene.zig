@@ -6,7 +6,7 @@ const terrain = @import("terrain.zig");
 const glsl = @import("glsl.zig");
 const Sky = @import("Sky.zig");
 const chips = @import("chips.zig");
-const stones = @import("stones.zig");
+const props = @import("props.zig");
 const ecs = @import("zflecs");
 
 const p = game.player;
@@ -31,18 +31,19 @@ fn camera(v: p.View) rl.Camera3D {
     };
 }
 
-/// Draws the world: the terrain pieces in view, the stones on them, the dig
+/// Draws the world: the terrain pieces in view, the stones and shrooms on them, the dig
 /// bursts' chips at their age `alpha` of the way into the current step, then
 /// the sky behind them, all through `view`.
-/// @returns {usize} how many terrain and stone meshes were drawn.
-pub fn draw(view: p.View, sky: Sky, pieces: []const terrain.Piece, material: rl.Material, stone_pieces: []const stones.Piece, stone_material: stones.Material, world: *ecs.world_t, alpha: f32) usize {
+/// @returns {usize} how many terrain and prop meshes were drawn.
+pub fn draw(view: p.View, sky: Sky, pieces: []const terrain.Piece, material: rl.Material, prop_pieces: []const []const props.Piece, prop_material: props.Material, world: *ecs.world_t, alpha: f32) usize {
     const height = @max(0, view.eye.y);
     rl.gl.rlSetClipPlanes(@max(near, height * near_per_height), far + height); // read by beginMode3D
     rl.beginMode3D(camera(view));
     defer rl.endMode3D();
     const view_proj = glsl.viewProj();
     const frustum = terrain.frustumOf(view_proj);
-    const n = terrain.draw(pieces, frustum, view.eye, material) + stones.draw(stone_pieces, frustum, view.eye, stone_material);
+    var n = terrain.draw(pieces, frustum, view.eye, material);
+    for (prop_pieces) |kind| n += props.draw(kind, frustum, view.eye, prop_material);
     chips.draw(world, alpha, view.dir);
     sky.draw(view_proj);
     return n;

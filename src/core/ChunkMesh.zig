@@ -27,7 +27,12 @@ pub const Style = struct {
     /// A tri's colour: the ground colour at `height`, lit by the sun on a
     /// surface facing unit `normal`.
     pub fn color(s: Style, height: f32, normal: Vec3) u32 {
-        return palette.shade(palette.ground(height / s.max_height), s.light(normal));
+        return palette.shade(s.groundColor(height), s.light(normal));
+    }
+
+    /// The ground's colour at `height`, unlit.
+    pub fn groundColor(s: Style, height: f32) u32 {
+        return palette.ground(height / s.max_height);
     }
 
     /// The light on a surface facing unit `normal`, as a fraction (`0..1`):

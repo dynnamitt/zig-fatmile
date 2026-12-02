@@ -3,7 +3,7 @@
 //! axis is world up, whatever the part's slope, and its base sinks into a
 //! sloped part far enough that no gap shows downhill. The cap is a regular
 //! hexagon; the stem's corners stray a little (more with age, `Species`).
-//! `shrooms` places them.
+//! `shrooms` places them; `shroom_mesh` builds their triangles.
 const std = @import("std");
 const Hex = @import("Hex.zig");
 const Species = @import("Species.zig");
@@ -37,6 +37,9 @@ top: f32,
 sink: f32,
 /// Light on this shroom, as a fraction: shrooms differ a little.
 shade: f32,
+/// Its cap's colours scaled by this: some darker, some lighter
+/// (`Species.capTone`).
+tone: f32,
 
 /// The cap's corners as offsets from the axis, level, counter-clockwise
 /// round world up.
@@ -67,7 +70,7 @@ pub fn reach(s: Shroom) f32 {
 const testing = std.testing;
 
 test "the cap: a regular hexagon, counter-clockwise from above" {
-    const s: Shroom = .{ .species = .steinsopp, .age = .adult, .cell = .zero, .part = 0, .center = .{ .x = 1, .y = 2, .z = 3 }, .stem = @splat(Vec3.zero), .stem_reach = 0.3, .cap_reach = 1.2, .cap_turn = 0.4, .underside = 1.1, .top = 1.5, .sink = 0, .shade = 1 };
+    const s: Shroom = .{ .species = .steinsopp, .age = .adult, .cell = .zero, .part = 0, .center = .{ .x = 1, .y = 2, .z = 3 }, .stem = @splat(Vec3.zero), .stem_reach = 0.3, .cap_reach = 1.2, .cap_turn = 0.4, .underside = 1.1, .top = 1.5, .sink = 0, .shade = 1, .tone = 1 };
     const c = s.capCorners();
     for (c, 0..) |p, i| {
         const next = c[(i + 1) % 6];
