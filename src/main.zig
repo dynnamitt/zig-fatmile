@@ -46,7 +46,7 @@ var player: ecs.entity_t = undefined;
 var stream: TerrainStream = undefined;
 var sky: Sky = undefined;
 var shovel: Shovel = undefined;
-var ground: core.ground.Ground = undefined;
+var around: game.player.Surroundings = undefined;
 var clock: core.FixedClock = .{};
 /// Walk forward without holding anything: R toggles it (web: the page's
 /// auto-walk button sends R), so touchscreens can travel.
@@ -80,8 +80,8 @@ pub fn main() !void {
     // Before the world ends: it holds the stream's prop entities.
     stream = try .init(std.heap.c_allocator, world);
     defer stream.deinit();
-    ground = stream.terrain.asGround();
-    game.register(world, &ground);
+    around = .{ .ground = stream.terrain.asGround(), .blockers = &stream.blockers };
+    game.register(world, &around);
     if (config.threads > 0) ecs.set_threads(world, config.threads); // -Dthreads, native only
 
     // Everything round the spawn point loads before the first frame, so the

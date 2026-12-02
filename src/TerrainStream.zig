@@ -84,6 +84,8 @@ world: *ecs.world_t,
 terrain: core.Terrain,
 /// The dug cells: every chunk is built from noise plus its edits.
 edits: core.Edits,
+/// The loaded chunks' shrooms the player walks round, set with their props.
+blockers: core.Blockers,
 /// Scratch for one chunk's edits, reused by every `load`.
 edit_buf: std.ArrayListUnmanaged(core.Edits.Edit) = .empty,
 /// Scratch for one chunk's stones and shrooms, reused.
@@ -112,6 +114,7 @@ pub fn init(gpa: std.mem.Allocator, world: *ecs.world_t) !TerrainStream {
         .world = world,
         .terrain = .init(gpa, core.world.chunk_radius, core.world.hex_size),
         .edits = .init(gpa, core.world.chunk_radius),
+        .blockers = .init(gpa),
         .material = material,
         .prop_material = try .load(),
     };
@@ -123,6 +126,7 @@ pub fn deinit(s: *TerrainStream) void {
     s.broken.deinit(s.gpa);
     s.terrain.deinit();
     s.edits.deinit();
+    s.blockers.deinit();
     s.edit_buf.deinit(s.gpa);
     s.stone_buf.deinit(s.gpa);
     s.shroom_buf.deinit(s.gpa);
@@ -243,6 +247,7 @@ fn addProps(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     s.shroom_buf.clearRetainingCapacity();
     try core.stones.forChunk(.{}, chunk, &s.edits, s.gpa, &s.stone_buf);
     try core.shrooms.forChunk(.{}, chunk, &s.edits, &s.stone_buf, s.gpa, &s.shroom_buf);
+    try s.blockers.set(chunk.coord, s.shroom_buf.items);
     const parent = game.chunk.spawn(s.world);
     errdefer game.chunk.despawn(s.world, parent);
     game.chunk.spawnAll(s.world, parent, core.Stone, s.stone_buf.items);
@@ -287,6 +292,7 @@ fn keepProps(s: *TerrainStream, i: usize, parent: ecs.entity_t, cell: core.Hex) 
     try game.chunk.despawnWhere(s.world, parent, core.Shroom, s.gpa, cleared);
     try s.collect(parent, core.Stone, &s.stone_buf);
     try s.collect(parent, core.Shroom, &s.shroom_buf);
+    try s.blockers.set(s.loaded.items(.coord)[i], s.shroom_buf.items);
     try s.farMeshes(i);
 }
 
@@ -436,6 +442,7 @@ pub fn dig(s: *TerrainStream, cell: core.Hex) error{OutOfMemory}!?[6]core.Vec3 {
 fn unload(s: *TerrainStream, i: usize) void {
     const l = s.loaded.get(i);
     s.terrain.remove(l.coord);
+    s.blockers.remove(l.coord);
     rl.unloadMesh(l.piece.own);
     if (l.piece.seams) |m| rl.unloadMesh(m);
     if (l.props) |p| game.chunk.despawn(s.world, p);

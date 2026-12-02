@@ -30,6 +30,7 @@ pub const Species = @import("Species.zig");
 pub const Shroom = @import("Shroom.zig");
 pub const shrooms = @import("shrooms.zig");
 pub const ground = @import("ground.zig");
+pub const Blockers = @import("Blockers.zig");
 pub const streaming = @import("streaming.zig");
 pub const motion = @import("motion.zig");
 pub const Drag = @import("Drag.zig");

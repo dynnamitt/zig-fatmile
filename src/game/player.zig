@@ -50,7 +50,13 @@ pub const Intent = struct {
     look_rate: [2]f32 = .{ 0, 0 },
 };
 
-pub fn register(world: *ecs.world_t, ground: *const core.ground.Ground) void {
+/// What `walk` reads: the ground and the shrooms standing on it.
+pub const Surroundings = struct {
+    ground: core.ground.Ground,
+    blockers: *const core.Blockers,
+};
+
+pub fn register(world: *ecs.world_t, around: *const Surroundings) void {
     ecs.TAG(world, Player);
     ecs.COMPONENT(world, Position);
     ecs.COMPONENT(world, Velocity);
@@ -59,8 +65,8 @@ pub fn register(world: *ecs.world_t, ground: *const core.ground.Ground) void {
     ecs.COMPONENT(world, Previous);
     ecs.COMPONENT(world, Intent);
     flecs.addSystem(world, "steer", ecs.PreUpdate, steer, .{});
-    // ground is only read: safe on any worker.
-    flecs.addSystem(world, "walk", ecs.OnUpdate, walk, .{ .ctx = ground });
+    // around is only read: safe on any worker.
+    flecs.addSystem(world, "walk", ecs.OnUpdate, walk, .{ .ctx = around });
 }
 
 /// Spawns the player standing at `at` (on the ground), looking along `yaw`.
@@ -106,13 +112,14 @@ fn steer(it: *ecs.iter_t, intents: []Intent, looks: []Look, vels: []Velocity) vo
     }
 }
 
-/// Moves along the velocity under the ground rule and smooths the eye.
+/// Moves along the velocity under the ground rule, round the shrooms
+/// (`core.ground.walk` with `core.Blockers`, standing head), and smooths the eye.
 fn walk(it: *ecs.iter_t, positions: []Position, prevs: []Previous, eyes: []Eye, vels: []const Velocity) void {
-    const ground: *const core.ground.Ground = @ptrCast(@alignCast(it.ctx.?));
+    const around: *const Surroundings = @ptrCast(@alignCast(it.ctx.?));
     const dt = it.delta_time;
     for (positions, prevs, eyes, vels) |*pos, *prev, *eye, vel| {
         prev.* = .{ .at = pos.at, .eye_y = eye.y };
-        pos.at = core.ground.walk(ground.*, pos.at, vel.x * dt, vel.z * dt, max_climb);
+        pos.at = core.ground.walk(around.ground, pos.at, vel.x * dt, vel.z * dt, max_climb, around.blockers, core.ground.head_height);
         eye.y = motion.approach(eye.y, pos.at.y + eye_height, eye_rate, dt);
     }
 }
@@ -125,14 +132,16 @@ const Step = struct {
     pub fn heightAt(self: *const Step, x: f32, _: f32) ?f32 {
         return if (x < 1) 0 else self.step;
     }
-    fn ground(self: *const Step) core.ground.Ground {
-        return .of(Step, self);
+    fn around(self: *const Step) Surroundings {
+        return .{ .ground = .of(Step, self), .blockers = &no_blockers };
     }
 };
 
-fn testWorld(g: *const core.ground.Ground) *ecs.world_t {
+const no_blockers: core.Blockers = .init(testing.allocator);
+
+fn testWorld(around: *const Surroundings) *ecs.world_t {
     const world = ecs.init();
-    register(world, g);
+    register(world, around);
     return world;
 }
 
@@ -140,7 +149,7 @@ const step_dt = core.FixedClock.step_dt;
 
 test "walks forward at walk_speed along the view" {
     const s: Step = .{ .step = 0 };
-    const g = s.ground();
+    const g = s.around();
     const world = testWorld(&g);
     defer _ = ecs.fini(world);
     // yaw π/2 looks along +x.
@@ -156,7 +165,7 @@ test "walks forward at walk_speed along the view" {
 
 test "a step up that's too steep stops the player; the eye stays level" {
     const s: Step = .{ .step = 1 }; // 1 m in one sample: far steeper than max_climb
-    const g = s.ground();
+    const g = s.around();
     const world = testWorld(&g);
     defer _ = ecs.fini(world);
     const e = spawn(world, .{ .x = 0, .y = 0, .z = 0 }, std.math.pi / 2.0);
@@ -170,7 +179,7 @@ test "a step up that's too steep stops the player; the eye stays level" {
 
 test "dropping down a step is allowed; the eye follows smoothly" {
     const s: Step = .{ .step = -1 };
-    const g = s.ground();
+    const g = s.around();
     const world = testWorld(&g);
     defer _ = ecs.fini(world);
     const e = spawn(world, .{ .x = 0.99, .y = 0, .z = 0 }, std.math.pi / 2.0);
@@ -185,7 +194,7 @@ test "dropping down a step is allowed; the eye follows smoothly" {
 
 test "look: delta applied once, rate per second, pitch clamped" {
     const s: Step = .{ .step = 0 };
-    const g = s.ground();
+    const g = s.around();
     const world = testWorld(&g);
     defer _ = ecs.fini(world);
     const e = spawn(world, .{ .x = -10, .y = 0, .z = 0 }, 0);
@@ -206,7 +215,7 @@ test "no ground ahead: the player stays put" {
             return if (x < 0) 0 else null;
         }
     };
-    const g: core.ground.Ground = .of(Edge, &.{});
+    const g: Surroundings = .{ .ground = .of(Edge, &.{}), .blockers = &no_blockers };
     const world = testWorld(&g);
     defer _ = ecs.fini(world);
     const e = spawn(world, .{ .x = -0.01, .y = 0, .z = 0 }, std.math.pi / 2.0);
@@ -217,7 +226,7 @@ test "no ground ahead: the player stays put" {
 
 test "view interpolates the eye between steps and looks along Look" {
     const s: Step = .{ .step = 0 };
-    const g = s.ground();
+    const g = s.around();
     const world = testWorld(&g);
     defer _ = ecs.fini(world);
     const e = spawn(world, .{ .x = -10, .y = 0, .z = 0 }, std.math.pi / 2.0);
@@ -232,7 +241,7 @@ test "view interpolates the eye between steps and looks along Look" {
 
 test "view shows look input that no step has applied yet" {
     const s: Step = .{ .step = 0 };
-    const g = s.ground();
+    const g = s.around();
     const world = testWorld(&g);
     defer _ = ecs.fini(world);
     const e = spawn(world, .{ .x = 0, .y = 0, .z = 0 }, 0);
@@ -240,4 +249,19 @@ test "view shows look input that no step has applied yet" {
     try testing.expectApproxEqAbs(1, view(world, e, 0).dir.x, 1e-6);
     _ = ecs.progress(world, step_dt); // applied once, not twice
     try testing.expectApproxEqAbs(1, view(world, e, 0).dir.x, 1e-6);
+}
+
+test "walk stops at a youth's cap" {
+    const s: Step = .{ .step = 0 };
+    var blockers: core.Blockers = .init(testing.allocator);
+    defer blockers.deinit();
+    const youth: core.Shroom = .forTest(.youth, -8, 0, 0.2, 0.4, 0.5, 0.8);
+    try blockers.set(core.Hex.fromWorld(-8, 0, core.world.hex_size).toLowerRes(core.world.chunk_radius), &.{youth});
+    const g: Surroundings = .{ .ground = .of(Step, &s), .blockers = &blockers };
+    const world = testWorld(&g);
+    defer _ = ecs.fini(world);
+    const e = spawn(world, .{ .x = -10, .y = 0, .z = 0 }, std.math.pi / 2.0);
+    ecs.get_mut(world, e, Intent).?.walk = .{ 0, 1 };
+    for (0..60) |_| _ = ecs.progress(world, step_dt);
+    try testing.expectApproxEqAbs(-8 - 0.4 * @sqrt(3.0) / 2.0 - core.ground.body_radius, ecs.get(world, e, Position).?.at.x, 1e-3);
 }
