@@ -143,7 +143,7 @@ fn testStone(center: Vec3, up: Vec3) Stone {
         const a = std.math.pi / 3.0 * @as(f32, @floatFromInt(i)) + 0.1 * k;
         o.* = .{ .x = @cos(a) * k * 0.4, .y = 0, .z = -@sin(a) * k * 0.4 };
     }
-    return .{ .cell = .zero, .tri = 0, .center = center, .up = up, .outline = outline, .reach = 0.4, .height = 0.25, .inset = 0.6, .shade = 0.9 };
+    return .{ .cell = .zero, .part = 0, .center = center, .up = up, .outline = outline, .reach = 0.4, .margin = 0, .height = 0.25, .inset = 0.6, .shade = 0.9 };
 }
 
 test "each level's tri count, and every tri faces out of the stone" {

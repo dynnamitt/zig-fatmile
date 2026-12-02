@@ -76,6 +76,8 @@ stale: bool = false,
 /// Whether the current run of failed refreshes was logged, so a lasting
 /// shortage logs once, not every frame.
 refresh_failure_logged: bool = false,
+/// Likewise for near stone meshes that failed to build.
+near_failure_logged: bool = false,
 material: rl.Material,
 stone_material: stone_render.Material,
 
@@ -137,6 +139,13 @@ pub fn update(s: *TerrainStream, x: f32, z: f32, budget: usize, stone_budget: us
     }
 }
 
+/// The stone meshes to draw, one per loaded chunk: none while `pieces` is
+/// behind (a failed `refresh` leaves it empty), so stones never stand on
+/// terrain that isn't drawn.
+pub fn stonePieces(s: *const TerrainStream) []const stone_render.Piece {
+    return if (s.pieces.items.len == s.loaded.len) s.loaded.items(.stones) else &.{};
+}
+
 /// Rebuilds each chunk's seam mesh whose drawn seams changed, then `pieces`.
 /// A chunk whose seam mesh fails to build draws no seams until a retry
 /// works: its old mesh may hold seams a loaded owner now draws itself, and
@@ -177,7 +186,8 @@ fn refresh(s: *TerrainStream) error{OutOfMemory}!void {
 
 /// Builds a near stone mesh for each chunk close to an eye at `x`, `z`, and
 /// frees those it has moved away from. A chunk whose near mesh can't be
-/// built shows all its stones at the far level, and tries again next frame.
+/// built shows all its stones at the far level, and tries again next frame;
+/// the first of a run of failures is logged.
 fn updateNearStones(s: *TerrainStream, x: f32, z: f32) void {
     for (s.loaded.items(.stones), s.loaded.items(.stone_parent)) |*p, maybe_parent| {
         const parent = maybe_parent orelse continue;
@@ -189,9 +199,14 @@ fn updateNearStones(s: *TerrainStream, x: f32, z: f32) void {
             p.near = null;
             continue;
         }
-        const cpu = s.stoneMesh(parent, .near) catch continue;
+        const cpu = s.stoneMesh(parent, .near) catch {
+            if (!s.near_failure_logged) std.log.err("out of memory: some near stones show at the far level; retrying each frame", .{});
+            s.near_failure_logged = true;
+            continue;
+        };
         defer cpu.deinit(s.gpa);
         p.near = stone_render.upload(cpu);
+        s.near_failure_logged = false;
     }
 }
 
@@ -210,7 +225,7 @@ fn nearestWithoutStones(s: *const TerrainStream, x: f32, z: f32) ?usize {
     return best;
 }
 
-/// Places loaded chunk `i`'s stones, none on the tris round a dug cell,
+/// Places loaded chunk `i`'s stones, none on the parts round a dug cell,
 /// spawns them and builds their far mesh.
 fn addStones(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     s.stone_buf.clearRetainingCapacity();
@@ -240,7 +255,7 @@ fn freeStoneMeshes(p: stone_render.Piece) void {
 }
 
 /// After a dig of `cell`, gives reloaded chunk `i` back its stone entities
-/// under `parent`, but for those on tris touching `cell`, and rebuilds its
+/// under `parent`, but for those on parts touching `cell`, and rebuilds its
 /// far mesh from them (its near mesh comes from `updateNearStones`).
 fn keepStones(s: *TerrainStream, i: usize, parent: ecs.entity_t, cell: core.Hex) error{OutOfMemory}!void {
     s.loaded.items(.stone_parent)[i] = parent;
@@ -250,21 +265,13 @@ fn keepStones(s: *TerrainStream, i: usize, parent: ecs.entity_t, cell: core.Hex)
     s.loaded.items(.stones)[i] = .{ .bounds = cpu.bounds(), .far = stone_render.upload(cpu) };
 }
 
-/// The stones a dig of `cell` clears: those whose tri touches it, the rule
-/// `core.stones.forChunk` places by.
+/// The stones a dig of `cell` clears (`core.stones.clearedBy`).
 const Cleared = struct {
     terrain: *const core.Terrain,
     cell: core.Hex,
 
     pub fn despawns(c: Cleared, stone: core.Stone) bool {
-        // Only a cell or its neighbours own tris touching it.
-        if (stone.cell.distance(c.cell) > 1) return false;
-        const tris = c.terrain.cellTris(stone.cell) orelse return false;
-        return core.stones.touchesEdit(.{}, tris[stone.tri], c);
-    }
-
-    pub fn edited(c: Cleared, h: core.Hex) bool {
-        return h.eql(c.cell);
+        return core.stones.clearedBy(.{}, c.terrain, c.cell, stone);
     }
 };
 
@@ -325,7 +332,7 @@ pub fn canDig(s: *const TerrainStream, cell: core.Hex) bool {
 /// Digs `cell`: stores it `core.Edits.dig_depth` lower (down to
 /// `core.world.min_height`) and rebuilds every loaded chunk whose layout
 /// holds it, 1 to 3 (apicult's consumer rule 3), each from noise plus its
-/// edits; their stones stay, but for those on the tris round the dug cell. Call it
+/// edits; their stones stay, but for those on the parts round the dug cell. Call it
 /// between ECS steps, never during one (systems read the terrain), and
 /// before `update`, whose refresh rebuilds the seams and the draw list for
 /// the reloaded chunks.
@@ -339,8 +346,8 @@ pub fn dig(s: *TerrainStream, cell: core.Hex) error{OutOfMemory}!?[6]core.Vec3 {
     var buf: [3]core.Hex = undefined;
     for (s.edits.chunksHolding(cell, &buf)) |c| {
         const i = core.Hex.indexOf(s.loaded.items(.coord), c) orelse continue;
-        // Its stones outlive the reload: placement is seeded per tri, so
-        // only those on tris round the dug cell change, and they go.
+        // Its stones outlive the reload: placement is seeded per part, so
+        // only those on parts round the dug cell change, and they go.
         const parent, const old = s.takeStones(i);
         freeStoneMeshes(old);
         s.unload(i);
