@@ -82,7 +82,7 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | aligned glow | `render/terrain.zig`: `aligned_bright` (0.25), `aligned_pulse` (0.15), `aligned_rate` (1 Hz) | 0 tris | 0 B a vertex (the colour's alpha byte, `ChunkMesh.colors`), a multiply and mix a fragment |
 | line width | `render/terrain.zig`: `line_width`, `min_line_px` | 0.05 m, 1 px | 0 tris; fragment work is the same |
 | line alpha | `render/terrain.zig`: `line_alpha` | 0.36 | one more `mix` a fragment |
-| dig arrows | `render/arrows.zig`: `chevrons` (3), `duty` (0.5), `lean` (0.25), `width` (0.8), `shade` (0.4) × `ground_alpha` (0.5) / `rock_alpha` (0.9), `rate` (1.5 Hz), `max` (6) | 0 tris | one more varying in the terrain and prop shaders; a loop over up to 6 gaps a fragment, on the terrain and the stones, while the shovel can dig only |
+| dig arrows | `render/arrows.zig`: `chevrons` (3), `duty` (0.5), `lean` (0.25), `width` (0.8), `shade` (0.4) × `ground_alpha` (0.5) / `rock_alpha` (0.7), `rate` (1.5 Hz), `max` (6) | 0 tris | one more varying in the terrain and prop shaders; a loop over up to 6 gaps a fragment, on the terrain and the stones, while the shovel can dig only |
 
 ## Others
 

@@ -18,10 +18,10 @@ const lean: f32 = 0.25;
 const rate: f64 = 1.5;
 /// A chevron is `shade` × the colour under it, blended over it by the
 /// surface's alpha: `ground_alpha` on the terrain (× 0.7), `rock_alpha` on
-/// the stones (× 0.46), so it still reads over a rock.
+/// the stones (× 0.58), so it still reads over a rock.
 const shade: f32 = 0.4;
 pub const ground_alpha: f32 = 0.5;
-pub const rock_alpha: f32 = 0.9;
+pub const rock_alpha: f32 = 0.7;
 /// At most one arrow per neighbour (`core.dig.Dig.toward`).
 pub const max = 6;
 
