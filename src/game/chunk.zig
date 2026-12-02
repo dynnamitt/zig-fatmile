@@ -65,26 +65,6 @@ pub fn collect(world: *ecs.world_t, parent: ecs.entity_t, comptime T: type, gpa:
     }
 }
 
-/// Whether `which.picks(T)` picks any `T` under `parent`, as
-/// `despawnWhere` would, deleting nothing.
-/// @param world {*ecs.world_t} the world holding `parent`.
-/// @param parent {ecs.entity_t} a chunk's parent entity (`spawn`).
-/// @param T {type} the prop component to look at.
-/// @param which {anytype} has `picks(T) bool`.
-/// @returns {bool} whether any `T` under `parent` is picked.
-pub fn any(world: *ecs.world_t, parent: ecs.entity_t, comptime T: type, which: anytype) bool {
-    const q = under(world, parent, T);
-    defer ecs.query_fini(q);
-    var it = ecs.query_iter(world, q);
-    while (ecs.query_next(&it)) {
-        for (ecs.field(&it, T, 0).?) |x| if (which.picks(x)) {
-            ecs.iter_fini(&it);
-            return true;
-        };
-    }
-    return false;
-}
-
 /// A query of the `T`s under `parent`, table by table, so each table's `T`
 /// column is read whole (`ecs.field(&it, T, 0)`); free it with
 /// `ecs.query_fini`.
@@ -166,9 +146,7 @@ test "despawnWhere deletes only the props of its type it picks" {
             return s.part % 2 == 1;
         }
     };
-    try testing.expect(any(world, parent, Stone, Odd{}));
     try despawnWhere(world, parent, Stone, testing.allocator, Odd{});
-    try testing.expect(!any(world, parent, Stone, Odd{}));
     var got: std.ArrayListUnmanaged(Stone) = .empty;
     defer got.deinit(testing.allocator);
     try collect(world, parent, Stone, testing.allocator, &got);
