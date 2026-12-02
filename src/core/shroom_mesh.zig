@@ -2,11 +2,15 @@
 //! ring is a hexagon: the stem's jittered outline or the cap's regular one,
 //! scaled (`Species.Rings`), round the upright axis.
 //!
-//! - `near`: stem in 3 bands (base → bulge → net band → neck), the pore disc
-//!   (a concave fan) and the rim inside the lip, the bun in 2 bands (lip →
-//!   shoulder → crown) and a top fan. 84 tris.
-//! - `far`: stem in 1 band, the pore disc straight to the lip, 1 bun band
-//!   and the top fan. 36 tris.
+//! - `near`: stem in 4 bands (base → foot → bulge → net band → neck), the
+//!   pore disc (a concave fan) and the rim inside the lip, the bun in 2
+//!   bands (lip → shoulder → crown) and a top fan. 96 tris.
+//! - `far`: stem in 2 bands (base → foot → neck), the pore disc straight to
+//!   the lip, 1 bun band and the top fan. 48 tris.
+//!
+//! The stem's foot fades up from the ground's colour, lightened
+//! (`Species.foot_light`), to the stem's at `Species.foot_at`. The cap and
+//! its margin are scaled by the shroom's `tone`.
 //! - `infants`: the infants alone, at the far level (their only one), shown
 //!   only within `infant_distance`: past that they're tiny, and there are many.
 //!
@@ -42,8 +46,8 @@ pub const infant_distance: f32 = 40;
 /// Tris per shroom at level `lod`.
 pub fn tris(lod: PropMesh.Lod) usize {
     return switch (lod) {
-        .near => 3 * 12 + 6 + 12 + 2 * 12 + 6,
-        .far => 12 + 6 + 12 + 6,
+        .near => 4 * 12 + 6 + 12 + 2 * 12 + 6,
+        .far => 2 * 12 + 6 + 12 + 6,
     };
 }
 
@@ -86,37 +90,50 @@ fn write(w: *PropMesh.Writer, s: Shroom, lod: PropMesh.Lod) void {
     const sh = sp.shape(s.age);
     const g = sh.rings;
     const c = sh.colors;
+    const cap_color = palette.scale(c.cap, s.tone);
+    const margin = palette.scale(c.margin, s.tone);
     const cap = s.capCorners();
     const ch = s.top - s.underside;
     const at: Rings = .{ .s = s };
 
-    const base = at.stem(g.base, baseY(s) - s.center.y);
-    const neck = at.stem(g.neck, s.underside + g.neck_at * ch);
+    const base_y = baseY(s) - s.center.y;
+    const base = at.stem(g.base, base_y);
+    const neck_y = s.underside + g.neck_at * ch;
+    const neck = at.stem(g.neck, neck_y);
+    // The foot lies on the stem's first band: base to bulge, or to the neck.
+    const next_k: f32, const next_y = switch (lod) {
+        .near => .{ 1, g.bulge_at * s.underside },
+        .far => .{ g.neck, neck_y },
+    };
+    const foot_y = sp.foot_at * s.underside;
+    const foot = at.stem(std.math.lerp(g.base, next_k, (foot_y - base_y) / (next_y - base_y)), foot_y);
+    const ground = palette.scale(palette.ground(s.center.y / w.style.max_height), sp.foot_light);
+    w.gradient(base, foot, ground, sp.stem);
     const lip = at.ring(cap, 1, s.underside + g.lip_at * ch);
     const crown = at.ring(cap, g.crown, s.underside + g.crown_at * ch);
     const pore_mid = s.center.add(Vec3.up.scale(s.underside + g.pore_mid * ch));
     const top = s.center.add(Vec3.up.scale(s.top));
     switch (lod) {
         .near => {
-            const bulge = at.stem(1, g.bulge_at * s.underside);
+            const bulge = at.stem(1, next_y);
             const net = at.stem(g.net, g.net_at * s.underside);
-            w.band(base, bulge, sp.stem);
+            w.band(foot, bulge, sp.stem);
             w.band(bulge, net, sp.stem);
             w.band(net, neck, sp.net);
             const pore = at.ring(cap, g.pore, s.underside);
             w.fan(pore_mid, pore, c.pores, true);
-            w.band(pore, lip, palette.lerp(c.pores, c.margin, 0.35));
+            w.band(pore, lip, palette.lerp(c.pores, margin, 0.35));
             const shoulder = at.ring(cap, g.shoulder, s.underside + g.shoulder_at * ch);
-            w.band(lip, shoulder, c.margin);
-            w.band(shoulder, crown, c.cap);
+            w.band(lip, shoulder, margin);
+            w.band(shoulder, crown, cap_color);
         },
         .far => {
-            w.band(base, neck, sp.stem);
+            w.band(foot, neck, sp.stem);
             w.fan(pore_mid, lip, c.pores, true);
-            w.band(lip, crown, c.cap);
+            w.band(lip, crown, cap_color);
         },
     }
-    w.fan(top, crown, c.cap, false);
+    w.fan(top, crown, cap_color, false);
 }
 
 /// World rings round a shroom's axis.
@@ -146,7 +163,7 @@ fn testShroom(age: Species.Age, center: Vec3, sink: f32) Shroom {
         const a = std.math.pi / 3.0 * @as(f32, @floatFromInt(i)) + 0.05 * k;
         o.* = .{ .x = @cos(a) * k * 0.4, .y = 0, .z = -@sin(a) * k * 0.4 };
     }
-    return .{ .species = .steinsopp, .age = age, .cell = .zero, .part = 0, .center = center, .stem = stem, .stem_reach = 0.4, .cap_reach = 1.2, .cap_turn = 0.3, .underside = 1.2, .top = 1.6, .sink = sink, .shade = 0.95 };
+    return .{ .species = .steinsopp, .age = age, .cell = .zero, .part = 0, .center = center, .stem = stem, .stem_reach = 0.4, .cap_reach = 1.2, .cap_turn = 0.3, .underside = 1.2, .top = 1.6, .sink = sink, .shade = 0.95, .tone = 1 };
 }
 
 test "each mesh's tri count; every tri faces out of the shroom; the box holds them all" {
@@ -199,6 +216,39 @@ test "the base sinks with the slope; the box reaches the cap's corners and top" 
     try testing.expectEqual(s.topY(), b.max.y);
     try testing.expectApproxEqAbs(1 - 1.2, b.min.x, 1e-6);
     try testing.expectApproxEqAbs(3 + 1.2, b.max.z, 1e-6);
+}
+
+test "the stem's foot fades from the ground's colour, lightened, to the stem's; the cap takes the tone" {
+    const style: ChunkMesh.Style = .{};
+    const sp = Species.of(.steinsopp);
+    var s = testShroom(.adult, .{ .x = 0, .y = 8, .z = 0 }, 0);
+    s.tone = 0.8;
+    for ([_]PropMesh.Lod{ .near, .far }) |lod| {
+        const m = try build(testing.allocator, &.{s}, if (lod == .near) .near else .far, style);
+        defer m.deinit(testing.allocator);
+        // The first tri: base, base, foot; its normal lights all three alike.
+        const v = triAt(m, 0);
+        const light = lightOf(style, v) * s.shade;
+        const ground = palette.scale(palette.ground(8 / style.max_height), sp.foot_light);
+        try testing.expectEqual(palette.shade(ground, light), std.mem.readInt(u32, m.colors[0..4], .big));
+        try testing.expectEqual(palette.shade(sp.stem, light), std.mem.readInt(u32, m.colors[8..12], .big));
+        try testing.expectApproxEqAbs(s.center.y + sp.foot_at * s.underside, v[2].y, 1e-5);
+        try testing.expect(palette.luma(ground) > palette.luma(palette.ground(8 / style.max_height)));
+        // The last tri is the top fan's: the toned cap colour.
+        const last = m.vertexCount() - 1;
+        const cap = palette.scale(sp.shape(.adult).colors.cap, 0.8);
+        const top_light = lightOf(style, triAt(m, last / 3)) * s.shade;
+        try testing.expectEqual(palette.shade(cap, top_light), std.mem.readInt(u32, m.colors[last * 4 ..][0..4], .big));
+    }
+}
+
+fn triAt(m: PropMesh, t: usize) [3]Vec3 {
+    const p = m.positions[t * 9 ..][0..9];
+    return .{ .{ .x = p[0], .y = p[1], .z = p[2] }, .{ .x = p[3], .y = p[4], .z = p[5] }, .{ .x = p[6], .y = p[7], .z = p[8] } };
+}
+
+fn lightOf(style: ChunkMesh.Style, v: [3]Vec3) f32 {
+    return style.light(v[1].sub(v[0]).cross(v[2].sub(v[0])).normalize());
 }
 
 test "shroom colours: caps darken with age, pores turn from cream to olive, stems stay pale" {

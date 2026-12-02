@@ -56,6 +56,9 @@ pub const Settings = struct {
     noise: Fbm = .{ .seed = world.shroom_seed, .scale = 24 },
     /// Hex size of the terrain (centre to corner).
     hex_size: f32 = world.hex_size,
+    /// The terrain's height range, which cap tones lean by.
+    min_height: f32 = world.min_height,
+    max_height: f32 = world.max_height,
     /// Rings of cells per chunk, to tell own cells from others.
     chunk_radius: u32 = world.chunk_radius,
     species: Species.Kind = .steinsopp,
@@ -310,6 +313,7 @@ fn make(s: Settings, age: Age, cell: Hex, index: u8, base: Vec3, n: Vec3, d: Dim
         .top = d.top,
         .sink = d.stem * tanOf(n),
         .shade = rng.range(sp.shade),
+        .tone = sp.capTone((base.y - s.min_height) / (s.max_height - s.min_height), rng.unit()),
     };
 }
 

@@ -89,10 +89,16 @@ pub const Writer = struct {
     /// The six quads from ring `lo` up to ring `hi`, both counter-clockwise
     /// seen from above, facing out.
     pub fn band(w: *Writer, lo: [6]Vec3, hi: [6]Vec3, color: u32) void {
+        w.gradient(lo, hi, color, color);
+    }
+
+    /// `band`, its colour blending from `lo_color` at ring `lo` to
+    /// `hi_color` at ring `hi`.
+    pub fn gradient(w: *Writer, lo: [6]Vec3, hi: [6]Vec3, lo_color: u32, hi_color: u32) void {
         for (0..6) |i| {
             const j = (i + 1) % 6;
-            w.tri(.{ lo[i], lo[j], hi[j] }, color);
-            w.tri(.{ lo[i], hi[j], hi[i] }, color);
+            w.blend(.{ lo[i], lo[j], hi[j] }, .{ lo_color, lo_color, hi_color });
+            w.blend(.{ lo[i], hi[j], hi[i] }, .{ lo_color, hi_color, hi_color });
         }
     }
 
@@ -107,12 +113,18 @@ pub const Writer = struct {
 
     /// One tri, its colour lit by its own normal.
     pub fn tri(w: *Writer, v: [3]Vec3, color: u32) void {
+        w.blend(v, @splat(color));
+    }
+
+    /// One tri, each vertex's colour lit by the tri's normal; the GPU
+    /// blends them across it.
+    pub fn blend(w: *Writer, v: [3]Vec3, colors: [3]u32) void {
         const normal = v[1].sub(v[0]).cross(v[2].sub(v[0])).normalize();
-        const lit = palette.shade(color, w.style.light(normal) * w.shade);
-        for (v, 0..) |p, k| {
+        const light = w.style.light(normal) * w.shade;
+        for (v, colors, 0..) |p, color, k| {
             const i = w.n * 3 + k;
             w.mesh.positions[i * 3 ..][0..3].* = .{ p.x, p.y, p.z };
-            std.mem.writeInt(u32, w.mesh.colors[i * 4 ..][0..4], lit, .big); // RGBA byte order
+            std.mem.writeInt(u32, w.mesh.colors[i * 4 ..][0..4], palette.shade(color, light), .big); // RGBA byte order
             w.mesh.centers[i * 2 ..][0..2].* = .{ w.center.x, w.center.z };
         }
         w.n += 1;

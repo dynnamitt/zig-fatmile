@@ -118,6 +118,16 @@ shade: [2]f32,
 /// The stem's colour, and its net band's under the cap.
 stem: u32,
 net: u32,
+/// How far up the stem, as a fraction of the underside's height, the
+/// ground's colour fades into the stem's (`shroom_mesh`).
+foot_at: f32,
+/// The stem's foot is the ground under it lightened by this factor.
+foot_light: f32,
+/// A shroom's cap colours are scaled by its `Shroom.tone`, drawn in this
+/// range, darkest first.
+tone: [2]f32,
+/// How much the tone leans dark on low ground and light on high: 0 none.
+tone_bias: f32,
 
 pub fn of(kind: Kind) *const Species {
     return switch (kind) {
@@ -129,12 +139,25 @@ pub fn shape(s: *const Species, age: Age) *const Shape {
     return s.ages.getPtrConst(age);
 }
 
+/// A cap's tone for a shroom standing at `height`, a fraction (0..1) of the
+/// terrain's height range, from a uniform draw `u` in `0..1`: the draw is
+/// bent towards the dark end on low ground and the light end on high, so
+/// either can grow anywhere, but dark caps fill the hollows.
+pub fn capTone(s: *const Species, height: f32, u: f32) f32 {
+    const bend = std.math.exp2(s.tone_bias * (1 - 2 * std.math.clamp(height, 0, 1)));
+    return std.math.lerp(s.tone[0], s.tone[1], std.math.pow(f32, u, bend));
+}
+
 /// The steinsopp: club stem, bun cap, proportions changing with age.
 pub const steinsopp: Species = .{
     .spread = 0.25,
     .shade = .{ 0.9, 1.06 },
     .stem = palette.shroom_stem,
     .net = palette.shroom_net,
+    .foot_at = 0.15,
+    .foot_light = 1.12,
+    .tone = .{ 0.82, 1.15 },
+    .tone_bias = 1,
     .ages = .init(.{
         // A button, cap a little wider than its stem.
         .infant = .{
@@ -199,6 +222,27 @@ pub const steinsopp: Species = .{
     }),
 };
 
+test "cap tones lean dark in the hollows, light on the crests, within their range" {
+    const sp = Species.of(.steinsopp);
+    var low: f32 = 0;
+    var high: f32 = 0;
+    const n = 64;
+    for (0..n) |i| {
+        const u = (@as(f32, @floatFromInt(i)) + 0.5) / n;
+        const a = sp.capTone(0, u);
+        const b = sp.capTone(1, u);
+        // The same draw is darker low down than high up.
+        try std.testing.expect(a <= b);
+        for ([_]f32{ a, b }) |t| try std.testing.expect(t >= sp.tone[0] and t <= sp.tone[1]);
+        low += a;
+        high += b;
+    }
+    const mid = (sp.tone[0] + sp.tone[1]) / 2;
+    try std.testing.expect(low / n < mid - 0.04 and high / n > mid + 0.04);
+    // Halfway up, no lean.
+    try std.testing.expectApproxEqAbs(mid, sp.capTone(0.5, 0.5), 1e-6);
+}
+
 comptime {
     // An adult's cap stops a standing player and not a crouching one; an
     // ancient's stops neither.
@@ -206,4 +250,6 @@ comptime {
     std.debug.assert(adult.underside.metres[0] >= adult.clearance and adult.raise_to < ground.head_height);
     const ancient = steinsopp.ages.get(.ancient);
     std.debug.assert(ancient.underside.metres[0] >= ancient.clearance);
+    // The stem's foot lies on its first band, below the bulge.
+    for (std.enums.values(Age)) |age| std.debug.assert(steinsopp.foot_at < steinsopp.ages.get(age).rings.bulge_at);
 }

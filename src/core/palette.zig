@@ -77,8 +77,19 @@ pub fn luma(c: u32) f32 {
 
 /// `c` with its RGB scaled by `k` (0..1); alpha kept.
 pub fn shade(c: u32, k: f32) u32 {
-    const kk = std.math.clamp(k, 0, 1);
-    return lerp(c & 0xFF, c, kk) | (c & 0xFF);
+    return scale(c, std.math.clamp(k, 0, 1));
+}
+
+/// `c` with its RGB scaled by `k` (0 or more), each channel stopping at
+/// full; alpha kept. Above 1 it lightens.
+pub fn scale(c: u32, k: f32) u32 {
+    var out: u32 = c & 0xFF;
+    inline for (.{ 24, 16, 8 }) |shift| {
+        const ch: f32 = @floatFromInt((c >> shift) & 0xFF);
+        const v: u32 = @intFromFloat(@round(@min(255, ch * @max(0, k))));
+        out |= v << shift;
+    }
+    return out;
 }
 
 const testing = std.testing;
@@ -101,6 +112,12 @@ test "luma weighs green most, ignores alpha" {
     try testing.expectEqual(0, luma(0x000000FF));
     try testing.expectApproxEqAbs(255, luma(0xFFFFFF00), 1e-3);
     try testing.expect(luma(0x00FF00FF) > luma(0xFF0000FF));
+}
+
+test "scale lightens and darkens RGB, stopping at full, keeps alpha" {
+    try testing.expectEqual(0x404020FF, scale(0x808040FF, 0.5));
+    try testing.expectEqual(0xC0FF6080, scale(0x80C04080, 1.5));
+    try testing.expectEqual(0x00000012, scale(0xFFFFFF12, -1));
 }
 
 test "shade darkens RGB, keeps alpha" {

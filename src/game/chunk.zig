@@ -87,7 +87,7 @@ fn testStone(i: usize) Stone {
 
 fn testShroom(i: usize) core.Shroom {
     const x: f32 = @floatFromInt(i);
-    return .{ .species = .steinsopp, .age = .youth, .cell = .zero, .part = @intCast(i), .center = .{ .x = x, .y = 0, .z = 0 }, .stem = @splat(core.Vec3.zero), .stem_reach = 0.1, .cap_reach = 0.2, .cap_turn = 0, .underside = 0.3, .top = 0.5, .sink = 0, .shade = 1 };
+    return .{ .species = .steinsopp, .age = .youth, .cell = .zero, .part = @intCast(i), .center = .{ .x = x, .y = 0, .z = 0 }, .stem = @splat(core.Vec3.zero), .stem_reach = 0.1, .cap_reach = 0.2, .cap_turn = 0, .underside = 0.3, .top = 0.5, .sink = 0, .shade = 1, .tone = 1 };
 }
 
 fn spawnChunk(world: *ecs.world_t, stones: []const Stone) ecs.entity_t {
