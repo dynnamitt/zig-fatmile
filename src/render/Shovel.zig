@@ -50,8 +50,10 @@ pub fn unload(s: Shovel) void {
 /// a cell is targeted, still and faded otherwise. Call last, over the HUD.
 /// @param s {*Shovel} the crosshair; keeps when the wiggle began.
 /// @param at {rl.Vector2} where the dig aims on screen, px.
-/// @param on_cell {bool} a cell face in reach is under the tip.
-pub fn draw(s: *Shovel, at: rl.Vector2, on_cell: bool) void {
+/// @param verdict {core.dig.Verdict} what a dig of the cell under the tip
+///   would do; `no_cell` when none is in reach.
+pub fn draw(s: *Shovel, at: rl.Vector2, verdict: core.dig.Verdict) void {
+    const on_cell = verdict != .no_cell;
     const scale: f32 = @floatFromInt(@max(min_scale, @divTrunc(rl.getScreenHeight(), screen_px_per_scale)));
     const w: f32 = @floatFromInt(s.texture.width);
     const h: f32 = @floatFromInt(s.texture.height);

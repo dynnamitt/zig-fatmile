@@ -32,7 +32,7 @@ pub fn despawn(world: *ecs.world_t, parent: ecs.entity_t) void {
     ecs.delete(world, parent);
 }
 
-/// Deletes the `T`s under `parent` that `which.despawns(T)` picks; call
+/// Deletes the `T`s under `parent` that `which.picks(T)` picks; call
 /// between steps.
 pub fn despawnWhere(world: *ecs.world_t, parent: ecs.entity_t, comptime T: type, gpa: std.mem.Allocator, which: anytype) error{OutOfMemory}!void {
     // Collected first: deleting while iterating would move the rows under it.
@@ -43,7 +43,7 @@ pub fn despawnWhere(world: *ecs.world_t, parent: ecs.entity_t, comptime T: type,
     var it = ecs.query_iter(world, q);
     while (ecs.query_next(&it)) {
         for (it.entities(), ecs.field(&it, T, 0).?) |e, x| {
-            if (which.despawns(x)) doomed.append(gpa, e) catch |err| {
+            if (which.picks(x)) doomed.append(gpa, e) catch |err| {
                 ecs.iter_fini(&it);
                 return err;
             };
@@ -63,6 +63,21 @@ pub fn collect(world: *ecs.world_t, parent: ecs.entity_t, comptime T: type, gpa:
             return err;
         };
     }
+}
+
+/// Whether `which.picks(T)` picks any `T` under `parent`, as
+/// `despawnWhere` would, deleting nothing.
+pub fn any(world: *ecs.world_t, parent: ecs.entity_t, comptime T: type, which: anytype) bool {
+    const q = under(world, parent, T);
+    defer ecs.query_fini(q);
+    var it = ecs.query_iter(world, q);
+    while (ecs.query_next(&it)) {
+        for (ecs.field(&it, T, 0).?) |x| if (which.picks(x)) {
+            ecs.iter_fini(&it);
+            return true;
+        };
+    }
+    return false;
 }
 
 /// A query of the `T`s under `parent`, table by table, so each table's `T`
@@ -142,11 +157,13 @@ test "despawnWhere deletes only the props of its type it picks" {
     // A child that isn't a stone is left alone.
     const other = ecs.new_w_pair(world, ecs.ChildOf, parent);
     const Odd = struct {
-        pub fn despawns(_: @This(), s: Stone) bool {
+        pub fn picks(_: @This(), s: Stone) bool {
             return s.part % 2 == 1;
         }
     };
+    try testing.expect(any(world, parent, Stone, Odd{}));
     try despawnWhere(world, parent, Stone, testing.allocator, Odd{});
+    try testing.expect(!any(world, parent, Stone, Odd{}));
     var got: std.ArrayListUnmanaged(Stone) = .empty;
     defer got.deinit(testing.allocator);
     try collect(world, parent, Stone, testing.allocator, &got);
