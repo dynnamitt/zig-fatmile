@@ -4,6 +4,10 @@
 //! and ring edits on every build). An edit is the cell's final height, not an
 //! offset (D13).
 //!
+//! A dug cell's height before its first dig is kept too (`original`): the
+//! shrooms' placement reads the ground as generated, so digs round a shroom
+//! never move or add one (`shrooms`).
+//!
 //! A chunk's layout also holds its entangled ring: the neighbour chunks' cells
 //! at distance `chunk_radius + 1` from its centre. So an edit of a cell on a
 //! chunk's edge or corner is in 2 or 3 layouts (`chunksHolding`), and each
@@ -37,6 +41,8 @@ allocator: std.mem.Allocator,
 chunk_radius: u32,
 /// Owning chunk → the edits of its cells.
 by_chunk: std.AutoHashMapUnmanaged(Hex, std.ArrayListUnmanaged(Edit)) = .empty,
+/// Each dug cell's height before its first dig.
+originals: std.AutoHashMapUnmanaged(Hex, f32) = .empty,
 
 pub fn init(allocator: std.mem.Allocator, chunk_radius: u32) Edits {
     return .{ .allocator = allocator, .chunk_radius = chunk_radius };
@@ -46,6 +52,23 @@ pub fn deinit(e: *Edits) void {
     var it = e.by_chunk.valueIterator();
     while (it.next()) |list| list.deinit(e.allocator);
     e.by_chunk.deinit(e.allocator);
+    e.originals.deinit(e.allocator);
+}
+
+/// Digs `cell`, whose height is `current`: stores it `dug(current)`, and
+/// on its first dig keeps `current` as its `original`.
+pub fn dig(e: *Edits, cell: Hex, current: f32) error{OutOfMemory}!void {
+    const gop = try e.originals.getOrPut(e.allocator, cell);
+    if (!gop.found_existing) gop.value_ptr.* = current;
+    e.set(cell, height, dug(current)) catch |err| {
+        if (!gop.found_existing) _ = e.originals.remove(cell);
+        return err;
+    };
+}
+
+/// `cell`'s height as generated, before any dig, or null if it was never dug.
+pub fn original(e: *const Edits, cell: Hex) ?f32 {
+    return e.originals.get(cell);
 }
 
 /// Sets `cell`'s `channel` to `value`, replacing an earlier edit of the same.
@@ -190,6 +213,19 @@ test "forChunk: own edits and the ring's, not the neighbours' farther cells" {
         for (out.items) |x| found = found or x.hex().eql(ring);
         try testing.expect(found);
     }
+}
+
+test "dig: lowers the cell and keeps its first height" {
+    var e: Edits = .init(testing.allocator, 6);
+    defer e.deinit();
+    const cell: Hex = .{ .q = -2, .r = 5 };
+    try testing.expectEqual(null, e.original(cell));
+    try e.dig(cell, 7);
+    try e.dig(cell, 6);
+    try testing.expectEqual(5, e.get(cell, height));
+    try testing.expectEqual(7, e.original(cell));
+    try testing.expect(e.edited(cell));
+    try testing.expectEqual(null, e.original(.{ .q = -2, .r = 4 }));
 }
 
 test "dug lowers by dig_depth, down to world.min_height" {

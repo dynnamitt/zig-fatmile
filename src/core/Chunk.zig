@@ -254,6 +254,12 @@ pub fn ringIterator(chunk: *const Chunk) RingIterator {
     return .{ .chunk = chunk };
 }
 
+/// The index into `cells` of own cell `h`, or null if it isn't one.
+pub fn cellIndex(chunk: *const Chunk, h: Hex) ?usize {
+    for (chunk.cells, 0..) |c, i| if (c.hex().eql(h)) return i;
+    return null;
+}
+
 /// The `tri_sequence` of own cell `i` (an index into `cells`): face first.
 pub fn cellTris(chunk: *const Chunk, i: usize) []align(1) const Tri {
     return chunk.tris[i * tri_sequence ..][0..tri_sequence];

@@ -88,6 +88,22 @@ pub fn part(t: *const Terrain, h: Hex, index: u8) ?Part {
     return .of(t.cellTris(h) orelse return null, index);
 }
 
+/// Whether part `index` of loaded cell `owner` touches `cell`: whether a
+/// dig of `cell` clears what stands on the part (`stones`, `shrooms`), by
+/// the rule their placement skips parts with (`Part.touchesEdit`).
+/// @returns {bool} false if `owner` isn't loaded.
+pub fn partTouches(t: *const Terrain, owner: Hex, index: u8, cell: Hex) bool {
+    // Only a cell or its neighbours own parts touching it.
+    if (owner.distance(cell) > 1) return false;
+    const p = t.part(owner, index) orelse return false;
+    return p.touchesEdit(t.hex_size, struct {
+        cell: Hex,
+        pub fn edited(c: @This(), h: Hex) bool {
+            return h.eql(c.cell);
+        }
+    }{ .cell = cell });
+}
+
 /// Cell whose flat top (its face, not a gap or junction) covers a world
 /// point. Its height is that cell's `height`.
 /// @param x {f32} world x, m.

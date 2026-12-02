@@ -1,6 +1,8 @@
 //! 3D vector, world space: y is up, metres. `extern` so chunk files can be
 //! read as slices of it without copying (`Chunk.zig`); a file's own struct
 //! can't be extern, hence the wrapper declaration.
+const std = @import("std");
+
 pub const Vec3 = extern struct {
     x: f32,
     y: f32,
@@ -47,9 +49,12 @@ pub const Vec3 = extern struct {
     pub fn lerp(a: Vec3, b: Vec3, t: f32) Vec3 {
         return a.add(b.sub(a).scale(t));
     }
-};
 
-const std = @import("std");
+    /// Distance from `a` to `b` seen from above: in x and z only.
+    pub fn planDistance(a: Vec3, b: Vec3) f32 {
+        return std.math.hypot(a.x - b.x, a.z - b.z);
+    }
+};
 
 test "layout is three packed f32s" {
     try std.testing.expectEqual(12, @sizeOf(Vec3));

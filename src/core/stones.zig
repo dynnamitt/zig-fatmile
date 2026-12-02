@@ -30,6 +30,9 @@ const std = @import("std");
 const Chunk = @import("Chunk.zig");
 const Part = @import("Part.zig");
 const Fbm = @import("Fbm.zig");
+const Rng = @import("Rng.zig");
+const outline = @import("outline.zig");
+const scatter = @import("scatter.zig");
 const Hex = @import("Hex.zig");
 const Stone = @import("Stone.zig");
 const Terrain = @import("Terrain.zig");
@@ -89,61 +92,40 @@ const clump_slack: f32 = 1e-3;
 
 /// Appends chunk `chunk`'s stones to `out`, cell by cell and part by part.
 /// @param edited {anytype} has `fn edited(Hex) bool`: whether a cell has a
-///   stored edit (`Edits`). Parts touching one get no stones.
+///   stored edit (`Edits`). Parts touching one get no stones
+///   (`Part.touchesEdit`).
 pub fn forChunk(s: Settings, chunk: Chunk, edited: anytype, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Stone)) error{OutOfMemory}!void {
     for (chunk.cells, 0..) |cell, i| {
         const tris = chunk.cellTris(i);
         for (0..Part.per_cell) |k| {
             const part: Part = .of(tris, @intCast(k));
-            if (touchesEdit(s, part, edited)) continue;
+            if (part.touchesEdit(s.hex_size, edited)) continue;
             try forPart(s, part, cell.hex(), @intCast(k), gpa, out);
         }
     }
 }
 
-/// Whether a part touches a cell `edited` names. A part touches the cell
-/// each of its corners lies in: a top's corners lie in its own cell, since
-/// a cell's top is smaller than its hexagon (apicult's `max_radius_ratio` < 1).
-/// @param edited {anytype} has `fn edited(Hex) bool`.
-pub fn touchesEdit(s: Settings, part: Part, edited: anytype) bool {
-    for (part.slice()) |v| {
-        if (edited.edited(Hex.fromWorld(v.x, v.z, s.hex_size))) return true;
-    }
-    return false;
-}
-
-/// Whether a dig of `cell` clears `stone`: whether its part touches `cell`,
-/// the rule `forChunk` skips parts by, so a dug chunk keeps just the stones
-/// a fresh build would place.
+/// Whether a dig of `cell` clears `stone`: whether its part touches `cell`
+/// (`Terrain.partTouches`), the rule `forChunk` skips parts by, so a dug
+/// chunk keeps just the stones a fresh build would place.
 /// @param terrain {*const Terrain} holds the stone's cell; a stone of a cell
 ///   that isn't loaded is kept.
-pub fn clearedBy(s: Settings, terrain: *const Terrain, cell: Hex, stone: Stone) bool {
-    // Only a cell or its neighbours own parts touching it.
-    if (stone.cell.distance(cell) > 1) return false;
-    return touchesEdit(s, terrain.part(stone.cell, stone.part) orelse return false, OneCell{ .cell = cell });
+pub fn clearedBy(terrain: *const Terrain, cell: Hex, stone: Stone) bool {
+    return terrain.partTouches(stone.cell, stone.part, cell);
 }
-
-const OneCell = struct {
-    cell: Hex,
-    pub fn edited(c: OneCell, h: Hex) bool {
-        return h.eql(c.cell);
-    }
-};
 
 /// How much of `part` its stones' bases cover, by the noise at its centroid.
 /// @returns {f32} in `0..max_cover`.
 pub fn cover(s: Settings, part: Part) f32 {
     const mid = part.centroid();
-    const level = (s.noise.sample(mid.x, mid.z) + 1) / 2;
-    return std.math.clamp((level - s.levels[0]) / (s.levels[1] - s.levels[0]), 0, 1) * s.max_cover;
+    return s.noise.level(s.levels, mid.x, mid.z) * s.max_cover;
 }
 
 /// Appends the stones of one part to `out`.
 /// @param cell {Hex} the cell owning the part.
 /// @param index {u8} its index in the cell (`Part.of`).
 pub fn forPart(s: Settings, part: Part, cell: Hex, index: u8, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Stone)) error{OutOfMemory}!void {
-    const fan = part.fan();
-    const area = fan[part.n - 3];
+    const area = part.fan()[part.n - 3];
     if (!(area > 0)) return;
     const up = part.normal();
     if (up.y < @cos(std.math.degreesToRadians(s.max_slope))) return;
@@ -151,61 +133,65 @@ pub fn forPart(s: Settings, part: Part, cell: Hex, index: u8, gpa: std.mem.Alloc
     if (2 * area / part.perimeter() < s.min_reach) return;
     const target = cover(s, part) * area;
     if (!(target > 0)) return;
-
-    const edges = part.inward(up);
-    // The part's plane: `e1`, `e2` and `up` form a right-handed frame, so a
-    // rising angle in (e1, e2) turns counter-clockwise round `up`.
-    const e1 = part.corners[1].sub(part.corners[0]).normalize();
-    const e2 = up.cross(e1);
     var rng = Rng.init(s.seed, cell, index);
-    const first = out.items.len;
-    var covered: f32 = 0;
-    var fails: u32 = 0;
-    const log_span = @log(s.max_reach / s.min_reach);
-    while (covered < target and fails < s.attempts) {
-        const drawn = s.min_reach * @exp(log_span * std.math.pow(f32, rng.unit(), s.small_bias));
-        const margin = rng.range(.{ 0, s.max_margin });
-        const placed = out.items[first..];
-        // Beside a stone of the part, in a direction, or anywhere in it.
-        const Spot = union(enum) { beside: struct { *const Stone, Vec3 }, at: Vec3 };
-        const spot: Spot = if (placed.len > 0 and rng.unit() < s.clump) beside: {
-            const angle = rng.range(.{ 0, std.math.tau });
-            break :beside .{ .beside = .{ &placed[rng.index(placed.len)], e1.scale(@cos(angle)).add(e2.scale(@sin(angle))) } };
-        } else .{ .at = part.uniformAt(fan, rng.unit(), rng.unit(), rng.unit()) };
+    var placer: Placer = .{ .s = &s, .cell = cell, .index = index, .gpa = gpa, .out = out, .first = out.items.len };
+    try scatter.fill(&part, up, &rng, target, s.attempts, s.clump, &placer);
+}
+
+/// Places one part's stones for `scatter.fill`.
+const Placer = struct {
+    s: *const Settings,
+    cell: Hex,
+    index: u8,
+    gpa: std.mem.Allocator,
+    out: *std.ArrayListUnmanaged(Stone),
+    /// The part's first stone in `out`.
+    first: usize,
+
+    const Drawn = struct { reach: f32, margin: f32 };
+
+    pub fn count(p: *const Placer) usize {
+        return p.out.items.len - p.first;
+    }
+
+    pub fn draw(p: *const Placer, rng: *Rng) Drawn {
+        const s = p.s;
+        const reach = s.min_reach * @exp(@log(s.max_reach / s.min_reach) * std.math.pow(f32, rng.unit(), s.small_bias));
+        return .{ .reach = reach, .margin = rng.range(.{ 0, s.max_margin }) };
+    }
+
+    pub fn place(p: *Placer, rng: *Rng, d: Drawn, spot: scatter.Spot, plane: *const scatter.Plane) error{OutOfMemory}!?f32 {
+        const s = p.s;
+        const placed = p.out.items[p.first..];
         // As drawn, or once more a step smaller.
-        const fit: ?struct { f32, Vec3 } = for ([_]f32{ drawn, @max(s.min_reach, drawn * s.size_step) }) |reach| {
-            const p = switch (spot) {
-                .beside => |b| b[0].center.add(b[1].scale(b[0].reach + reach + @max(b[0].margin, margin) + clump_slack)),
-                .at => |p| p,
+        const reach, const at = for ([_]f32{ d.reach, @max(s.min_reach, d.reach * s.size_step) }) |reach| {
+            const at = switch (spot) {
+                .beside => |b| beside: {
+                    const o = placed[b.index];
+                    break :beside o.center.add(b.dir.scale(o.reach + reach + @max(o.margin, d.margin) + clump_slack));
+                },
+                .at => |at| at,
             };
-            if (part.insideBy(&edges, p, reach) and clearOf(placed, p, reach, margin)) break .{ reach, p };
-        } else null;
-        const reach, const p = fit orelse {
-            fails += 1;
-            continue;
-        };
-        const flat = shape(s, &rng) orelse {
-            fails += 1;
-            continue;
-        };
-        fails = 0;
-        var outline: [6]Vec3 = undefined;
-        for (&outline, flat) |*o, f| o.* = e1.scale(f[0] * reach).add(e2.scale(f[1] * reach));
-        covered += flatArea(flat) * reach * reach;
-        try out.append(gpa, .{
-            .cell = cell,
-            .part = index,
-            .center = p,
-            .up = up,
-            .outline = outline,
+            if (plane.part.insideBy(&plane.edges, at, reach) and clearOf(placed, at, reach, d.margin)) break .{ reach, at };
+        } else return null;
+        const flat = shape(s.*, rng) orelse return null;
+        var base: [6]Vec3 = undefined;
+        for (&base, flat) |*o, f| o.* = plane.e1.scale(f[0] * reach).add(plane.e2.scale(f[1] * reach));
+        try p.out.append(p.gpa, .{
+            .cell = p.cell,
+            .part = p.index,
+            .center = at,
+            .up = plane.up,
+            .outline = base,
             .reach = reach,
-            .margin = margin,
+            .margin = d.margin,
             .height = reach * rng.range(s.height),
             .inset = rng.range(s.inset),
             .shade = rng.range(s.shade),
         });
+        return outline.area(flat) * reach * reach;
     }
-}
+};
 
 /// Whether a stone at `p` of `reach` and `margin` keeps clear of `placed`.
 fn clearOf(placed: []const Stone, p: Vec3, reach: f32, margin: f32) bool {
@@ -215,105 +201,26 @@ fn clearOf(placed: []const Stone, p: Vec3, reach: f32, margin: f32) bool {
     return true;
 }
 
-/// The area of an outline in the plane.
-fn flatArea(o: [6][2]f32) f32 {
-    var sum: f32 = 0;
-    for (0..6) |i| {
-        const a = o[i];
-        const b = o[(i + 1) % 6];
-        sum += a[0] * b[1] - b[0] * a[1];
-    }
-    return sum / 2;
-}
-
 /// A random base outline for a stone of reach 1, in its plane's (e1, e2)
-/// axes: convex, counter-clockwise, six different side lengths, its
-/// farthest corner exactly 1 out. Null if `attempts` tries found none.
+/// axes (`outline.jittered`), stretched along a random axis. Null if
+/// `attempts` tries found none.
 fn shape(s: Settings, rng: *Rng) ?[6][2]f32 {
     const stretch = rng.range(.{ 1, s.max_stretch });
     const axis_angle = rng.range(.{ 0, std.math.tau });
-    const axis: [2]f32 = .{ @cos(axis_angle), @sin(axis_angle) };
     const turn = rng.range(.{ 0, std.math.tau });
-    for (0..s.attempts) |_| {
-        var o: [6][2]f32 = undefined;
-        var far: f32 = 0;
-        for (&o, 0..) |*p, i| {
-            const angle = turn + std.math.pi / 3.0 * @as(f32, @floatFromInt(i)) + rng.range(.{ -angle_jitter, angle_jitter });
-            const r = rng.range(.{ 1 - reach_jitter, 1 + reach_jitter });
-            const x = @cos(angle) * r;
-            const y = @sin(angle) * r;
-            // Stretch along `axis`.
-            const along = (stretch - 1) * (x * axis[0] + y * axis[1]);
-            p.* = .{ x + along * axis[0], y + along * axis[1] };
-            far = @max(far, p[0] * p[0] + p[1] * p[1]);
-        }
-        // Both checks hold at any scale: scale only an outline that passes.
-        far = @sqrt(far);
-        if (!isConvex(o) or !sidesDiffer(o, min_side_difference * far)) continue;
-        for (&o) |*p| p.* = .{ p[0] / far, p[1] / far };
-        return o;
-    }
-    return null;
+    return outline.jittered(rng, .{
+        .angle = angle_jitter,
+        .reach = reach_jitter,
+        .min_side = min_side_difference,
+        .attempts = s.attempts,
+    }, turn, .{ .factor = stretch, .axis = .{ @cos(axis_angle), @sin(axis_angle) } });
 }
-
-/// Whether each corner turns counter-clockwise (left), so the outline is convex.
-fn isConvex(o: [6][2]f32) bool {
-    for (0..6) |i| {
-        const a = o[i];
-        const b = o[(i + 1) % 6];
-        const c = o[(i + 2) % 6];
-        if ((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) <= 0) return false;
-    }
-    return true;
-}
-
-/// Whether no two sides are within `min` of the same length.
-fn sidesDiffer(o: [6][2]f32, min: f32) bool {
-    var sides: [6]f32 = undefined;
-    for (&sides, 0..) |*l, i| {
-        const a = o[i];
-        const b = o[(i + 1) % 6];
-        l.* = @sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]));
-    }
-    for (0..6) |i| for (i + 1..6) |j| {
-        if (@abs(sides[i] - sides[j]) < min) return false;
-    };
-    return true;
-}
-
-/// The random factor of one part: a SplitMix64 stream seeded from the
-/// settings' seed and the part's cell and index alone.
-const Rng = struct {
-    inner: std.Random.SplitMix64,
-
-    fn init(seed: u32, cell: Hex, part: u8) Rng {
-        const key = [_]i32{ cell.q, cell.r, part };
-        return .{ .inner = .init(std.hash.Wyhash.hash(seed, std.mem.asBytes(&key))) };
-    }
-
-    /// Uniform in `0..1`, 1 excluded.
-    fn unit(r: *Rng) f32 {
-        return @as(f32, @floatFromInt(r.inner.next() >> 40)) / (1 << 24);
-    }
-
-    /// Uniform in `0..n`, `n` excluded.
-    fn index(r: *Rng, n: usize) usize {
-        return @intCast(r.inner.next() % n);
-    }
-
-    fn range(r: *Rng, lo_hi: [2]f32) f32 {
-        return lo_hi[0] + (lo_hi[1] - lo_hi[0]) * r.unit();
-    }
-};
 
 const testing = std.testing;
 const test_data = @import("test_data.zig");
 
-const NoEdits = struct {
-    pub fn edited(_: NoEdits, _: Hex) bool {
-        return false;
-    }
-};
+const NoEdits = test_data.NoEdits;
+const OneCell = test_data.OneCell;
 
 fn fixtureStones(edited: anytype) !std.ArrayListUnmanaged(Stone) {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
@@ -325,10 +232,7 @@ fn fixtureStones(edited: anytype) !std.ArrayListUnmanaged(Stone) {
 
 /// Stone `st`'s part, in `chunk`.
 fn partOf(chunk: Chunk, st: Stone) !Part {
-    for (chunk.cells, 0..) |c, i| {
-        if (c.hex().eql(st.cell)) return .of(chunk.cellTris(i), st.part);
-    }
-    return error.NoSuchCell;
+    return .of(chunk.cellTris(chunk.cellIndex(st.cell) orelse return error.NoSuchCell), st.part);
 }
 
 fn median(gpa: std.mem.Allocator, values: []const f32) !f32 {
@@ -345,7 +249,7 @@ test "shapes: convex hexagons, counter-clockwise, six different sides, reach 1" 
         var rng = Rng.init(7, .{ .q = @intCast(i), .r = 0 }, 0);
         const o = shape(s, &rng) orelse continue;
         made += 1;
-        try testing.expect(isConvex(o) and sidesDiffer(o, min_side_difference));
+        try testing.expect(outline.isConvex(o) and outline.sidesDiffer(o, min_side_difference));
         var far: f32 = 0;
         for (o) |p| far = @max(far, @sqrt(p[0] * p[0] + p[1] * p[1]));
         try testing.expectApproxEqAbs(1, far, 1e-5);
@@ -496,7 +400,7 @@ test "a dig clears just the stones a build with its edit leaves out" {
             const in_some = for (some.items) |o| {
                 if (std.meta.eql(o, st)) break true;
             } else false;
-            try testing.expectEqual(!in_some, clearedBy(.{}, &terrain, dug, st));
+            try testing.expectEqual(!in_some, clearedBy(&terrain, dug, st));
             if (in_some) kept += 1;
         }
         // Nothing else changed.
@@ -504,7 +408,7 @@ test "a dig clears just the stones a build with its edit leaves out" {
         try testing.expect(some.items.len <= all.items.len);
         for (some.items) |st| try testing.expect(!st.cell.eql(dug));
     }
-    try testing.expect(clearedBy(.{}, &terrain, all.items[all.items.len / 2].cell, all.items[all.items.len / 2]));
+    try testing.expect(clearedBy(&terrain, all.items[all.items.len / 2].cell, all.items[all.items.len / 2]));
 }
 
 test "every part touches its own cell, and only it or its neighbours" {
@@ -521,7 +425,7 @@ test "every part touches its own cell, and only it or its neighbours" {
             }
             try testing.expect(own);
             // A top touches its cell alone.
-            if (k == 0) try testing.expect(!touchesEdit(s, part, struct {
+            if (k == 0) try testing.expect(!part.touchesEdit(s.hex_size, struct {
                 c: Hex,
                 pub fn edited(e: @This(), h: Hex) bool {
                     return !h.eql(e.c);

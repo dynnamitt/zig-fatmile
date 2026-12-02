@@ -252,7 +252,7 @@ const Cleared = struct {
     cell: core.Hex,
 
     pub fn despawns(c: Cleared, stone: core.Stone) bool {
-        return core.stones.clearedBy(.{}, c.terrain, c.cell, stone);
+        return core.stones.clearedBy(c.terrain, c.cell, stone);
     }
 };
 
@@ -322,7 +322,7 @@ pub fn canDig(s: *const TerrainStream, cell: core.Hex) bool {
 pub fn dig(s: *TerrainStream, cell: core.Hex) error{OutOfMemory}!?[6]core.Vec3 {
     if (!s.canDig(cell)) return null;
     const rim = s.terrain.faceRim(cell).?;
-    try s.edits.set(cell, core.Edits.height, core.Edits.dug(rim[0].y));
+    try s.edits.dig(cell, rim[0].y);
     var buf: [3]core.Hex = undefined;
     for (s.edits.chunksHolding(cell, &buf)) |c| {
         const i = core.Hex.indexOf(s.loaded.items(.coord), c) orelse continue;
