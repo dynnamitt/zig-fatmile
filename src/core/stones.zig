@@ -148,7 +148,7 @@ pub fn hangsOver(part: Part, stone: Stone) bool {
 /// and `dropNearEdits` leave stones out by, so a dug chunk keeps just the
 /// stones a fresh build would place.
 pub fn clears(hex_size: f32, part: Part, stone: Stone, cell: Hex) bool {
-    return part.touchesEdit(hex_size, Only{ .cell = cell }) or
+    return part.touchesCell(hex_size, cell) or
         (hangsOver(part, stone) and nearCell(hex_size, stone, cell));
 }
 
@@ -159,14 +159,6 @@ pub fn clearedBy(terrain: *const Terrain, cell: Hex, stone: Stone) bool {
     const part = terrain.part(stone.cell, stone.part) orelse return false;
     return clears(terrain.hex_size, part, stone, cell);
 }
-
-/// Edits naming just `cell`.
-const Only = struct {
-    cell: Hex,
-    pub fn edited(o: Only, h: Hex) bool {
-        return h.eql(o.cell);
-    }
-};
 
 /// Whether `stone` reaches within `touch_radius` of `cell`'s centre, seen from above.
 fn nearCell(hex_size: f32, stone: Stone, cell: Hex) bool {
