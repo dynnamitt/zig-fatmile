@@ -113,13 +113,13 @@ fn steer(it: *ecs.iter_t, intents: []Intent, looks: []Look, vels: []Velocity) vo
 }
 
 /// Moves along the velocity under the ground rule, round the shrooms
-/// (`core.Blockers.walk`, standing head), and smooths the eye.
+/// (`core.Blockers.walk`, standing head, `body_radius`), and smooths the eye.
 fn walk(it: *ecs.iter_t, positions: []Position, prevs: []Previous, eyes: []Eye, vels: []const Velocity) void {
     const around: *const Surroundings = @ptrCast(@alignCast(it.ctx.?));
     const dt = it.delta_time;
     for (positions, prevs, eyes, vels) |*pos, *prev, *eye, vel| {
         prev.* = .{ .at = pos.at, .eye_y = eye.y };
-        pos.at = around.blockers.walk(around.ground, pos.at, vel.x * dt, vel.z * dt, max_climb, core.ground.head_height);
+        pos.at = around.blockers.walk(around.ground, pos.at, vel.x * dt, vel.z * dt, max_climb, core.ground.head_height, core.ground.body_radius);
         eye.y = motion.approach(eye.y, pos.at.y + eye_height, eye_rate, dt);
     }
 }
@@ -263,5 +263,5 @@ test "walk stops at a youth's cap" {
     const e = spawn(world, .{ .x = -10, .y = 0, .z = 0 }, std.math.pi / 2.0);
     ecs.get_mut(world, e, Intent).?.walk = .{ 0, 1 };
     for (0..60) |_| _ = ecs.progress(world, step_dt);
-    try testing.expectApproxEqAbs(-8 - 0.4 * @sqrt(3.0) / 2.0, ecs.get(world, e, Position).?.at.x, 1e-3);
+    try testing.expectApproxEqAbs(-8 - 0.4 * @sqrt(3.0) / 2.0 - core.ground.body_radius, ecs.get(world, e, Position).?.at.x, 1e-3);
 }

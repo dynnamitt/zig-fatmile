@@ -86,8 +86,8 @@ pub fn remove(b: *Blockers, coord: Hex) void {
 }
 
 /// Moves `pos` by `dx`, `dz` under the ground rule (`ground.walk`), then
-/// pushes it out of every blocker its height meets along the circle's
-/// normal, so a walk into a shroom slides round it. A push the ground
+/// pushes it out of every blocker its height meets, grown by its body,
+/// along the circle's normal, so a walk into a shroom slides round it. A push the ground
 /// refuses (no ground, or too steep from `pos`) leaves the walker at `pos`.
 /// @param g {ground.Ground} the ground walked on.
 /// @param pos {Vec3} the feet, on the ground, outside every blocker.
@@ -95,8 +95,9 @@ pub fn remove(b: *Blockers, coord: Hex) void {
 /// @param dz {f32} the move along z, m.
 /// @param max_climb {f32} the steepest climb, rise over run.
 /// @param head {f32} the head's height above the feet, m.
+/// @param body {f32} the body's radius round the feet, m.
 /// @returns {Vec3} the feet after the move, on the ground.
-pub fn walk(b: *const Blockers, g: ground.Ground, pos: Vec3, dx: f32, dz: f32, max_climb: f32, head: f32) Vec3 {
+pub fn walk(b: *const Blockers, g: ground.Ground, pos: Vec3, dx: f32, dz: f32, max_climb: f32, head: f32, body: f32) Vec3 {
     const moved = ground.walk(g, pos, dx, dz, max_climb);
     var x = moved.x;
     var z = moved.z;
@@ -107,11 +108,12 @@ pub fn walk(b: *const Blockers, g: ground.Ground, pos: Vec3, dx: f32, dz: f32, m
         const ox = x - bl.x;
         const oz = z - bl.z;
         const d = @sqrt(ox * ox + oz * oz);
-        if (d >= bl.r) continue;
+        const r = bl.r + body;
+        if (d >= r) continue;
         // Dead centre has no normal: push back towards where it came from.
         const n: [2]f32 = if (d > 1e-6) .{ ox / d, oz / d } else unit(pos.x - bl.x, pos.z - bl.z);
-        x = bl.x + n[0] * bl.r;
-        z = bl.z + n[1] * bl.r;
+        x = bl.x + n[0] * r;
+        z = bl.z + n[1] * r;
     };
     if (x == moved.x and z == moved.z) return moved;
     const y = g.heightAt(x, z) orelse return pos;
@@ -151,10 +153,10 @@ fn testBlockers(shrooms: []const Shroom) !Blockers {
     return b;
 }
 
-/// Walks `steps` steps of `d` from `from` with head `head`.
+/// Walks `steps` steps of `d` from `from` with head `head` and the player's body.
 fn walkFrom(b: *const Blockers, from: Vec3, d: [2]f32, steps: usize, head: f32) Vec3 {
     var p = from;
-    for (0..steps) |_| p = b.walk(flat, p, d[0], d[1], 1, head);
+    for (0..steps) |_| p = b.walk(flat, p, d[0], d[1], 1, head, ground.body_radius);
     return p;
 }
 
@@ -180,11 +182,11 @@ test "set skips infants and replaces a chunk's blockers" {
     try testing.expectEqual(null, b.by_chunk.get(.zero));
 }
 
-test "walking into a youth stops at its cap" {
+test "walking into a youth stops the body at its cap" {
     var b = try testBlockers(&.{testShroom(.youth, 0, 0, 0.2, 0.4, 0.5, 0.8)});
     defer b.deinit();
     const p = walkFrom(&b, .{ .x = -3, .y = 0, .z = 0 }, .{ step, 0 }, 100, ground.head_height);
-    try testing.expectApproxEqAbs(-0.4 * @sqrt(3.0) / 2.0, p.x, 1e-4);
+    try testing.expectApproxEqAbs(-0.4 * @sqrt(3.0) / 2.0 - ground.body_radius, p.x, 1e-4);
 }
 
 test "walking diagonally into a stem slides round it" {
@@ -195,7 +197,7 @@ test "walking diagonally into a stem slides round it" {
     try testing.expect(p.x > 3);
     for (0..120) |i| {
         const q = walkFrom(&b, .{ .x = -3, .y = 0, .z = 0.1 }, .{ step, 0 }, i, ground.head_height);
-        try testing.expect(q.x * q.x + q.z * q.z >= 1 - 1e-4);
+        try testing.expect(@sqrt(q.x * q.x + q.z * q.z) >= 1 + ground.body_radius - 1e-4);
     }
 }
 
@@ -205,9 +207,9 @@ test "under an ancient's cap only the stem blocks; an adult's cap blocks a stand
     const under = walkFrom(&b, .{ .x = -6, .y = 0, .z = 0 }, .{ step, 0 }, 40, ground.head_height);
     try testing.expectApproxEqAbs(-3, under.x, 1e-4); // 3 m under the cap, not stopped
     const standing = walkFrom(&b, .{ .x = -3, .y = 0, .z = 20 }, .{ step, 0 }, 40, ground.head_height);
-    try testing.expectApproxEqAbs(-1.2 * @sqrt(3.0) / 2.0, standing.x, 1e-4);
+    try testing.expectApproxEqAbs(-1.2 * @sqrt(3.0) / 2.0 - ground.body_radius, standing.x, 1e-4);
     const crouched = walkFrom(&b, .{ .x = -3, .y = 0, .z = 20 }, .{ step, 0 }, 40, ground.crouch_head_height);
-    try testing.expectApproxEqAbs(-0.5, crouched.x, 1e-4); // on to the stem
+    try testing.expectApproxEqAbs(-0.5 - ground.body_radius, crouched.x, 1e-4); // on to the stem
 }
 
 test "a neighbour chunk's blockers count" {

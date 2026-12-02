@@ -17,6 +17,9 @@ pub const head_height: f32 = 1.85;
 /// Top of a crouching player's head: the crouch to come. Scenery that the
 /// player crouches under clears it.
 pub const crouch_head_height: f32 = 1.0;
+/// The player's body seen from above, a circle round the feet: how close
+/// it gets to what blocks it (`Blockers`).
+pub const body_radius: f32 = 0.3;
 
 comptime {
     std.debug.assert(crouch_head_height < eye_height and eye_height < head_height);
