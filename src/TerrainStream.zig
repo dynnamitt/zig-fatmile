@@ -252,7 +252,7 @@ const Cleared = struct {
     cell: core.Hex,
 
     pub fn despawns(c: Cleared, stone: core.Stone) bool {
-        return core.stones.clearedBy(.{}, c.terrain, c.cell, stone);
+        return core.stones.clearedBy(c.terrain, c.cell, stone);
     }
 };
 

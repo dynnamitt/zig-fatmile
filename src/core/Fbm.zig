@@ -28,6 +28,14 @@ pub fn sample(f: Fbm, x: f32, z: f32) f32 {
     return std.math.clamp(sum / total, -1, 1);
 }
 
+/// The noise at `x`, `z` mapped to `0..1` by two `levels` of it, each on
+/// a `0..1` scale: 0 below the first, rising to 1 at the second. Where
+/// scenery grows, and how much (`stones`, `shrooms`).
+pub fn level(f: Fbm, levels: [2]f32, x: f32, z: f32) f32 {
+    const v = (f.sample(x, z) + 1) / 2;
+    return std.math.clamp((v - levels[0]) / (levels[1] - levels[0]), 0, 1);
+}
+
 /// One octave: Perlin's gradient noise at `x`, `z` in noise units, scaled
 /// to about `-1..1` (unit gradients top out at √½).
 fn gradient(seed: u32, x: f32, z: f32) f32 {

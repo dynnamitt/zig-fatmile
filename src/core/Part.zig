@@ -6,6 +6,7 @@
 //! it depends on a part's outline, never on how many tris it is cut into.
 const std = @import("std");
 const Chunk = @import("Chunk.zig");
+const Hex = @import("Hex.zig");
 const Vec3 = @import("vec.zig").Vec3;
 const Part = @This();
 
@@ -126,6 +127,17 @@ pub fn insideBy(p: *const Part, edges: *const [6]Vec3, point: Vec3, d: f32) bool
         if (point.sub(a).dot(n) < d) return false;
     }
     return true;
+}
+
+/// Whether the part touches a cell `edited` names. A part touches the cell
+/// each of its corners lies in: a top's corners lie in its own cell, since
+/// a cell's top is smaller than its hexagon (apicult's `max_radius_ratio` < 1).
+/// @param edited {anytype} has `fn edited(Hex) bool` (`Edits`).
+pub fn touchesEdit(p: *const Part, hex_size: f32, edited: anytype) bool {
+    for (p.slice()) |v| {
+        if (edited.edited(Hex.fromWorld(v.x, v.z, hex_size))) return true;
+    }
+    return false;
 }
 
 /// Along the part's normal, twice its area (Newell's method).

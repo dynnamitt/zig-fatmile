@@ -64,11 +64,6 @@ pub fn reach(s: Shroom) f32 {
     return @max(s.stem_reach, s.cap_reach);
 }
 
-/// Distance between two points seen from above.
-pub fn planDistance(a: Vec3, b: Vec3) f32 {
-    return std.math.hypot(a.x - b.x, a.z - b.z);
-}
-
 const testing = std.testing;
 
 test "the cap: a regular hexagon, counter-clockwise from above" {

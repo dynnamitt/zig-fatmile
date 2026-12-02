@@ -1,15 +1,17 @@
-//! One kind of shroom: its shape and size at each `Shroom.Age`, and where
-//! each age may grow. A new species is a new value of this type, not new
-//! code. Only the steinsopp (porcini) exists so far: one fat stem and a
-//! brown bun cap. The numbers are the ones its three.js preview drew.
+//! One kind of shroom: its shape and size at each `Age`, and where each
+//! age may grow. A new species is a value of this type, a `Kind` and its
+//! case in `of`; placement needs no other change. Only the steinsopp
+//! (porcini) exists so far: one fat stem and a brown bun cap. The numbers
+//! are the ones its three.js preview drew.
 const std = @import("std");
 const ground = @import("ground.zig");
+const Vec3 = @import("vec.zig").Vec3;
 const Species = @This();
 
 /// Every species, for `Shroom.species`.
 pub const Kind = enum { steinsopp };
 
-/// The four ages, youngest first, as `ages` is indexed.
+/// The four ages, youngest first.
 pub const Age = enum(u2) {
     /// Walked over, like stones.
     infant,
@@ -31,6 +33,8 @@ pub const Underside = union(enum) {
 
 /// One age's sizes and where it grows. A shroom draws one size in `0..1`,
 /// and each range here is read at that size, with a little `spread`.
+/// `clearance`, `raise_to` and `odds` are for the big ages: infants are
+/// placed by cover, under no cap (`shrooms`).
 pub const Shape = struct {
     /// Top of the cap above the base, in metres.
     top: [2]f32,
@@ -51,12 +55,17 @@ pub const Shape = struct {
     /// Steepest part it grows on, in degrees from level.
     max_slope: f32,
     /// Odds that a cell grows one, where the shroom noise is at its fullest
-    /// (`shrooms.level` 1). Infants are placed by cover instead: 0.
+    /// (level 1, `Fbm.level`).
     odds: f32,
+
+    /// Whether it grows on ground whose unit normal is `n`: no steeper than
+    /// `max_slope`.
+    pub fn grows(sh: *const Shape, n: Vec3) bool {
+        return n.y >= @cos(std.math.degreesToRadians(sh.max_slope));
+    }
 };
 
-/// Each age's shape, by `@intFromEnum(Age)`.
-ages: [4]Shape,
+ages: std.EnumArray(Age, Shape),
 /// How far each measure strays from the shroom's one size draw.
 spread: f32,
 /// Light on a shroom, as a fraction: each differs a little.
@@ -69,15 +78,16 @@ pub fn of(kind: Kind) *const Species {
 }
 
 pub fn shape(s: *const Species, age: Age) *const Shape {
-    return &s.ages[@backingInt(age)];
+    return s.ages.getPtrConst(age);
 }
 
 /// The steinsopp: club stem, bun cap, proportions changing with age.
 pub const steinsopp: Species = .{
     .spread = 0.25,
     .shade = .{ 0.9, 1.06 },
-    .ages = .{
-        .{ // infant: a button, cap a little wider than its stem
+    .ages = .init(.{
+        // A button, cap a little wider than its stem.
+        .infant = .{
             .top = .{ 0.06, 0.25 },
             .cap_reach = .{ 0.04, 0.15 },
             .cap_per_stem = .{ 1.0, 1.15 },
@@ -88,7 +98,7 @@ pub const steinsopp: Species = .{
             .max_slope = 45,
             .odds = 0,
         },
-        .{ // youth
+        .youth = .{
             .top = .{ 0.4, 0.9 },
             .cap_reach = .{ 0.25, 0.5 },
             .cap_per_stem = .{ 1.3, 1.6 },
@@ -100,7 +110,8 @@ pub const steinsopp: Species = .{
             .max_slope = 20,
             .odds = 0.65,
         },
-        .{ // adult: the crouching player passes under its cap
+        // The crouching player passes under its cap.
+        .adult = .{
             .top = .{ 1.4, 1.8 },
             .cap_reach = .{ 0.9, 1.6 },
             .cap_per_stem = .{ 2, 2.5 },
@@ -112,7 +123,8 @@ pub const steinsopp: Species = .{
             .max_slope = 8,
             .odds = 0.17,
         },
-        .{ // ancient: the standing player walks under its cap
+        // The standing player walks under its cap.
+        .ancient = .{
             .top = .{ 3, 5 },
             .cap_reach = .{ 2.5, 5.5 },
             .cap_per_stem = .{ 3, 4 },
@@ -124,17 +136,14 @@ pub const steinsopp: Species = .{
             .max_slope = 8,
             .odds = 0.1,
         },
-    },
+    }),
 };
 
 comptime {
-    for (steinsopp.ages, 0..) |a, i| {
-        // An adult's cap stops a standing player and not a crouching one;
-        // an ancient's stops neither.
-        switch (@as(Age, @fromBackingInt(@intCast(i)))) {
-            .adult => std.debug.assert(a.underside.metres[0] >= a.clearance and a.raise_to < ground.head_height),
-            .ancient => std.debug.assert(a.underside.metres[0] >= a.clearance),
-            else => {},
-        }
-    }
+    // An adult's cap stops a standing player and not a crouching one; an
+    // ancient's stops neither.
+    const adult = steinsopp.ages.get(.adult);
+    std.debug.assert(adult.underside.metres[0] >= adult.clearance and adult.raise_to < ground.head_height);
+    const ancient = steinsopp.ages.get(.ancient);
+    std.debug.assert(ancient.underside.metres[0] >= ancient.clearance);
 }
