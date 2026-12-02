@@ -14,18 +14,28 @@ const screen_px_per_scale = 360;
 /// Alpha of the shovel while no cell is in reach under it (placeholder for
 /// a sprite of its own).
 const idle_alpha = 0.4;
-// While a cell is targeted the shovel wiggles: it rocks round the blade tip,
-// wiggle_deg either way, wiggle_hz times a second.
+// While a cell in reach can't be dug the shovel wiggles: it rocks round the
+// blade tip, wiggle_deg either way, wiggle_hz times a second.
 const wiggle_deg = 12;
 const wiggle_hz = 2.5;
+// While it can be dug the shovel is ready_scale_step whole-pixel scales
+// bigger and bobs up to bob_px sprite pixels above the aim, bob_hz times a
+// second; a hex ring ring_px sprite pixels across (corner to corner),
+// ring_thick thick, marks the aim.
+const ready_scale_step = 1;
+const bob_px = 3;
+const bob_hz = 1.5;
+const ring_px = 7;
+const ring_thick = 1;
 
 texture: rl.Texture2D,
 /// Blade tip in sprite pixels: the outer (bottom-left) corner of the opaque
 /// pixel furthest down-left.
 hotspot: rl.Vector2,
-/// `rl.getTime()` when the current wiggle began, so it starts at rest; null
-/// while no cell is targeted.
-wiggle_from: ?f64 = null,
+/// The state last drawn: ready (`can_dig`), cannot dig, or idle (`no_cell`).
+state: std.meta.Tag(core.dig.Verdict) = .no_cell,
+/// `rl.getTime()` when `state` began, so its animation starts at rest.
+since: f64 = 0,
 
 /// Loads the sprite (embedded, so no file access on either platform). Needs
 /// the window.
@@ -46,24 +56,36 @@ pub fn unload(s: Shovel) void {
     rl.unloadTexture(s.texture);
 }
 
-/// Draws the shovel with its blade tip at `at`: wiggling round the tip while
-/// a cell is targeted, still and faded otherwise. Call last, over the HUD.
-/// @param s {*Shovel} the crosshair; keeps when the wiggle began.
+/// Draws the shovel with its blade tip at `at`: when the cell there can be
+/// dug, bigger and bobbing over a hex ring at `at`; when it can't, wiggling
+/// round the tip; with no cell in reach, still and faded. Call last, over
+/// the HUD.
+/// @param s {*Shovel} the crosshair; keeps when its state began.
 /// @param at {rl.Vector2} where the dig aims on screen, px.
 /// @param verdict {core.dig.Verdict} what a dig of the cell under the tip
 ///   would do; `no_cell` when none is in reach.
 pub fn draw(s: *Shovel, at: rl.Vector2, verdict: core.dig.Verdict) void {
-    const on_cell = verdict != .no_cell;
-    const scale: f32 = @floatFromInt(@max(min_scale, @divTrunc(rl.getScreenHeight(), screen_px_per_scale)));
+    const now = rl.getTime();
+    if (std.meta.activeTag(verdict) != s.state) {
+        s.state = verdict;
+        s.since = now;
+    }
+    const t: f32 = @floatCast(now - s.since);
+    const base: f32 = @floatFromInt(@max(min_scale, @divTrunc(rl.getScreenHeight(), screen_px_per_scale)));
+    const scale = if (s.state == .can_dig) base + ready_scale_step else base;
+    var tip = at;
+    var angle: f32 = 0;
+    var tint: rl.Color = .white;
+    switch (s.state) {
+        // Whole sprite pixels, so the bob keeps the pixels on the grid.
+        .can_dig => tip.y -= @round(bob_px * (1 - @cos(std.math.tau * bob_hz * t)) / 2) * scale,
+        .floor, .shroom => angle = wiggle_deg * @sin(std.math.tau * wiggle_hz * t),
+        .no_cell => tint = rl.fade(.white, idle_alpha),
+    }
     const w: f32 = @floatFromInt(s.texture.width);
     const h: f32 = @floatFromInt(s.texture.height);
-    const now = rl.getTime();
-    s.wiggle_from = if (on_cell) s.wiggle_from orelse now else null;
-    const angle: f32, const tint: rl.Color = if (s.wiggle_from) |from|
-        .{ wiggle_deg * @as(f32, @floatCast(@sin(std.math.tau * wiggle_hz * (now - from)))), .white }
-    else
-        .{ 0, rl.fade(.white, idle_alpha) };
     const src: rl.Rectangle = .{ .x = 0, .y = 0, .width = w, .height = h };
-    const dst: rl.Rectangle = .{ .x = at.x, .y = at.y, .width = w * scale, .height = h * scale };
+    const dst: rl.Rectangle = .{ .x = tip.x, .y = tip.y, .width = w * scale, .height = h * scale };
     rl.drawTexturePro(s.texture, src, dst, s.hotspot.scale(scale), angle, tint);
+    if (s.state == .can_dig) rl.drawPolyLinesEx(at, 6, ring_px * base / 2, 0, ring_thick * base, rl.getColor(core.palette.crosshair));
 }
