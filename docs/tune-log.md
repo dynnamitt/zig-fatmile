@@ -68,7 +68,7 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | sizes | `stones.Settings.min_reach`, `max_reach`, `small_bias` | — | smaller stones: more of them for the same cover |
 | draw distance | `PropMesh.far_distance` = `sky.fog_end` | 110 m | far mesh sent to the fog |
 | size cull | `PropMesh.cull_per_metre` (250), `max_size` (1 m) | stone shown to 250 × reach (min 20 m); 46 of 1,105 reach the fog | 0 B a vertex (alpha byte); vertices still sent, fragments saved |
-| ground blend | `stone_mesh.ground_blend` | 0.35 | 0 tris, a colour only |
+| ground blend | `stone_mesh.ground_blend` | 0.55 | 0 tris, a colour only |
 
 ## Terrain and chunk seams (`core.ChunkMesh`, `TerrainStream`)
 
@@ -108,7 +108,7 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
   the stones' far fragments remain, and 31% of the infants' within 40 m. Estimated.
 - Terrain: lines mix over the ground by `line_alpha` (0.36): one more `mix` a fragment.
   Thinner too: `line_width` 0.08 → 0.05 m, no change in cost.
-- Stone colours lean to the ground's at their height (`stone_mesh.ground_blend`): colour only.
+- Stone colours lean to the ground's at their height (`stone_mesh.ground_blend`, 0.55): colour only.
 
 ### 2026-12-02: aligned quads and junctions glow (#38)
 

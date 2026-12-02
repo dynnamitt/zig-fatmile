@@ -25,7 +25,7 @@ pub fn tris(lod: Lod) usize {
 const top_tris = 4;
 /// How far a stone's colours lean to the ground's at its centre
 /// (`ChunkMesh.Style.groundColor`), so it sits in the terrain under it.
-pub const ground_blend: f32 = 0.35;
+pub const ground_blend: f32 = 0.55;
 
 /// The mesh of `stones` at level `lod`, every tri wound counter-clockwise
 /// seen from outside the stone.
