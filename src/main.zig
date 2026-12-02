@@ -74,7 +74,7 @@ pub fn main() !void {
     defer shovel.unload();
     world = ecs.init();
     defer _ = ecs.fini(world);
-    // Before the world ends: it holds the stream's stone entities.
+    // Before the world ends: it holds the stream's prop entities.
     stream = try .init(std.heap.c_allocator, world);
     defer stream.deinit();
     ground = stream.terrain.asGround();
@@ -123,12 +123,12 @@ fn frame() callconv(.c) void {
         if (old_rim) |rim| _ = game.burst.spawn(world, .init(rim, TerrainStream.style.flatColor(rim[0].y), burst_seed.next()));
     };
     const at = ecs.get(world, player, game.player.Position).?.at;
-    stream.update(at.x, at.z, TerrainStream.loads_per_frame, TerrainStream.stone_loads_per_frame);
+    stream.update(at.x, at.z, TerrainStream.loads_per_frame, TerrainStream.prop_loads_per_frame);
 
     rl.beginDrawing();
     defer rl.endDrawing();
     rl.clearBackground(rl.getColor(core.palette.background)); // the sky covers it
-    const draws = scene.draw(view, sky, stream.loaded.items(.piece), stream.material, stream.loaded.items(.stones), stream.stone_material, world, clock.alpha());
+    const draws = scene.draw(view, sky, stream.loaded.items(.piece), stream.material, &.{ stream.loaded.items(.stones), stream.loaded.items(.shrooms) }, stream.prop_material, world, clock.alpha());
 
     // CPU work = ECS steps + chunk loads + issuing draw calls, up to here.
     // Flush raylib's last draw batch first so it counts. GPU time isn't

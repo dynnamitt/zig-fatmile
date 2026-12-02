@@ -5,6 +5,7 @@
 //! are the ones its three.js preview drew.
 const std = @import("std");
 const ground = @import("ground.zig");
+const palette = @import("palette.zig");
 const Vec3 = @import("vec.zig").Vec3;
 const Species = @This();
 
@@ -31,6 +32,48 @@ pub const Underside = union(enum) {
     metres: [2]f32,
 };
 
+/// The rings a shroom is drawn with (`shroom_mesh`), as fractions. A stem
+/// ring is the stem's outline scaled (its widest, the bulge, is 1), a cap
+/// ring the cap's hexagon scaled (the lip is 1). Stem rings stand at a
+/// fraction of the underside's height; cap rings, and the neck, at a
+/// fraction of the cap's height above the underside.
+pub const Rings = struct {
+    /// The stem's base ring.
+    base: f32,
+    /// Where the bulge stands.
+    bulge_at: f32,
+    /// The net band's lower ring, and where it stands.
+    net: f32,
+    net_at: f32,
+    /// The neck ring, just inside the cap so no seam shows.
+    neck: f32,
+    neck_at: f32,
+    /// The pore disc's rim, at the underside.
+    pore: f32,
+    /// The pore disc's middle, raised: it is a little concave.
+    pore_mid: f32,
+    /// The lip, the cap's widest.
+    lip_at: f32,
+    /// The bun's shoulder and crown: lower and wider as the cap flattens.
+    shoulder: f32,
+    shoulder_at: f32,
+    crown: f32,
+    crown_at: f32,
+};
+
+/// A cap's colours, from the top down.
+pub const Colors = struct {
+    cap: u32,
+    /// The rim of the cap, paler.
+    margin: u32,
+    pores: u32,
+
+    /// `cap` with its margin `margin` of the way to `palette.shroom_margin`.
+    fn of(cap: u32, margin: f32, pores: u32) Colors {
+        return .{ .cap = cap, .margin = palette.lerp(cap, palette.shroom_margin, margin), .pores = pores };
+    }
+};
+
 /// One age's sizes and where it grows. A shroom draws one size in `0..1`,
 /// and each range here is read at that size, with a little `spread`.
 /// `clearance`, `raise_to` and `odds` are for the big ages: infants are
@@ -54,6 +97,8 @@ pub const Shape = struct {
     raise_to: f32,
     /// Steepest part it grows on, in degrees from level.
     max_slope: f32,
+    rings: Rings,
+    colors: Colors,
     /// Odds that a cell grows one, where the shroom noise is at its fullest
     /// (level 1, `Fbm.level`).
     odds: f32,
@@ -70,6 +115,9 @@ ages: std.EnumArray(Age, Shape),
 spread: f32,
 /// Light on a shroom, as a fraction: each differs a little.
 shade: [2]f32,
+/// The stem's colour, and its net band's under the cap.
+stem: u32,
+net: u32,
 
 pub fn of(kind: Kind) *const Species {
     return switch (kind) {
@@ -85,6 +133,8 @@ pub fn shape(s: *const Species, age: Age) *const Shape {
 pub const steinsopp: Species = .{
     .spread = 0.25,
     .shade = .{ 0.9, 1.06 },
+    .stem = palette.shroom_stem,
+    .net = palette.shroom_net,
     .ages = .init(.{
         // A button, cap a little wider than its stem.
         .infant = .{
@@ -96,6 +146,9 @@ pub const steinsopp: Species = .{
             .clearance = 0,
             .raise_to = 0,
             .max_slope = 45,
+            // Drawn only at the far level: a straight stem and a tight bun.
+            .rings = .{ .base = 1, .bulge_at = 0.25, .net = 0.8, .net_at = 0.78, .neck = 0.8, .neck_at = 0.06, .pore = 0.84, .pore_mid = 0.05, .lip_at = 0.2, .shoulder = 0.74, .shoulder_at = 0.78, .crown = 0.55, .crown_at = 0.9 },
+            .colors = .of(palette.shroom_caps[0], 0.45, palette.shroom_pores[0]),
             .odds = 0,
         },
         .youth = .{
@@ -108,6 +161,8 @@ pub const steinsopp: Species = .{
             .clearance = 0.05,
             .raise_to = 0,
             .max_slope = 20,
+            .rings = .{ .base = 0.86, .bulge_at = 0.25, .net = 0.78, .net_at = 0.78, .neck = 0.71, .neck_at = 0.06, .pore = 0.84, .pore_mid = 0.06, .lip_at = 0.14, .shoulder = 0.78, .shoulder_at = 0.72, .crown = 0.41, .crown_at = 0.95 },
+            .colors = .of(palette.shroom_caps[1], 0.45, palette.shroom_pores[1]),
             .odds = 0.65,
         },
         // The crouching player passes under its cap.
@@ -121,6 +176,8 @@ pub const steinsopp: Species = .{
             // Stays below a standing head.
             .raise_to = 1.35,
             .max_slope = 8,
+            .rings = .{ .base = 0.86, .bulge_at = 0.25, .net = 0.76, .net_at = 0.78, .neck = 0.67, .neck_at = 0.06, .pore = 0.84, .pore_mid = 0.06, .lip_at = 0.14, .shoulder = 0.82, .shoulder_at = 0.66, .crown = 0.45, .crown_at = 0.94 },
+            .colors = .of(palette.shroom_caps[2], 0.45, palette.shroom_pores[2]),
             .odds = 0.17,
         },
         // The standing player walks under its cap.
@@ -134,6 +191,9 @@ pub const steinsopp: Species = .{
             // Taller on a hillside, the cap clear of the slope above.
             .raise_to = 5.5,
             .max_slope = 8,
+            // Broad and flatter.
+            .rings = .{ .base = 0.86, .bulge_at = 0.25, .net = 0.74, .net_at = 0.78, .neck = 0.64, .neck_at = 0.06, .pore = 0.84, .pore_mid = 0.06, .lip_at = 0.14, .shoulder = 0.86, .shoulder_at = 0.6, .crown = 0.5, .crown_at = 0.92 },
+            .colors = .of(palette.shroom_caps[3], 0.45, palette.shroom_pores[3]),
             .odds = 0.1,
         },
     }),

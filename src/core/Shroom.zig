@@ -3,7 +3,7 @@
 //! axis is world up, whatever the part's slope, and its base sinks into a
 //! sloped part far enough that no gap shows downhill. The cap is a regular
 //! hexagon; the stem's corners stray a little (more with age, `Species`).
-//! `shrooms` places them.
+//! `shrooms` places them; `shroom_mesh` builds their triangles.
 const std = @import("std");
 const Hex = @import("Hex.zig");
 const Species = @import("Species.zig");

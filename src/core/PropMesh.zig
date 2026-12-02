@@ -1,0 +1,155 @@
+//! Props' renderable triangles (stones, `stone_mesh`; shrooms,
+//! `shroom_mesh`) as flat vertex arrays ready for a GPU upload, lit like the
+//! terrain (`ChunkMesh.Style`). Each vertex also carries its prop's centre,
+//! so a shader can show each prop whole at exactly one level by its own
+//! distance: `near` within `near_distance`, `far` from there out to
+//! `far_distance`. `Writer` fills one.
+const std = @import("std");
+const ChunkMesh = @import("ChunkMesh.zig");
+const Vec3 = @import("vec.zig").Vec3;
+const Aabb = @import("Aabb.zig");
+const palette = @import("palette.zig");
+const sky = @import("sky.zig");
+const PropMesh = @This();
+
+/// Level of detail: how many rings a prop is drawn with.
+pub const Lod = enum { near, far };
+
+/// Props nearer the eye than this (horizontally, in metres) are drawn at
+/// `near`; the rest at `far`, out to `far_distance`.
+pub const near_distance: f32 = 20;
+/// Past this no prop is drawn: the fog has wholly covered it.
+pub const far_distance: f32 = sky.fog_end;
+/// A chunk keeps a mesh it needs only within some distance until it is this
+/// much farther, so walking along the boundary doesn't rebuild it every frame.
+pub const hysteresis: f32 = 8;
+
+/// Whether a chunk whose props lie in `box` needs a mesh shown only within
+/// `distance` for an eye at `x`, `z`: when any of its props may be that near.
+/// @param has {bool} whether it has the mesh now; it keeps it a little longer.
+pub fn wanted(box: Aabb, x: f32, z: f32, distance: f32, has: bool) bool {
+    return box.distanceXz(x, z) < distance + if (has) hysteresis else 0;
+}
+
+/// 3 floats per vertex.
+positions: []f32,
+/// RGBA bytes per vertex.
+colors: []u8,
+/// 2 floats per vertex (a GPU texcoord): its prop's centre, x and z.
+centers: []f32,
+
+pub fn vertexCount(m: PropMesh) usize {
+    return m.positions.len / 3;
+}
+
+/// The box round every vertex, for culling.
+pub fn bounds(m: PropMesh) Aabb {
+    return .ofPositions(m.positions);
+}
+
+pub fn deinit(m: PropMesh, gpa: std.mem.Allocator) void {
+    gpa.free(m.positions);
+    gpa.free(m.colors);
+    gpa.free(m.centers);
+}
+
+/// Writes tris into a mesh of a known size, each lit by its own normal.
+pub const Writer = struct {
+    mesh: PropMesh,
+    style: ChunkMesh.Style,
+    /// The prop being written: its centre and how much light it takes.
+    center: Vec3 = .zero,
+    shade: f32 = 1,
+    /// Tris written.
+    n: usize = 0,
+
+    /// A writer for exactly `tris` tris; `finish` checks they all came.
+    pub fn init(gpa: std.mem.Allocator, tris: usize, style: ChunkMesh.Style) error{OutOfMemory}!Writer {
+        const n = tris * 3;
+        const positions = try gpa.alloc(f32, n * 3);
+        errdefer gpa.free(positions);
+        const colors = try gpa.alloc(u8, n * 4);
+        errdefer gpa.free(colors);
+        const centers = try gpa.alloc(f32, n * 2);
+        return .{ .mesh = .{ .positions = positions, .colors = colors, .centers = centers }, .style = style };
+    }
+
+    /// The mesh, once every tri is written; free with `deinit`.
+    pub fn finish(w: Writer) PropMesh {
+        std.debug.assert(w.n * 3 == w.mesh.vertexCount());
+        return w.mesh;
+    }
+
+    /// Starts the next prop.
+    pub fn prop(w: *Writer, center: Vec3, shade: f32) void {
+        w.center = center;
+        w.shade = shade;
+    }
+
+    /// The six quads from ring `lo` up to ring `hi`, both counter-clockwise
+    /// seen from above, facing out.
+    pub fn band(w: *Writer, lo: [6]Vec3, hi: [6]Vec3, color: u32) void {
+        for (0..6) |i| {
+            const j = (i + 1) % 6;
+            w.tri(.{ lo[i], lo[j], hi[j] }, color);
+            w.tri(.{ lo[i], hi[j], hi[i] }, color);
+        }
+    }
+
+    /// Six tris from `apex` to each side of `ring` (counter-clockwise seen
+    /// from above), facing up, or down if `down`.
+    pub fn fan(w: *Writer, apex: Vec3, ring: [6]Vec3, color: u32, down: bool) void {
+        for (0..6) |i| {
+            const j = (i + 1) % 6;
+            w.tri(if (down) .{ apex, ring[j], ring[i] } else .{ apex, ring[i], ring[j] }, color);
+        }
+    }
+
+    /// One tri, its colour lit by its own normal.
+    pub fn tri(w: *Writer, v: [3]Vec3, color: u32) void {
+        const normal = v[1].sub(v[0]).cross(v[2].sub(v[0])).normalize();
+        const lit = palette.shade(color, w.style.light(normal) * w.shade);
+        for (v, 0..) |p, k| {
+            const i = w.n * 3 + k;
+            w.mesh.positions[i * 3 ..][0..3].* = .{ p.x, p.y, p.z };
+            std.mem.writeInt(u32, w.mesh.colors[i * 4 ..][0..4], lit, .big); // RGBA byte order
+            w.mesh.centers[i * 2 ..][0..2].* = .{ w.center.x, w.center.z };
+        }
+        w.n += 1;
+    }
+};
+
+const testing = std.testing;
+
+test "when a chunk wants a mesh shown within some distance" {
+    const box = Aabb.ofPositions(&.{ 30, 0, 0, 40, 1, 10 });
+    try testing.expect(!wanted(box, 0, 0, near_distance, false));
+    try testing.expect(wanted(box, 11, 5, near_distance, false)); // 19 m off
+    try testing.expect(wanted(box, 5, 5, near_distance, true)); // 25 m: kept
+    try testing.expect(!wanted(box, 0, 5, near_distance, true)); // 30 m: let go
+    try testing.expect(wanted(box, 0, 5, 40, false));
+}
+
+test "a writer lights each tri, tags it with its prop, and fills the mesh exactly" {
+    var w: Writer = try .init(testing.allocator, 12, .{});
+    w.prop(.{ .x = 2, .y = 0, .z = -1 }, 0.5);
+    var ring: [6]Vec3 = undefined;
+    for (&ring, 0..) |*p, i| {
+        const a = std.math.pi / 3.0 * @as(f32, @floatFromInt(i));
+        p.* = .{ .x = @cos(a), .y = 0, .z = -@sin(a) };
+    }
+    w.fan(.zero, ring, palette.sand, false);
+    w.fan(.zero, ring, palette.sand, true);
+    const m = w.finish();
+    defer m.deinit(testing.allocator);
+    for (0..12) |t| {
+        const p = m.positions[t * 9 ..][0..9];
+        const n = (Vec3{ .x = p[3] - p[0], .y = p[4] - p[1], .z = p[5] - p[2] }).cross(.{ .x = p[6] - p[0], .y = p[7] - p[1], .z = p[8] - p[2] });
+        // The first fan faces up (a level face), the second down.
+        try testing.expect(if (t < 6) n.y > 0 else n.y < 0);
+        try testing.expectEqual(2, m.centers[t * 6]);
+        try testing.expectEqual(-1, m.centers[t * 6 + 1]);
+    }
+    const style: ChunkMesh.Style = .{};
+    try testing.expectEqual(palette.shade(palette.sand, style.light(Vec3.up) * 0.5), std.mem.readInt(u32, m.colors[0..4], .big));
+}

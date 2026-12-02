@@ -2,7 +2,7 @@
 //! top, gap quad or junction, `stones.Part`), every side a
 //! different length. From its base it rises as a short, near-vertical wall,
 //! then an inset bevel ring slopes in to its flat top, which sets its height.
-//! `stones` places them; `StoneMesh` builds their triangles.
+//! `stones` places them; `stone_mesh` builds their triangles.
 const std = @import("std");
 const Hex = @import("Hex.zig");
 const Vec3 = @import("vec.zig").Vec3;
