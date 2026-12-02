@@ -11,6 +11,7 @@
 //! the dig touches (`shroom`, `blocks`). Infants and stones never stop a
 //! dig; it clears them. Heights are the current ones, edits included.
 const std = @import("std");
+const Edits = @import("Edits.zig");
 const Hex = @import("Hex.zig");
 const Shroom = @import("Shroom.zig");
 const Terrain = @import("Terrain.zig");
@@ -39,9 +40,10 @@ pub const Verdict = union(enum) {
 ///   else `floor` or `can_dig` with the new height,
 ///   `@max(Edits.dug(h_cell), h_lowest)`.
 pub fn verdict(h_cell: f32, neighbours: [6]?f32) Verdict {
-    _ = h_cell;
-    _ = neighbours;
-    return .{ .can_dig = std.math.nan(f32) }; // TODO(#33): stub
+    var lowest = std.math.inf(f32);
+    for (neighbours) |n| lowest = @min(lowest, n orelse return .no_cell);
+    if (h_cell <= lowest or h_cell <= world.min_height) return .floor;
+    return .{ .can_dig = @max(Edits.dug(h_cell), lowest) };
 }
 
 /// `verdict` for loaded cell `cell` of `terrain`, from its own and its 6
@@ -50,9 +52,10 @@ pub fn verdict(h_cell: f32, neighbours: [6]?f32) Verdict {
 /// @param cell {Hex} the cell to dig.
 /// @returns {Verdict} `no_cell` if `cell` isn't loaded, else `verdict`.
 pub fn verdictAt(terrain: *const Terrain, cell: Hex) Verdict {
-    _ = terrain;
-    _ = cell;
-    return .{ .can_dig = std.math.nan(f32) }; // TODO(#33): stub
+    const h = (terrain.faceRim(cell) orelse return .no_cell)[0].y;
+    var n: [6]?f32 = undefined;
+    for (cell.neighbors(), &n) |nb, *y| y.* = if (terrain.faceRim(nb)) |rim| rim[0].y else null;
+    return verdict(h, n);
 }
 
 /// Whether `shroom` stops a dig of `cell`: it is a youth, adult or ancient,
@@ -62,10 +65,7 @@ pub fn verdictAt(terrain: *const Terrain, cell: Hex) Verdict {
 /// @param shroom {Shroom} a placed shroom.
 /// @returns {bool} true if the dig must not happen.
 pub fn blocks(terrain: *const Terrain, cell: Hex, shroom: Shroom) bool {
-    _ = terrain;
-    _ = cell;
-    _ = shroom;
-    return false; // TODO(#33): stub
+    return shroom.age != .infant and shrooms.clearedBy(terrain, cell, shroom);
 }
 
 const testing = std.testing;
@@ -88,27 +88,23 @@ fn around(lowest: f32) [6]?f32 {
 }
 
 test "verdict: a dig goes 1 m down when the lowest neighbour is far below" {
-    if (true) return error.SkipZigTest; // TODO(#33): remove when the dig rule is implemented
     try testing.expectEqual(Verdict{ .can_dig = 9 }, verdict(10, around(7)));
     try testing.expectEqual(Verdict{ .can_dig = 4 }, verdict(5, around(4)));
 }
 
 test "verdict: a dig stops level with the lowest neighbour, bit for bit" {
-    if (true) return error.SkipZigTest; // TODO(#33): remove when the dig rule is implemented
     try testing.expectEqual(Verdict{ .can_dig = 4.9 }, verdict(5.3, around(4.9)));
     // 0.9 - (0.9 - 0.1) is 0.100000024 in f32: the depth must not be subtracted.
     try testing.expectEqual(Verdict{ .can_dig = 0.1 }, verdict(0.9, around(0.1)));
 }
 
 test "verdict: floor when level with the lowest neighbour or below it" {
-    if (true) return error.SkipZigTest; // TODO(#33): remove when the dig rule is implemented
     try testing.expectEqual(Verdict.floor, verdict(8, around(8)));
     try testing.expectEqual(Verdict.floor, verdict(7, around(7.5)));
     try testing.expectEqual(Verdict.floor, verdict(12, @splat(12)));
 }
 
 test "verdict: no_cell when a neighbour isn't loaded, whatever the heights" {
-    if (true) return error.SkipZigTest; // TODO(#33): remove when the dig rule is implemented
     for (0..6) |k| {
         var n = around(3);
         n[k] = null;
@@ -119,7 +115,6 @@ test "verdict: no_cell when a neighbour isn't loaded, whatever the heights" {
 }
 
 test "verdict: clamped at world.min_height, floor there" {
-    if (true) return error.SkipZigTest; // TODO(#33): remove when the dig rule is implemented
     const m = world.min_height;
     try testing.expectEqual(Verdict{ .can_dig = m }, verdict(m + 0.5, @splat(m)));
     // Neighbours below the floor can't be generated, but the clamp holds.
@@ -128,7 +123,6 @@ test "verdict: clamped at world.min_height, floor there" {
 }
 
 test "verdictAt: the fixture's cells, by their own and their neighbours' heights" {
-    if (true) return error.SkipZigTest; // TODO(#33): remove when the dig rule is implemented
     const chunk = try Chunk.parse(test_data.chunk_bytes);
     var terrain = try fixtureTerrain(chunk);
     defer terrain.deinit();
@@ -149,7 +143,6 @@ test "verdictAt: the fixture's cells, by their own and their neighbours' heights
 }
 
 test "blocks: youth, adults and ancients on a part the dig touches; never infants" {
-    if (true) return error.SkipZigTest; // TODO(#33): remove when the dig rule is implemented
     const chunk = try Chunk.parse(test_data.chunk_bytes);
     var terrain = try fixtureTerrain(chunk);
     defer terrain.deinit();
