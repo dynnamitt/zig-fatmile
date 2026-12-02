@@ -67,6 +67,11 @@ pub fn collect(world: *ecs.world_t, parent: ecs.entity_t, comptime T: type, gpa:
 
 /// Whether `which.picks(T)` picks any `T` under `parent`, as
 /// `despawnWhere` would, deleting nothing.
+/// @param world {*ecs.world_t} the world holding `parent`.
+/// @param parent {ecs.entity_t} a chunk's parent entity (`spawn`).
+/// @param T {type} the prop component to look at.
+/// @param which {anytype} has `picks(T) bool`.
+/// @returns {bool} whether any `T` under `parent` is picked.
 pub fn any(world: *ecs.world_t, parent: ecs.entity_t, comptime T: type, which: anytype) bool {
     const q = under(world, parent, T);
     defer ecs.query_fini(q);

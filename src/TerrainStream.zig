@@ -371,8 +371,10 @@ pub fn canDig(s: *const TerrainStream, cell: core.Hex) core.dig.Verdict {
     const blocked: Blocked = .{ .terrain = &s.terrain, .cell = cell };
     var buf: [3]core.Hex = undefined;
     for (s.edits.chunksHolding(cell, &buf)) |c| {
-        const i = core.Hex.indexOf(s.loaded.items(.coord), c) orelse continue;
-        const parent = s.loaded.items(.props)[i] orelse continue;
+        // A holding chunk without its props yet would place them after the
+        // dig, skipping the dug parts, so a blocking shroom would never show.
+        const i = core.Hex.indexOf(s.loaded.items(.coord), c) orelse return .no_cell;
+        const parent = s.loaded.items(.props)[i] orelse return .no_cell;
         if (game.chunk.any(s.world, parent, core.Shroom, blocked)) return .shroom;
     }
     return v;
