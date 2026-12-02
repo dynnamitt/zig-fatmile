@@ -67,10 +67,7 @@ test "each level's tri count, and every tri faces out of the stone" {
         defer m.deinit(testing.allocator);
         try testing.expectEqual(stones.len * tris(lod) * 3, m.vertexCount());
         for (0..m.vertexCount() / 3) |t| {
-            const p = m.positions[t * 9 ..][0..9];
-            const a: Vec3 = .{ .x = p[0], .y = p[1], .z = p[2] };
-            const b: Vec3 = .{ .x = p[3], .y = p[4], .z = p[5] };
-            const c: Vec3 = .{ .x = p[6], .y = p[7], .z = p[8] };
+            const a, const b, const c = m.triangle(t);
             const s = stones[t / tris(lod)];
             // The stone's middle, halfway up: every face looks away from it.
             const inside = s.center.add(s.up.scale(s.height / 2));

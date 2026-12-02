@@ -47,6 +47,12 @@ pub fn bounds(m: PropMesh) Aabb {
     return .ofPositions(m.positions);
 }
 
+/// Tri `t`'s corners.
+pub fn triangle(m: PropMesh, t: usize) [3]Vec3 {
+    const p = m.positions[t * 9 ..][0..9];
+    return .{ .{ .x = p[0], .y = p[1], .z = p[2] }, .{ .x = p[3], .y = p[4], .z = p[5] }, .{ .x = p[6], .y = p[7], .z = p[8] } };
+}
+
 pub fn deinit(m: PropMesh, gpa: std.mem.Allocator) void {
     gpa.free(m.positions);
     gpa.free(m.colors);
@@ -155,8 +161,8 @@ test "a writer lights each tri, tags it with its prop, and fills the mesh exactl
     const m = w.finish();
     defer m.deinit(testing.allocator);
     for (0..12) |t| {
-        const p = m.positions[t * 9 ..][0..9];
-        const n = (Vec3{ .x = p[3] - p[0], .y = p[4] - p[1], .z = p[5] - p[2] }).cross(.{ .x = p[6] - p[0], .y = p[7] - p[1], .z = p[8] - p[2] });
+        const v = m.triangle(t);
+        const n = v[1].sub(v[0]).cross(v[2].sub(v[0]));
         // The first fan faces up (a level face), the second down.
         try testing.expect(if (t < 6) n.y > 0 else n.y < 0);
         try testing.expectEqual(2, m.centers[t * 6]);

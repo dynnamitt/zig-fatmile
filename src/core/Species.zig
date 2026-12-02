@@ -39,21 +39,21 @@ pub const Underside = union(enum) {
 /// fraction of the cap's height above the underside.
 pub const Rings = struct {
     /// The stem's base ring.
-    base: f32,
+    base: f32 = 0.86,
     /// Where the bulge stands.
-    bulge_at: f32,
+    bulge_at: f32 = 0.25,
     /// The net band's lower ring, and where it stands.
     net: f32,
-    net_at: f32,
+    net_at: f32 = 0.78,
     /// The neck ring, just inside the cap so no seam shows.
     neck: f32,
-    neck_at: f32,
+    neck_at: f32 = 0.06,
     /// The pore disc's rim, at the underside.
-    pore: f32,
+    pore: f32 = 0.84,
     /// The pore disc's middle, raised: it is a little concave.
-    pore_mid: f32,
+    pore_mid: f32 = 0.06,
     /// The lip, the cap's widest.
-    lip_at: f32,
+    lip_at: f32 = 0.14,
     /// The bun's shoulder and crown: lower and wider as the cap flattens.
     shoulder: f32,
     shoulder_at: f32,
@@ -68,9 +68,9 @@ pub const Colors = struct {
     margin: u32,
     pores: u32,
 
-    /// `cap` with its margin `margin` of the way to `palette.shroom_margin`.
-    fn of(cap: u32, margin: f32, pores: u32) Colors {
-        return .{ .cap = cap, .margin = palette.lerp(cap, palette.shroom_margin, margin), .pores = pores };
+    /// `cap` with its margin a little of the way to `palette.shroom_margin`.
+    fn of(cap: u32, pores: u32) Colors {
+        return .{ .cap = cap, .margin = palette.lerp(cap, palette.shroom_margin, 0.45), .pores = pores };
     }
 };
 
@@ -170,8 +170,8 @@ pub const steinsopp: Species = .{
             .raise_to = 0,
             .max_slope = 45,
             // Drawn only at the far level: a straight stem and a tight bun.
-            .rings = .{ .base = 1, .bulge_at = 0.25, .net = 0.8, .net_at = 0.78, .neck = 0.8, .neck_at = 0.06, .pore = 0.84, .pore_mid = 0.05, .lip_at = 0.2, .shoulder = 0.74, .shoulder_at = 0.78, .crown = 0.55, .crown_at = 0.9 },
-            .colors = .of(palette.shroom_caps[0], 0.45, palette.shroom_pores[0]),
+            .rings = .{ .base = 1, .net = 0.8, .neck = 0.8, .pore_mid = 0.05, .lip_at = 0.2, .shoulder = 0.74, .shoulder_at = 0.78, .crown = 0.55, .crown_at = 0.9 },
+            .colors = .of(palette.shroom_caps[0], palette.shroom_pores[0]),
             .odds = 0,
         },
         .youth = .{
@@ -184,8 +184,8 @@ pub const steinsopp: Species = .{
             .clearance = 0.05,
             .raise_to = 0,
             .max_slope = 20,
-            .rings = .{ .base = 0.86, .bulge_at = 0.25, .net = 0.78, .net_at = 0.78, .neck = 0.71, .neck_at = 0.06, .pore = 0.84, .pore_mid = 0.06, .lip_at = 0.14, .shoulder = 0.78, .shoulder_at = 0.72, .crown = 0.41, .crown_at = 0.95 },
-            .colors = .of(palette.shroom_caps[1], 0.45, palette.shroom_pores[1]),
+            .rings = .{ .net = 0.78, .neck = 0.71, .shoulder = 0.78, .shoulder_at = 0.72, .crown = 0.41, .crown_at = 0.95 },
+            .colors = .of(palette.shroom_caps[1], palette.shroom_pores[1]),
             .odds = 0.65,
         },
         // The crouching player passes under its cap.
@@ -199,8 +199,8 @@ pub const steinsopp: Species = .{
             // Stays below a standing head.
             .raise_to = 1.35,
             .max_slope = 8,
-            .rings = .{ .base = 0.86, .bulge_at = 0.25, .net = 0.76, .net_at = 0.78, .neck = 0.67, .neck_at = 0.06, .pore = 0.84, .pore_mid = 0.06, .lip_at = 0.14, .shoulder = 0.82, .shoulder_at = 0.66, .crown = 0.45, .crown_at = 0.94 },
-            .colors = .of(palette.shroom_caps[2], 0.45, palette.shroom_pores[2]),
+            .rings = .{ .net = 0.76, .neck = 0.67, .shoulder = 0.82, .shoulder_at = 0.66, .crown = 0.45, .crown_at = 0.94 },
+            .colors = .of(palette.shroom_caps[2], palette.shroom_pores[2]),
             .odds = 0.17,
         },
         // The standing player walks under its cap.
@@ -215,8 +215,8 @@ pub const steinsopp: Species = .{
             .raise_to = 5.5,
             .max_slope = 8,
             // Broad and flatter.
-            .rings = .{ .base = 0.86, .bulge_at = 0.25, .net = 0.74, .net_at = 0.78, .neck = 0.64, .neck_at = 0.06, .pore = 0.84, .pore_mid = 0.06, .lip_at = 0.14, .shoulder = 0.86, .shoulder_at = 0.6, .crown = 0.5, .crown_at = 0.92 },
-            .colors = .of(palette.shroom_caps[3], 0.45, palette.shroom_pores[3]),
+            .rings = .{ .net = 0.74, .neck = 0.64, .shoulder = 0.86, .shoulder_at = 0.6, .crown = 0.5, .crown_at = 0.92 },
+            .colors = .of(palette.shroom_caps[3], palette.shroom_pores[3]),
             .odds = 0.1,
         },
     }),
@@ -250,6 +250,7 @@ comptime {
     std.debug.assert(adult.underside.metres[0] >= adult.clearance and adult.raise_to < ground.head_height);
     const ancient = steinsopp.ages.get(.ancient);
     std.debug.assert(ancient.underside.metres[0] >= ancient.clearance);
-    // The stem's foot lies on its first band, below the bulge.
+    // The stem's foot lies below the bulge, on the base-to-bulge line at
+    // either level.
     for (std.enums.values(Age)) |age| std.debug.assert(steinsopp.foot_at < steinsopp.ages.get(age).rings.bulge_at);
 }

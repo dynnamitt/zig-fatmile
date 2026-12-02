@@ -1,13 +1,12 @@
-//! Prop meshes on the GPU (`core.PropMesh`: stones and shrooms): per chunk
-//! and kind one mesh of its props at the far level, and, while the eye is
-//! near it, one at the near level, and for shrooms one of the infants while
-//! the eye is within `core.shroom_mesh.infant_distance`. Each vertex
-//! carries its prop's centre, and each draw a range of distances
-//! (`showRange`): a prop whose centre lies outside it has its vertices
-//! moved outside the clip volume, so its whole tris are clipped. The near
-//! mesh shows within `core.PropMesh.near_distance` and the far one from
-//! there to `far_distance`, so every prop shows at exactly one level.
-//! Fogged like the terrain.
+//! Prop meshes on the GPU (`core.PropMesh`): per chunk and kind of prop a
+//! `Piece`, one mesh of its props at the far level and, while the eye is
+//! near it, one at the near level. Each vertex carries its prop's centre,
+//! and each draw a range of distances (`showRange`): a prop whose centre
+//! lies outside it has its vertices moved outside the clip volume, so its
+//! whole tris are clipped. The near mesh shows within the piece's
+//! `near_to` and the far one from there to `far_distance`, so every prop
+//! shows at exactly one level. A piece with no far mesh shows its props
+//! only near (the infant shrooms). Fogged like the terrain.
 const std = @import("std");
 const rl = @import("raylib");
 const core = @import("core");
@@ -44,18 +43,18 @@ const fs_body =
 
 /// One chunk's meshes of one kind of prop, culled together.
 pub const Piece = struct {
-    /// Round all its props, in every mesh, built or not.
+    /// Round all its props, built into a mesh or not; empty if it has none.
     bounds: core.Aabb = .empty,
-    /// Every prop but the infant shrooms at the far level; null if none.
+    /// Its props at the far level; null if they're only drawn near.
     far: ?rl.Mesh = null,
-    /// The same props at the near level, while the eye is near the chunk.
+    /// Its props at the near level, while the eye is within `near_to` of it.
     near: ?rl.Mesh = null,
-    /// The infant shrooms, while the eye is within `core.shroom_mesh.infant_distance`.
-    infants: ?rl.Mesh = null,
+    /// How far from the eye the near mesh shows.
+    near_to: f32 = core.PropMesh.near_distance,
 
     /// Frees its meshes.
     pub fn unload(p: Piece) void {
-        inline for (.{ p.far, p.near, p.infants }) |m| if (m) |mesh| rl.unloadMesh(mesh);
+        inline for (.{ p.far, p.near }) |m| if (m) |mesh| rl.unloadMesh(mesh);
     }
 };
 
@@ -113,17 +112,15 @@ pub fn upload(m: core.PropMesh) ?rl.Mesh {
 /// the far level.
 /// @returns {usize} how many meshes were drawn.
 pub fn draw(pieces: []const Piece, frustum: core.Frustum, eye: core.Vec3, m: Material) usize {
-    const P = core.PropMesh;
     rl.setShaderValue(m.material.shader, m.view_pos, &eye, .vec3);
     var n: usize = 0;
     for (pieces) |p| {
-        if (p.far == null and p.infants == null) continue;
+        if (p.far == null and p.near == null) continue;
         if (!frustum.touches(p.bounds) or core.sky.hiddenByFog(p.bounds, eye)) continue;
-        const split: f32 = if (p.near != null) P.near_distance else 0;
+        const split: f32 = if (p.near != null) p.near_to else 0;
         const draws = [_]struct { ?rl.Mesh, f32, f32 }{
-            .{ p.near, 0, P.near_distance },
-            .{ p.far, split, P.far_distance },
-            .{ p.infants, 0, core.shroom_mesh.infant_distance },
+            .{ p.near, 0, p.near_to },
+            .{ p.far, split, core.PropMesh.far_distance },
         };
         for (draws) |d| {
             const mesh = d[0] orelse continue;

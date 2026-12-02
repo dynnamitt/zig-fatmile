@@ -128,7 +128,7 @@ fn frame() callconv(.c) void {
     rl.beginDrawing();
     defer rl.endDrawing();
     rl.clearBackground(rl.getColor(core.palette.background)); // the sky covers it
-    const draws = scene.draw(view, sky, stream.loaded.items(.piece), stream.material, &.{ stream.loaded.items(.stones), stream.loaded.items(.shrooms) }, stream.prop_material, world, clock.alpha());
+    const draws = scene.draw(view, sky, stream.loaded.items(.piece), stream.material, &.{ stream.loaded.items(.stones), stream.loaded.items(.shrooms), stream.loaded.items(.infants) }, stream.prop_material, world, clock.alpha());
 
     // CPU work = ECS steps + chunk loads + issuing draw calls, up to here.
     // Flush raylib's last draw batch first so it counts. GPU time isn't

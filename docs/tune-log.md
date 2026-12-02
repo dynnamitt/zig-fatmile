@@ -88,6 +88,12 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 
 ## Log
 
+### 2026-12-02: simplify pass
+
+- Infants are now their own piece per chunk, with a box of their own. Before, they were culled by the box round all of a chunk's shrooms. The spawn view at -9.4, 13.7 draws 35 meshes, down from 38. Measured; tri counts are unchanged.
+- A near mesh now reads only its own kind of prop from the ECS. This is CPU only.
+- The stem foot ring now sits on the base-to-bulge line at both levels, so it no longer jumps at 20 m. Tri counts are unchanged.
+
 ### 2026-12-02: shroom colours (#27)
 
 - Added a stem foot ring at 15% of the stem: **+12 tris a shroom**. Near goes from 84 to

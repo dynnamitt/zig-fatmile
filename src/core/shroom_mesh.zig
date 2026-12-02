@@ -55,11 +55,13 @@ pub fn tris(lod: PropMesh.Lod) usize {
 /// fraction of the stem's reach, so no sliver of a gap shows.
 const bury = 0.03;
 
-/// The box round every vertex of `shrooms` in any of their meshes, for
-/// culling: built before a mesh is, so a chunk knows whether it wants one.
-pub fn bounds(shrooms: []const Shroom) Aabb {
+/// The box round every vertex of the shrooms in `shrooms` that `which`
+/// holds, at either level, for culling: built before a mesh is, so a chunk
+/// knows whether it wants one. Empty if it holds none.
+pub fn bounds(shrooms: []const Shroom, which: Which) Aabb {
     var b: Aabb = .empty;
     for (shrooms) |s| {
+        if (!which.holds(s)) continue;
         const r = s.reach();
         b = b.include(.{ .x = s.center.x - r, .y = baseY(s), .z = s.center.z - r });
         b = b.include(.{ .x = s.center.x + r, .y = s.topY(), .z = s.center.z + r });
@@ -94,20 +96,17 @@ fn write(w: *PropMesh.Writer, s: Shroom, lod: PropMesh.Lod) void {
     const margin = palette.scale(c.margin, s.tone);
     const cap = s.capCorners();
     const ch = s.top - s.underside;
-    const at: Rings = .{ .s = s };
+    const at: Axis = .{ .s = s };
 
     const base_y = baseY(s) - s.center.y;
     const base = at.stem(g.base, base_y);
-    const neck_y = s.underside + g.neck_at * ch;
-    const neck = at.stem(g.neck, neck_y);
-    // The foot lies on the stem's first band: base to bulge, or to the neck.
-    const next_k: f32, const next_y = switch (lod) {
-        .near => .{ 1, g.bulge_at * s.underside },
-        .far => .{ g.neck, neck_y },
-    };
+    const neck = at.stem(g.neck, s.underside + g.neck_at * ch);
+    // The foot lies on the line from the base to the bulge at both levels,
+    // so it looks the same at either.
+    const bulge_y = g.bulge_at * s.underside;
     const foot_y = sp.foot_at * s.underside;
-    const foot = at.stem(std.math.lerp(g.base, next_k, (foot_y - base_y) / (next_y - base_y)), foot_y);
-    const ground = palette.scale(palette.ground(s.center.y / w.style.max_height), sp.foot_light);
+    const foot = at.stem(std.math.lerp(g.base, 1, (foot_y - base_y) / (bulge_y - base_y)), foot_y);
+    const ground = palette.scale(w.style.groundColor(s.center.y), sp.foot_light);
     w.gradient(base, foot, ground, sp.stem);
     const lip = at.ring(cap, 1, s.underside + g.lip_at * ch);
     const crown = at.ring(cap, g.crown, s.underside + g.crown_at * ch);
@@ -115,7 +114,7 @@ fn write(w: *PropMesh.Writer, s: Shroom, lod: PropMesh.Lod) void {
     const top = s.center.add(Vec3.up.scale(s.top));
     switch (lod) {
         .near => {
-            const bulge = at.stem(1, next_y);
+            const bulge = at.stem(1, bulge_y);
             const net = at.stem(g.net, g.net_at * s.underside);
             w.band(foot, bulge, sp.stem);
             w.band(bulge, net, sp.stem);
@@ -137,16 +136,16 @@ fn write(w: *PropMesh.Writer, s: Shroom, lod: PropMesh.Lod) void {
 }
 
 /// World rings round a shroom's axis.
-const Rings = struct {
+const Axis = struct {
     s: Shroom,
 
     /// The stem's outline scaled by `k`, `y` above the base's centre.
-    fn stem(r: Rings, k: f32, y: f32) [6]Vec3 {
+    fn stem(r: Axis, k: f32, y: f32) [6]Vec3 {
         return r.ring(r.s.stem, k, y);
     }
 
     /// `corners` (offsets from the axis) scaled by `k`, `y` above the base's centre.
-    fn ring(r: Rings, corners: [6]Vec3, k: f32, y: f32) [6]Vec3 {
+    fn ring(r: Axis, corners: [6]Vec3, k: f32, y: f32) [6]Vec3 {
         var out: [6]Vec3 = undefined;
         for (&out, corners) |*o, p| o.* = r.s.center.add(p.scale(k)).add(Vec3.up.scale(y));
         return out;
@@ -173,17 +172,15 @@ test "each mesh's tri count; every tri faces out of the shroom; the box holds th
         testShroom(.ancient, .{ .x = -5, .y = 2, .z = 1 }, 0.2),
         testShroom(.youth, .{ .x = 9, .y = 0, .z = 0 }, 0.05),
     };
-    const box = bounds(&shrooms);
     for ([_]Which{ .near, .far, .infants }) |which| {
+        const box = bounds(&shrooms, which);
         const m = try build(testing.allocator, &shrooms, which, .{});
         defer m.deinit(testing.allocator);
         const per = tris(which.lod());
         const held: usize = if (which == .infants) 1 else 3;
         try testing.expectEqual(held * per * 3, m.vertexCount());
         for (0..m.vertexCount() / 3) |t| {
-            const p = m.positions[t * 9 ..][0..9];
-            var v: [3]Vec3 = undefined;
-            for (&v, 0..) |*q, k| q.* = .{ .x = p[k * 3], .y = p[k * 3 + 1], .z = p[k * 3 + 2] };
+            const v = m.triangle(t);
             for (v) |q| {
                 try testing.expect(q.x >= box.min.x and q.x <= box.max.x and q.y >= box.min.y and q.y <= box.max.y and q.z >= box.min.z and q.z <= box.max.z);
             }
@@ -211,7 +208,8 @@ test "each mesh's tri count; every tri faces out of the shroom; the box holds th
 
 test "the base sinks with the slope; the box reaches the cap's corners and top" {
     const s = testShroom(.ancient, .{ .x = 1, .y = 2, .z = 3 }, 0.3);
-    const b = bounds(&.{s});
+    const b = bounds(&.{s}, .far);
+    try testing.expect(bounds(&.{s}, .infants).isEmpty());
     try testing.expectApproxEqAbs(2 - 0.3 - bury * 0.4, b.min.y, 1e-6);
     try testing.expectEqual(s.topY(), b.max.y);
     try testing.expectApproxEqAbs(1 - 1.2, b.min.x, 1e-6);
@@ -227,24 +225,19 @@ test "the stem's foot fades from the ground's colour, lightened, to the stem's; 
         const m = try build(testing.allocator, &.{s}, if (lod == .near) .near else .far, style);
         defer m.deinit(testing.allocator);
         // The first tri: base, base, foot; its normal lights all three alike.
-        const v = triAt(m, 0);
+        const v = m.triangle(0);
         const light = lightOf(style, v) * s.shade;
-        const ground = palette.scale(palette.ground(8 / style.max_height), sp.foot_light);
+        const ground = palette.scale(style.groundColor(8), sp.foot_light);
         try testing.expectEqual(palette.shade(ground, light), std.mem.readInt(u32, m.colors[0..4], .big));
         try testing.expectEqual(palette.shade(sp.stem, light), std.mem.readInt(u32, m.colors[8..12], .big));
         try testing.expectApproxEqAbs(s.center.y + sp.foot_at * s.underside, v[2].y, 1e-5);
-        try testing.expect(palette.luma(ground) > palette.luma(palette.ground(8 / style.max_height)));
+        try testing.expect(palette.luma(ground) > palette.luma(style.groundColor(8)));
         // The last tri is the top fan's: the toned cap colour.
         const last = m.vertexCount() - 1;
         const cap = palette.scale(sp.shape(.adult).colors.cap, 0.8);
-        const top_light = lightOf(style, triAt(m, last / 3)) * s.shade;
+        const top_light = lightOf(style, m.triangle(last / 3)) * s.shade;
         try testing.expectEqual(palette.shade(cap, top_light), std.mem.readInt(u32, m.colors[last * 4 ..][0..4], .big));
     }
-}
-
-fn triAt(m: PropMesh, t: usize) [3]Vec3 {
-    const p = m.positions[t * 9 ..][0..9];
-    return .{ .{ .x = p[0], .y = p[1], .z = p[2] }, .{ .x = p[3], .y = p[4], .z = p[5] }, .{ .x = p[6], .y = p[7], .z = p[8] } };
 }
 
 fn lightOf(style: ChunkMesh.Style, v: [3]Vec3) f32 {

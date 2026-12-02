@@ -77,7 +77,7 @@ pub fn luma(c: u32) f32 {
 
 /// `c` with its RGB scaled by `k` (0..1); alpha kept.
 pub fn shade(c: u32, k: f32) u32 {
-    return scale(c, std.math.clamp(k, 0, 1));
+    return scale(c, @min(k, 1));
 }
 
 /// `c` with its RGB scaled by `k` (0 or more), each channel stopping at
