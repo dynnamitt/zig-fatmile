@@ -84,7 +84,8 @@ world: *ecs.world_t,
 terrain: core.Terrain,
 /// The dug cells: every chunk is built from noise plus its edits.
 edits: core.Edits,
-/// The loaded chunks' shrooms the player walks round, set with their props.
+/// The loaded chunks' shrooms the player walks round and digs can't
+/// clear: a chunk has an entry exactly while its props are spawned.
 blockers: core.Blockers,
 /// Scratch for one chunk's edits, reused by every `load`.
 edit_buf: std.ArrayListUnmanaged(core.Edits.Edit) = .empty,
@@ -248,6 +249,7 @@ fn addProps(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     try core.stones.forChunk(.{}, chunk, &s.edits, s.gpa, &s.stone_buf);
     try core.shrooms.forChunk(.{}, chunk, &s.edits, &s.stone_buf, s.gpa, &s.shroom_buf);
     try s.blockers.set(chunk.coord, s.shroom_buf.items);
+    errdefer s.blockers.remove(chunk.coord);
     const parent = game.chunk.spawn(s.world);
     errdefer game.chunk.despawn(s.world, parent);
     game.chunk.spawnAll(s.world, parent, core.Stone, s.stone_buf.items);
@@ -274,6 +276,7 @@ fn farMeshes(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
 /// prop entities, leaving it none.
 fn takeProps(s: *TerrainStream, i: usize) ?ecs.entity_t {
     defer s.loaded.items(.props)[i] = null;
+    s.blockers.remove(s.loaded.items(.coord)[i]);
     for (std.enums.values(Kind)) |kind| {
         const p = &kind.pieces(s)[i];
         p.unload();
@@ -369,32 +372,11 @@ fn load(s: *TerrainStream, coord: core.Hex) !void {
     s.stale = true;
 }
 
-/// What a dig of `cell` would do (`core.dig`): `verdictAt`, and for a
-/// `can_dig` cell `.shroom` if a loaded shroom entity `core.dig.blocks` it.
+/// What a dig of `cell` would do (`core.dig.verdictAt`, over `blockers`).
 pub fn canDig(s: *const TerrainStream, cell: core.Hex) core.dig.Verdict {
-    const v = core.dig.verdictAt(&s.terrain, cell);
-    if (v != .can_dig) return v;
-    const blocked: Blocked = .{ .terrain = &s.terrain, .cell = cell };
     var buf: [3]core.Hex = undefined;
-    for (s.edits.chunksHolding(cell, &buf)) |c| {
-        // A holding chunk without its props yet would place them after the
-        // dig, skipping the dug parts, so a blocking shroom would never show.
-        const i = core.Hex.indexOf(s.loaded.items(.coord), c) orelse return .no_cell;
-        const parent = s.loaded.items(.props)[i] orelse return .no_cell;
-        if (game.chunk.any(s.world, parent, core.Shroom, blocked)) return .shroom;
-    }
-    return v;
+    return core.dig.verdictAt(&s.terrain, cell, &s.blockers, s.edits.chunksHolding(cell, &buf));
 }
-
-/// The shrooms that stop a dig of `cell` (`core.dig.blocks`).
-const Blocked = struct {
-    terrain: *const core.Terrain,
-    cell: core.Hex,
-
-    pub fn picks(b: Blocked, shroom: core.Shroom) bool {
-        return core.dig.blocks(b.terrain, b.cell, shroom);
-    }
-};
 
 /// Digs `cell` to the height `canDig` gives and rebuilds every loaded chunk
 /// whose layout holds it, 1 to 3 (apicult's consumer rule 3), each from

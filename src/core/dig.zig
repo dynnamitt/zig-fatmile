@@ -13,6 +13,7 @@
 //! the dig touches (`shroom`, `blocks`). Infants and stones never stop a
 //! dig; it clears them. Heights are the current ones, edits included.
 const std = @import("std");
+const Blockers = @import("Blockers.zig");
 const Edits = @import("Edits.zig");
 const Hex = @import("Hex.zig");
 const Shroom = @import("Shroom.zig");
@@ -28,9 +29,8 @@ pub const Verdict = union(enum) {
     can_dig: Dig,
     /// At or below its lowest neighbour, or at `world.min_height`.
     floor,
-    /// A youth, adult or ancient shroom stands on a part the dig touches.
-    /// `verdict` and `verdictAt` never give it: their caller checks the
-    /// shrooms (`blocks`) of a cell they find `can_dig`.
+    /// A youth, adult or ancient shroom stands on a part the dig touches
+    /// (`blocks`). Only `verdictAt` gives it.
     shroom,
     /// The cell or one of its neighbours isn't loaded.
     no_cell,
@@ -140,16 +140,29 @@ fn halfLength(e: [2]Vec3) f32 {
     return e[1].sub(e[0]).length() / 2;
 }
 
-/// `verdict` for loaded cell `cell` of `terrain`, from its own and its 6
-/// neighbours' face heights (`Terrain.faceRim`).
+/// The whole rule for loaded cell `cell` of `terrain`: `verdict` from its
+/// own and its 6 neighbours' face heights (`Terrain.faceRim`), and for a
+/// `can_dig` cell `shroom` if a shroom in a chunk holding it `blocks` it.
 /// @param terrain {*const Terrain} the loaded chunks, edits included.
 /// @param cell {Hex} the cell to dig.
-/// @returns {Verdict} `no_cell` if `cell` isn't loaded, else `verdict`.
-pub fn verdictAt(terrain: *const Terrain, cell: Hex) Verdict {
+/// @param blockers {*const Blockers} the chunks' placed shrooms.
+/// @param holding {[]const Hex} the chunks a dig of `cell` rebuilds
+///   (`Edits.chunksHolding`).
+/// @returns {Verdict} `no_cell` if `cell` isn't loaded or a holding chunk
+///   has no shrooms placed yet, else `shroom` or `verdict`.
+pub fn verdictAt(terrain: *const Terrain, cell: Hex, blockers: *const Blockers, holding: []const Hex) Verdict {
     const h = (terrain.faceRim(cell) orelse return .no_cell)[0].y;
     var n: [6]?f32 = undefined;
     for (cell.neighbors(), &n) |nb, *y| y.* = if (terrain.faceRim(nb)) |rim| rim[0].y else null;
-    return verdict(h, n);
+    const v = verdict(h, n);
+    if (v != .can_dig) return v;
+    for (holding) |c| {
+        // A chunk without its shrooms yet would place them after the dig,
+        // skipping the dug parts, so a blocking shroom would never show.
+        const list = blockers.by_chunk.get(c) orelse return .no_cell;
+        for (list) |s| if (blocks(terrain, cell, s)) return .shroom;
+    }
+    return v;
 }
 
 /// Whether `shroom` stops a dig of `cell`: it is a youth, adult or ancient,
@@ -233,7 +246,7 @@ test "verdictAt: the fixture's cells, by their own and their neighbours' heights
     defer terrain.deinit();
     var counts: std.EnumArray(std.meta.Tag(Verdict), usize) = .initFill(0);
     for (chunk.cells) |c| {
-        const v = verdictAt(&terrain, c.hex());
+        const v = verdictAt(&terrain, c.hex(), &no_blockers, &.{});
         counts.getPtr(v).* += 1;
         var n: [6]?f32 = undefined;
         for (c.hex().neighbors(), &n) |h, *y| y.* = if (chunk.cellIndex(h)) |i| chunk.cells[i].height else null;
@@ -244,7 +257,38 @@ test "verdictAt: the fixture's cells, by their own and their neighbours' heights
     try testing.expect(counts.get(.can_dig) > 0);
     try testing.expect(counts.get(.floor) > 0);
     try testing.expectEqual(0, counts.get(.shroom));
-    try testing.expectEqual(Verdict.no_cell, verdictAt(&terrain, .{ .q = 500, .r = 0 }));
+    try testing.expectEqual(Verdict.no_cell, verdictAt(&terrain, .{ .q = 500, .r = 0 }, &no_blockers, &.{}));
+}
+
+const no_blockers: Blockers = .init(testing.allocator);
+
+test "verdictAt: shroom where a placed big shroom blocks, no_cell while a holding chunk has none placed" {
+    const chunk = try Chunk.parse(test_data.chunk_bytes);
+    var terrain = try fixtureTerrain(chunk);
+    defer terrain.deinit();
+    var stone_list: std.ArrayListUnmanaged(Stone) = .empty;
+    defer stone_list.deinit(testing.allocator);
+    var list: std.ArrayListUnmanaged(Shroom) = .empty;
+    defer list.deinit(testing.allocator);
+    try stones.forChunk(.{}, chunk, test_data.NoEdits{}, testing.allocator, &stone_list);
+    try shrooms.forChunk(.{}, chunk, test_data.NoEdits{}, &stone_list, testing.allocator, &list);
+    var b: Blockers = .init(testing.allocator);
+    defer b.deinit();
+    const holding = &.{chunk.coord};
+    var blocked: usize = 0;
+    for (chunk.cells) |c| {
+        const plain = verdictAt(&terrain, c.hex(), &no_blockers, &.{});
+        if (plain != .can_dig) continue;
+        try testing.expectEqual(Verdict.no_cell, verdictAt(&terrain, c.hex(), &b, holding));
+        try b.set(chunk.coord, list.items);
+        defer b.remove(chunk.coord);
+        var any = false;
+        for (list.items) |s| any = any or blocks(&terrain, c.hex(), s);
+        const v = verdictAt(&terrain, c.hex(), &b, holding);
+        try testing.expectEqual(if (any) Verdict.shroom else plain, v);
+        blocked += @intFromBool(any);
+    }
+    try testing.expect(blocked > 0);
 }
 
 test "gaps: one per target, from the cell's facing edge to the neighbour's" {
