@@ -29,6 +29,9 @@ const web_simulate_infinite_loop = 1;
 const mouse_sensitivity = 0.0025; // rad per pixel
 const turn_rate = 2.2; // rad/s, arrows and right stick at full tilt
 const stick_deadzone = 0.15;
+/// Switches the mouse between look (cursor locked, the default) and a free
+/// pointer that the shovel follows, looking by dragging.
+const key_free_mouse: rl.KeyboardKey = .m;
 /// Gamepad button that digs, as F and right-click do.
 const pad_dig: rl.GamepadButton = .right_trigger_2;
 // Debug camera lift (E up, Q down, never below the eye): climb speed in m/s
@@ -53,7 +56,8 @@ var clock: core.FixedClock = .{};
 var auto_walk = false;
 /// The pointer held last frame, so only a drag turns the view.
 var drag: core.Drag = .{};
-/// Whether the shovel follows the mouse or sits at the centre.
+/// Whether the shovel follows the mouse or sits at the centre; whether the
+/// mouse looks or points.
 var aim: core.Aim = .{};
 var stats: core.FrameStats = .{};
 /// Debug: metres the camera floats above the player's eye. No upper limit.
@@ -68,8 +72,9 @@ pub fn main() !void {
     rl.setConfigFlags(.{ .window_resizable = true });
     rl.initWindow(width, height, "zig-fatmile");
     defer rl.closeWindow();
-    // The shovel is the pointer: at the mouse or the centre (`core.Aim`).
-    rl.hideCursor();
+    // Mouse look by default: the cursor is locked and the shovel sits at the
+    // centre (`core.Aim`). With a free mouse the shovel is the pointer.
+    rl.disableCursor();
 
     sky = try .load();
     defer sky.unload();
@@ -103,27 +108,19 @@ pub fn main() !void {
 
 fn frame() callconv(.c) void {
     const work_start = rl.getTime();
-    readInput(ecs.get_mut(world, player, game.player.Intent).?);
+    // The shovel follows the last input (`core.Aim`): after the mouse (free)
+    // it digs the cell under the mouse, else the cell the view looks at, from
+    // the screen centre.
+    const shovel_at = vec2(readInput(ecs.get_mut(world, player, game.player.Intent).?));
     // Fixed steps, never raylib's raw dt: one long frame would otherwise
     // apply a huge step, and dt=0 (first frame) makes flecs measure its own clock.
     for (0..clock.advance(rl.getFrameTime())) |_| _ = ecs.progress(world, core.FixedClock.step_dt);
     lift = @max(0, lift + axis(.e, .q) * (lift_base_rate + lift_gain * lift) * rl.getFrameTime());
     var view = game.player.view(world, player, clock.alpha());
     view.eye.y += lift;
-    // The shovel follows the last input (`core.Aim`): after the mouse it
-    // digs the cell under the mouse, after a touch or the gamepad the cell
-    // the view looks at, from the screen centre. Either way within reach of
-    // the camera (the debug lift can put every cell out of reach), and not
-    // through a shroom: a ray stopped by one aims at no cell.
-    const shovel_at = vec2(aim.update(.{
-        .screen = .{ @floatFromInt(rl.getScreenWidth()), @floatFromInt(rl.getScreenHeight()) },
-        .mouse = xy(rl.getMousePosition()),
-        .touched = rl.getTouchPointCount() > 0,
-        .touch_id = rl.getTouchPointId(0),
-        .dragging = drag.held != null,
-        .sticks = sticks(),
-        .pad_button = padPressed(),
-    }));
+    // The dig aims within reach of the camera (the debug lift can put every
+    // cell out of reach), and not through a shroom: a ray stopped by one aims
+    // at no cell.
     const ray = scene.viewThrough(view, shovel_at);
     const reach = stream.blockers.raycast(ray.eye, ray.dir, game.player.reach) orelse game.player.reach;
     const cell = stream.terrain.faceAlong(ray.eye, ray.dir, reach);
@@ -164,7 +161,7 @@ fn frame() callconv(.c) void {
     rl.gl.rlDrawRenderBatchActive();
     stats.add(rl.getFrameTime(), @floatCast(rl.getTime() - work_start));
     hud.drawStats(stats, stream.loaded.len, draws, auto_walk, lift);
-    hud.drawHint();
+    hud.drawHint(aim.free);
     shovel.draw(shovel_at, verdict);
 }
 
@@ -182,26 +179,52 @@ fn digPressed() bool {
         rl.isGamepadButtonPressed(0, pad_dig); // false with no gamepad
 }
 
-/// Mouse, touch, keyboard and gamepad 0 → the player's intent. Mouse and
-/// touch look by dragging (left button held, or a finger), with no pointer
-/// lock: raylib's web backend can't report lock state, and a lock the
-/// browser drops on Escape would leave the view spinning with a free mouse.
-/// Pressing alone never turns the view (`core.Drag`): on the web a touch is
-/// also a left press, with the mouse position jumped to the finger.
-fn readInput(intent: *game.player.Intent) void {
+/// Mouse, touch, keyboard and gamepad 0 → the player's intent, and the
+/// shovel's place on screen (`core.Aim`). Touch looks by dragging a finger.
+/// The mouse looks by moving, its cursor locked (the default), or, with a
+/// free mouse (M), by dragging with the left button. Pressing alone never
+/// turns the view (`core.Drag`): on the web a touch is also a left press,
+/// with the mouse position jumped to the finger, so that jump never counts
+/// as mouse look either (`Aim.mouse_own`).
+/// @returns {[2]f32} where the shovel's blade tip goes, px.
+fn readInput(intent: *game.player.Intent) [2]f32 {
     if (rl.isKeyPressed(.r)) auto_walk = !auto_walk;
 
     // Finger 0 by its id (a lifted first finger hands index 0 to the next);
-    // natively there are no touches. Else the mouse, while its left button
-    // is held.
+    // natively there are no touches. Else a free mouse, while its left
+    // button is held.
     const d = drag.update(if (rl.getTouchPointCount() > 0)
         .{ .by = .{ .touch = rl.getTouchPointId(0) }, .at = xy(rl.getTouchPosition(0)) }
-    else if (rl.isMouseButtonDown(.left))
+    else if (aim.free and rl.isMouseButtonDown(.left))
         .{ .by = .mouse, .at = xy(rl.getMousePosition()) }
     else
         null);
-    intent.look_delta[0] -= d[0] * mouse_sensitivity;
-    intent.look_delta[1] -= d[1] * mouse_sensitivity;
+    const shovel_at = aim.update(.{
+        .screen = .{ @floatFromInt(rl.getScreenWidth()), @floatFromInt(rl.getScreenHeight()) },
+        .mouse = xy(rl.getMousePosition()),
+        .touched = rl.getTouchPointCount() > 0,
+        .touch_id = rl.getTouchPointId(0),
+        .dragging = drag.held != null,
+        .sticks = sticks(),
+        .pad_button = padPressed(),
+    });
+    const m: [2]f32 = if (!aim.free and aim.mouse_own) xy(rl.getMouseDelta()) else .{ 0, 0 };
+    intent.look_delta[0] -= (d[0] + m[0]) * mouse_sensitivity;
+    intent.look_delta[1] -= (d[1] + m[1]) * mouse_sensitivity;
+
+    // After the delta is read: locking and releasing move the cursor.
+    if (rl.isKeyPressed(key_free_mouse)) {
+        aim.toggleFree();
+        if (aim.free) {
+            rl.enableCursor();
+            rl.hideCursor(); // the shovel is the pointer
+        } else rl.disableCursor();
+    } else if (!aim.free and aim.mouse_own and rl.isMouseButtonPressed(.left)) {
+        // The browser drops the lock on Escape (the mouse then turns the
+        // view unlocked); a click takes it back. Natively it is still held.
+        rl.disableCursor();
+        aim.last_mouse = null; // the cursor jumps to the centre
+    }
 
     var walk: [2]f32 = .{ axis(.d, .a), axis(.w, .s) };
     var turn: [2]f32 = .{ axis(.left, .right), axis(.up, .down) };
@@ -214,6 +237,7 @@ fn readInput(intent: *game.player.Intent) void {
     if (auto_walk) walk[1] += 1; // capped to full speed in core.motion
     intent.walk = walk;
     intent.look_rate = .{ turn[0] * turn_rate, turn[1] * turn_rate };
+    return shovel_at;
 }
 
 /// Gamepad 0's sticks (left x, y, right x, y), zero inside the deadzone or

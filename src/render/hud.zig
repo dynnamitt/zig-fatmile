@@ -24,9 +24,12 @@ pub fn drawStats(stats: core.FrameStats, chunks: usize, draws: usize, auto_walk:
     if (lift > 0) drawLine(std.fmt.bufPrintSentinel(&buf, "lift {d:.0} m", .{lift}, 0) catch "lift ?", 3 + @as(i32, @intFromBool(auto_walk)));
 }
 
-/// Bottom-left controls hint.
-pub fn drawHint() void {
-    const text = "drag: look  mouse: aim  WASD: walk  R: auto-walk  F/right-click/RT: dig";
+/// Bottom-left controls hint, for a `free` mouse or mouse look.
+pub fn drawHint(free: bool) void {
+    const text = if (free)
+        "drag: look  mouse: aim  M: mouse look  WASD: walk  R: auto-walk  F/right-click/RT: dig"
+    else
+        "mouse: look  M: free mouse  WASD: walk  R: auto-walk  F/right-click/RT: dig";
     rl.drawText(text, margin, rl.getScreenHeight() - margin - font_size, font_size, rl.getColor(core.palette.sand));
 }
 

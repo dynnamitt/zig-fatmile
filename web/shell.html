@@ -78,8 +78,8 @@
       if (buttons.contains(e.target)) e.stopImmediatePropagation();
     }, true);
     // Dig lowers the cell under the shovel. After a touch the shovel stays
-    // at the screen centre (drag the view to aim it); after the mouse it
-    // follows the mouse (core.Aim).
+    // at the screen centre (drag the view to aim it), as it does with mouse
+    // look; with a free mouse (M) it follows the mouse (core.Aim).
     var dig = document.getElementById("dig");
     dig.addEventListener("click", function () { pressKey("F"); });
     // The game says each frame whether a cell is diggable; the button
