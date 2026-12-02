@@ -129,6 +129,15 @@ pub fn raycast(t: *const Terrain, origin: Vec3, dir: Vec3, max_dist: f32) ?Vec3 
     return null;
 }
 
+/// The cell whose face a ray meets first, as `raycast` then `faceAt`: what
+/// the shovel digs, along the view.
+/// @returns {?Hex} the cell, or null if the ray meets no ground within
+///   `max_dist`, or meets a gap or junction first.
+pub fn faceAlong(t: *const Terrain, origin: Vec3, dir: Vec3, max_dist: f32) ?Hex {
+    const hit = t.raycast(origin, dir, max_dist) orelse return null;
+    return t.faceAt(hit.x, hit.z);
+}
+
 const Ray = struct {
     t: *const Terrain,
     origin: Vec3,
@@ -282,8 +291,9 @@ test "raycast: straight down lands on the face, within reach only" {
         const eye = above(t, c, 1.7);
         const hit = t.raycast(eye, down, 5).?;
         try testing.expectApproxEqAbs(c.height, hit.y, 1e-3);
-        try testing.expectEqual(c.hex(), t.faceAt(hit.x, hit.z).?);
+        try testing.expectEqual(c.hex(), t.faceAlong(eye, down, 5).?);
         try testing.expectEqual(null, t.raycast(eye, down, 1.5)); // short of the ground
+        try testing.expectEqual(null, t.faceAlong(eye, down, 1.5));
         try testing.expectEqual(null, t.raycast(eye, Vec3.up, 50)); // looking up
     }
 }

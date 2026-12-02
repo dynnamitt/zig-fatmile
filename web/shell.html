@@ -28,7 +28,8 @@
                       opacity: 0.85; touch-action: manipulation; pointer-events: auto; }
     #autowalk[aria-pressed="true"] { background: #2e7e7e; color: #c8a878; }
     /* Beside auto-walk; it pops in while a diggable cell is under the
-       shovel (the game's fatmile_can_dig) and is gone otherwise. */
+       shovel at the screen centre (the game's fatmile_can_dig) and is gone
+       otherwise. */
     #buttons #dig { transform: scale(0); opacity: 0; pointer-events: none;
                     transition: transform 120ms ease-out, opacity 120ms ease-out; }
     #buttons #dig.ready { transform: scale(1); opacity: 0.85; pointer-events: auto; }
@@ -68,8 +69,8 @@
       pressKey("R");
       this.setAttribute("aria-pressed", this.getAttribute("aria-pressed") !== "true");
     });
-    // A tap on a button doesn't move the game's pointer (raylib only reads
-    // the canvas), so dig lowers the cell the last tap or drag aimed at.
+    // Dig lowers the cell under the shovel, which stays at the screen
+    // centre: drag the view to aim it.
     var dig = document.getElementById("dig");
     dig.addEventListener("click", function () { pressKey("F"); });
     // The game says each frame whether a cell is diggable; the button
