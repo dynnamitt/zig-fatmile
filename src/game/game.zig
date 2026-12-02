@@ -29,7 +29,7 @@ test "register leaves a world that steps" {
             return 0;
         }
     };
-    var blockers: core.Blockers = .init(@import("std").testing.allocator, core.world.chunk_radius, core.world.hex_size);
+    var blockers: core.Blockers = .init(@import("std").testing.allocator);
     defer blockers.deinit();
     const around: player.Surroundings = .{ .ground = .of(Flat, &.{}), .blockers = &blockers };
     const world = ecs.init();

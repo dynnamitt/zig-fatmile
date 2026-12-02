@@ -1,14 +1,15 @@
 //! What the walker can't walk through: the shrooms, youth and older
-//! (infants are walked over, like stones). Each is two upright cylinders,
-//! its stem and its cap, kept per chunk. The stream sets a chunk's when its
-//! props are placed or a dig clears some, and removes them when it unloads.
-//! A shroom stands on its chunk's own cells, its cap over them, so a point's
-//! chunk and the 6 round it hold every blocker that can reach it.
+//! (infants are walked over, like stones), kept per chunk. The stream sets
+//! a chunk's when its props are placed or a dig clears some, and removes
+//! them when it unloads. `ground.walk` pushes each move out of them
+//! (`pushOut`). A shroom stands on its chunk's own cells, its cap over
+//! them, so a point's chunk and the 6 round it hold every one that can
+//! reach it.
 const std = @import("std");
 const Hex = @import("Hex.zig");
 const Shroom = @import("Shroom.zig");
 const ground = @import("ground.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const world = @import("world.zig");
 const Blockers = @This();
 
 /// Push-out passes per move, so a walker wedged between touching circles
@@ -29,30 +30,26 @@ pub const Blocker = struct {
         return y < b.hi and y + head > b.lo;
     }
 
-    /// The stem and the cap of `s`. Circles, not hexagons: the walker is a
-    /// point, and an exact hexagon would snag it on corners. The stem's
-    /// circle is its mean corner distance, the cap's its apothem.
+    /// The stem and the cap of `s`. Circles, not hexagons: an exact
+    /// hexagon would snag the walker on corners. The stem's circle is its
+    /// reach, the cap's its apothem.
     /// @param s {Shroom} a youth or older shroom.
     /// @returns {[2]Blocker} its stem, then its cap.
     pub fn ofShroom(s: Shroom) [2]Blocker {
-        var stem_r: f32 = 0;
-        for (s.stem) |c| stem_r += @sqrt(c.x * c.x + c.z * c.z) / 6;
         const under = s.undersideY();
         return .{
-            .{ .x = s.center.x, .z = s.center.z, .r = stem_r, .lo = s.center.y - s.sink, .hi = under },
+            .{ .x = s.center.x, .z = s.center.z, .r = s.stem_reach, .lo = s.center.y - s.sink, .hi = under },
             .{ .x = s.center.x, .z = s.center.z, .r = s.cap_reach * @cos(std.math.pi / 6.0), .lo = under, .hi = s.topY() },
         };
     }
 };
 
 allocator: std.mem.Allocator,
-chunk_radius: u32,
-hex_size: f32,
-/// Chunk coordinate → its blockers.
-by_chunk: std.AutoHashMapUnmanaged(Hex, []Blocker) = .empty,
+/// Chunk coordinate → its youth and older shrooms.
+by_chunk: std.AutoHashMapUnmanaged(Hex, []Shroom) = .empty,
 
-pub fn init(allocator: std.mem.Allocator, chunk_radius: u32, hex_size: f32) Blockers {
-    return .{ .allocator = allocator, .chunk_radius = chunk_radius, .hex_size = hex_size };
+pub fn init(allocator: std.mem.Allocator) Blockers {
+    return .{ .allocator = allocator };
 }
 
 pub fn deinit(b: *Blockers) void {
@@ -61,22 +58,20 @@ pub fn deinit(b: *Blockers) void {
     b.by_chunk.deinit(b.allocator);
 }
 
-/// Sets chunk `coord`'s blockers to those of `shrooms`, replacing any.
+/// Sets chunk `coord`'s blockers to `shrooms`, replacing any.
 /// @param coord {Hex} the chunk.
 /// @param shrooms {[]const Shroom} its shrooms; infants are skipped.
 pub fn set(b: *Blockers, coord: Hex, shrooms: []const Shroom) error{OutOfMemory}!void {
     var n: usize = 0;
     for (shrooms) |s| n += @intFromBool(s.age != .infant);
-    const list = try b.allocator.alloc(Blocker, 2 * n);
+    const list = try b.allocator.alloc(Shroom, n);
     errdefer b.allocator.free(list);
     var i: usize = 0;
     for (shrooms) |s| if (s.age != .infant) {
-        list[i..][0..2].* = Blocker.ofShroom(s);
-        i += 2;
+        list[i] = s;
+        i += 1;
     };
-    try b.by_chunk.ensureUnusedCapacity(b.allocator, 1);
-    b.remove(coord);
-    b.by_chunk.putAssumeCapacity(coord, list);
+    if (try b.by_chunk.fetchPut(b.allocator, coord, list)) |old| b.allocator.free(old.value);
 }
 
 /// Drops chunk `coord`'s blockers, if it has any.
@@ -85,49 +80,40 @@ pub fn remove(b: *Blockers, coord: Hex) void {
     b.allocator.free(kv.value);
 }
 
-/// Moves `pos` by `dx`, `dz` under the ground rule (`ground.walk`), then
-/// pushes it out of every blocker its height meets, grown by its body,
-/// along the circle's normal, so a walk into a shroom slides round it. A push the ground
-/// refuses (no ground, or too steep from `pos`) leaves the walker at `pos`.
-/// @param g {ground.Ground} the ground walked on.
-/// @param pos {Vec3} the feet, on the ground, outside every blocker.
-/// @param dx {f32} the move along x, m.
-/// @param dz {f32} the move along z, m.
-/// @param max_climb {f32} the steepest climb, rise over run.
+/// World point `x`, `z` pushed out of every blocker a walker with feet at
+/// `feet` and its head `head` above them meets, each grown by
+/// `ground.body_radius`, along the circle's normal.
+/// @param x {f32} the point's x.
+/// @param z {f32} the point's z.
+/// @param feet {f32} the walker's feet, world y.
 /// @param head {f32} the head's height above the feet, m.
-/// @param body {f32} the body's radius round the feet, m.
-/// @returns {Vec3} the feet after the move, on the ground.
-pub fn walk(b: *const Blockers, g: ground.Ground, pos: Vec3, dx: f32, dz: f32, max_climb: f32, head: f32, body: f32) Vec3 {
-    const moved = ground.walk(g, pos, dx, dz, max_climb);
-    var x = moved.x;
-    var z = moved.z;
-    const home = Hex.fromWorld(pos.x, pos.z, b.hex_size).toLowerRes(b.chunk_radius);
-    const chunks = [_]Hex{home} ++ home.neighbors();
-    for (0..passes) |_| for (chunks) |c| for (b.by_chunk.get(c) orelse &.{}) |bl| {
-        if (!bl.spans(pos.y, head)) continue;
-        const ox = x - bl.x;
-        const oz = z - bl.z;
-        const d = @sqrt(ox * ox + oz * oz);
-        const r = bl.r + body;
-        if (d >= r) continue;
-        // Dead centre has no normal: push back towards where it came from.
-        const n: [2]f32 = if (d > 1e-6) .{ ox / d, oz / d } else unit(pos.x - bl.x, pos.z - bl.z);
-        x = bl.x + n[0] * r;
-        z = bl.z + n[1] * r;
-    };
-    if (x == moved.x and z == moved.z) return moved;
-    const y = g.heightAt(x, z) orelse return pos;
-    const run = @sqrt((x - pos.x) * (x - pos.x) + (z - pos.z) * (z - pos.z));
-    return if (ground.stepAllowed(pos.y, y, run, max_climb)) .{ .x = x, .y = y, .z = z } else pos;
-}
-
-fn unit(x: f32, z: f32) [2]f32 {
-    const d = @sqrt(x * x + z * z);
-    return if (d > 1e-6) .{ x / d, z / d } else .{ 1, 0 };
+/// @returns {[2]f32} the point's x and z, outside them.
+pub fn pushOut(b: *const Blockers, x: f32, z: f32, feet: f32, head: f32) [2]f32 {
+    const home = Hex.fromWorld(x, z, world.hex_size).toLowerRes(world.chunk_radius);
+    var lists: [7][]const Shroom = undefined;
+    for (&lists, [_]Hex{home} ++ home.neighbors()) |*l, c| l.* = b.by_chunk.get(c) orelse &.{};
+    var p: [2]f32 = .{ x, z };
+    for (0..passes) |_| {
+        var pushed = false;
+        for (lists) |list| for (list) |s| for (Blocker.ofShroom(s)) |bl| {
+            if (!bl.spans(feet, head)) continue;
+            const r = bl.r + ground.body_radius;
+            const ox = p[0] - bl.x;
+            const oz = p[1] - bl.z;
+            const d = std.math.hypot(ox, oz);
+            if (d >= r) continue;
+            // Dead centre has no normal: any way out will do.
+            const n: [2]f32 = if (d > 1e-6) .{ ox / d, oz / d } else .{ 1, 0 };
+            p = .{ bl.x + n[0] * r, bl.z + n[1] * r };
+            pushed = true;
+        };
+        if (!pushed) break;
+    }
+    return p;
 }
 
 const testing = std.testing;
-const world = @import("world.zig");
+const Vec3 = @import("vec.zig").Vec3;
 
 const Flat = struct {
     pub fn heightAt(_: *const Flat, _: f32, _: f32) ?f32 {
@@ -136,36 +122,27 @@ const Flat = struct {
 };
 const flat: ground.Ground = .of(Flat, &.{});
 
-/// A shroom at `x`, `z` on level ground with a regular stem of reach `stem`.
-fn testShroom(age: @import("Species.zig").Age, x: f32, z: f32, stem: f32, cap: f32, underside: f32, top: f32) Shroom {
-    var outline: [6]Vec3 = undefined;
-    for (&outline, 0..) |*c, i| {
-        const a = std.math.pi / 3.0 * @as(f32, @floatFromInt(i));
-        c.* = .{ .x = stem * @cos(a), .y = 0, .z = -stem * @sin(a) };
-    }
-    return .{ .species = .steinsopp, .age = age, .cell = .zero, .part = 0, .center = .{ .x = x, .y = 0, .z = z }, .stem = outline, .stem_reach = stem, .cap_reach = cap, .cap_turn = 0, .underside = underside, .top = top, .sink = 0, .shade = 1, .tone = 1 };
-}
-
 fn testBlockers(shrooms: []const Shroom) !Blockers {
-    var b: Blockers = .init(testing.allocator, world.chunk_radius, world.hex_size);
+    var b: Blockers = .init(testing.allocator);
     errdefer b.deinit();
     try b.set(.zero, shrooms);
     return b;
 }
 
-/// Walks `steps` steps of `d` from `from` with head `head` and the player's body.
+/// Walks `steps` steps of `d` from `from` with head `head`.
 fn walkFrom(b: *const Blockers, from: Vec3, d: [2]f32, steps: usize, head: f32) Vec3 {
     var p = from;
-    for (0..steps) |_| p = b.walk(flat, p, d[0], d[1], 1, head, ground.body_radius);
+    for (0..steps) |_| p = ground.walk(flat, p, d[0], d[1], 1, b, head);
     return p;
 }
 
 const step = 0.075; // 4.5 m/s at 1/60 s
+const apothem = @sqrt(3.0) / 2.0;
 
-test "ofShroom: stem by mean corner distance, cap by apothem, each over its own heights" {
-    const bl = Blocker.ofShroom(testShroom(.adult, 1, 2, 0.4, 1.2, 1.2, 1.6));
+test "ofShroom: stem by reach, cap by apothem, each over its own heights" {
+    const bl = Blocker.ofShroom(Shroom.forTest(.adult, 1, 2, 0.4, 1.2, 1.2, 1.6));
     try testing.expectApproxEqAbs(0.4, bl[0].r, 1e-5);
-    try testing.expectApproxEqAbs(1.2 * @sqrt(3.0) / 2.0, bl[1].r, 1e-5);
+    try testing.expectApproxEqAbs(1.2 * apothem, bl[1].r, 1e-5);
     try testing.expect(bl[0].spans(0, ground.head_height));
     try testing.expect(bl[1].spans(0, ground.head_height)); // head 1.85 > underside 1.2
     try testing.expect(!bl[1].spans(0, ground.crouch_head_height));
@@ -173,9 +150,9 @@ test "ofShroom: stem by mean corner distance, cap by apothem, each over its own 
 }
 
 test "set skips infants and replaces a chunk's blockers" {
-    var b = try testBlockers(&.{ testShroom(.infant, 0, 0, 0.05, 0.06, 0.1, 0.15), testShroom(.youth, 0, 0, 0.2, 0.3, 0.4, 0.6) });
+    var b = try testBlockers(&.{ Shroom.forTest(.infant, 0, 0, 0.05, 0.06, 0.1, 0.15), Shroom.forTest(.youth, 0, 0, 0.2, 0.3, 0.4, 0.6) });
     defer b.deinit();
-    try testing.expectEqual(2, b.by_chunk.get(.zero).?.len);
+    try testing.expectEqual(1, b.by_chunk.get(.zero).?.len);
     try b.set(.zero, &.{});
     try testing.expectEqual(0, b.by_chunk.get(.zero).?.len);
     b.remove(.zero);
@@ -183,40 +160,47 @@ test "set skips infants and replaces a chunk's blockers" {
 }
 
 test "walking into a youth stops the body at its cap" {
-    var b = try testBlockers(&.{testShroom(.youth, 0, 0, 0.2, 0.4, 0.5, 0.8)});
+    var b = try testBlockers(&.{Shroom.forTest(.youth, 0, 0, 0.2, 0.4, 0.5, 0.8)});
     defer b.deinit();
     const p = walkFrom(&b, .{ .x = -3, .y = 0, .z = 0 }, .{ step, 0 }, 100, ground.head_height);
-    try testing.expectApproxEqAbs(-0.4 * @sqrt(3.0) / 2.0 - ground.body_radius, p.x, 1e-4);
+    try testing.expectApproxEqAbs(-0.4 * apothem - ground.body_radius, p.x, 1e-4);
 }
 
 test "walking diagonally into a stem slides round it" {
-    var b = try testBlockers(&.{testShroom(.ancient, 0, 0, 1, 4, 3, 4.5)});
+    var b = try testBlockers(&.{Shroom.forTest(.ancient, 0, 0, 1, 4, 3, 4.5)});
     defer b.deinit();
     // Aimed just off centre: pushed out sideways, it gets round and past.
-    const p = walkFrom(&b, .{ .x = -3, .y = 0, .z = 0.1 }, .{ step, 0 }, 120, ground.head_height);
-    try testing.expect(p.x > 3);
-    for (0..120) |i| {
-        const q = walkFrom(&b, .{ .x = -3, .y = 0, .z = 0.1 }, .{ step, 0 }, i, ground.head_height);
-        try testing.expect(@sqrt(q.x * q.x + q.z * q.z) >= 1 + ground.body_radius - 1e-4);
+    var p: Vec3 = .{ .x = -3, .y = 0, .z = 0.1 };
+    for (0..120) |_| {
+        p = ground.walk(flat, p, step, 0, 1, &b, ground.head_height);
+        try testing.expect(std.math.hypot(p.x, p.z) >= 1 + ground.body_radius - 1e-4);
     }
+    try testing.expect(p.x > 3);
 }
 
 test "under an ancient's cap only the stem blocks; an adult's cap blocks a standing head, not a crouch" {
-    var b = try testBlockers(&.{ testShroom(.ancient, 0, 0, 1, 4, 3, 4.5), testShroom(.adult, 0, 20, 0.5, 1.2, 1.2, 1.6) });
+    var b = try testBlockers(&.{ Shroom.forTest(.ancient, 0, 0, 1, 4, 3, 4.5), Shroom.forTest(.adult, 0, 20, 0.5, 1.2, 1.2, 1.6) });
     defer b.deinit();
     const under = walkFrom(&b, .{ .x = -6, .y = 0, .z = 0 }, .{ step, 0 }, 40, ground.head_height);
     try testing.expectApproxEqAbs(-3, under.x, 1e-4); // 3 m under the cap, not stopped
     const standing = walkFrom(&b, .{ .x = -3, .y = 0, .z = 20 }, .{ step, 0 }, 40, ground.head_height);
-    try testing.expectApproxEqAbs(-1.2 * @sqrt(3.0) / 2.0 - ground.body_radius, standing.x, 1e-4);
+    try testing.expectApproxEqAbs(-1.2 * apothem - ground.body_radius, standing.x, 1e-4);
     const crouched = walkFrom(&b, .{ .x = -3, .y = 0, .z = 20 }, .{ step, 0 }, 40, ground.crouch_head_height);
     try testing.expectApproxEqAbs(-0.5 - ground.body_radius, crouched.x, 1e-4); // on to the stem
 }
 
 test "a neighbour chunk's blockers count" {
-    var b: Blockers = .init(testing.allocator, world.chunk_radius, world.hex_size);
+    var b: Blockers = .init(testing.allocator);
     defer b.deinit();
     const home = Hex.fromWorld(0, 0, world.hex_size).toLowerRes(world.chunk_radius);
-    try b.set(home.neighbors()[0], &.{testShroom(.youth, 1, 0, 0.2, 0.4, 0.5, 0.8)});
+    try b.set(home.neighbors()[0], &.{Shroom.forTest(.youth, 1, 0, 0.2, 0.4, 0.5, 0.8)});
     const p = walkFrom(&b, .{ .x = 0, .y = 0, .z = 0 }, .{ step, 0 }, 20, ground.head_height);
     try testing.expect(p.x < 1);
+}
+
+test "a shroom that appears round the walker pushes it out without a move" {
+    var b = try testBlockers(&.{Shroom.forTest(.youth, 0, 0, 0.2, 0.4, 0.5, 0.8)});
+    defer b.deinit();
+    const p = ground.walk(flat, .{ .x = 0.1, .y = 0, .z = 0 }, 0, 0, 1, &b, ground.head_height);
+    try testing.expectApproxEqAbs(0.4 * apothem + ground.body_radius, p.x, 1e-4);
 }

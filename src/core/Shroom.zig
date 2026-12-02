@@ -67,6 +67,15 @@ pub fn reach(s: Shroom) f32 {
     return @max(s.stem_reach, s.cap_reach);
 }
 
+/// A shroom on level ground at `x`, `z`, its stem a regular hexagon of
+/// reach `stem`: for tests elsewhere that need one shroom of a given shape.
+pub fn forTest(age: Species.Age, x: f32, z: f32, stem: f32, cap: f32, underside: f32, top: f32) Shroom {
+    var s: Shroom = .{ .species = .steinsopp, .age = age, .cell = .zero, .part = 0, .center = .{ .x = x, .y = 0, .z = z }, .stem = undefined, .stem_reach = stem, .cap_reach = stem, .cap_turn = 0, .underside = underside, .top = top, .sink = 0, .shade = 1, .tone = 1 };
+    s.stem = s.capCorners();
+    s.cap_reach = cap;
+    return s;
+}
+
 const testing = std.testing;
 
 test "the cap: a regular hexagon, counter-clockwise from above" {

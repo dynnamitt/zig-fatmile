@@ -76,20 +76,37 @@ pub fn stepAllowed(from_y: f32, to_y: f32, run: f32, max_climb: f32) bool {
 }
 
 /// Moves `pos` (standing on the ground) by `dx`, `dz` and puts it on the
-/// ground there. A refused step tries each axis alone, so the walker slides
-/// along a cliff instead of sticking to it; if both are refused it stays.
-pub fn walk(g: Ground, pos: Vec3, dx: f32, dz: f32, max_climb: f32) Vec3 {
+/// ground there. Each move tried is first pushed out of what blocks the
+/// walker (`blockers.pushOut`), so it slides round a shroom. A refused step
+/// tries each axis alone, so the walker slides along a cliff instead of
+/// sticking to it; if both are refused it stays.
+/// @param g {Ground} the ground walked on.
+/// @param pos {Vec3} the feet, on the ground.
+/// @param dx {f32} the move along x, m.
+/// @param dz {f32} the move along z, m.
+/// @param max_climb {f32} the steepest climb, rise over run.
+/// @param blockers {anytype} has `pushOut(x, z, feet, head) [2]f32`:
+///   `Blockers`, or `no_blockers`.
+/// @param head {f32} the head's height above the feet, m.
+/// @returns {Vec3} the feet after the move, on the ground.
+pub fn walk(g: Ground, pos: Vec3, dx: f32, dz: f32, max_climb: f32, blockers: anytype, head: f32) Vec3 {
     const tries = [_][2]f32{ .{ dx, dz }, .{ dx, 0 }, .{ 0, dz } };
     for (tries) |d| {
-        const run = @sqrt(d[0] * d[0] + d[1] * d[1]);
+        const p = blockers.pushOut(pos.x + d[0], pos.z + d[1], pos.y, head);
+        const run = std.math.hypot(p[0] - pos.x, p[1] - pos.z);
         if (run == 0) continue;
-        const x = pos.x + d[0];
-        const z = pos.z + d[1];
-        const y = g.heightAt(x, z) orelse continue;
-        if (stepAllowed(pos.y, y, run, max_climb)) return .{ .x = x, .y = y, .z = z };
+        const y = g.heightAt(p[0], p[1]) orelse continue;
+        if (stepAllowed(pos.y, y, run, max_climb)) return .{ .x = p[0], .y = y, .z = p[1] };
     }
     return pos;
 }
+
+/// Nothing to walk round: `walk`'s `blockers` where nothing blocks.
+pub const no_blockers = struct {
+    pub fn pushOut(_: @This(), x: f32, z: f32, _: f32, _: f32) [2]f32 {
+        return .{ x, z };
+    }
+}{};
 
 const testing = std.testing;
 
@@ -137,7 +154,7 @@ test "stepAllowed: capped uphill, any downhill" {
 
 test "walk climbs a gentle ramp and stands on it" {
     const r: Ramp = .{ .ramp = 0.5 };
-    const p = walk(r.ground(), .{ .x = 0.25, .y = 0.125, .z = 0 }, 0.1, 0, 1);
+    const p = walk(r.ground(), .{ .x = 0.25, .y = 0.125, .z = 0 }, 0.1, 0, 1, no_blockers, head_height);
     try testing.expectApproxEqAbs(0.35, p.x, 1e-6);
     try testing.expectApproxEqAbs(0.175, p.y, 1e-6);
 }
@@ -145,19 +162,19 @@ test "walk climbs a gentle ramp and stands on it" {
 test "walk refuses a steep ramp but slides along it, and down it" {
     const r: Ramp = .{ .ramp = 3 };
     const start: Vec3 = .{ .x = 0, .y = 0, .z = 0 };
-    try testing.expectEqual(start, walk(r.ground(), start, 0.1, 0, 1));
+    try testing.expectEqual(start, walk(r.ground(), start, 0.1, 0, 1, no_blockers, head_height));
     // Diagonal into the cliff: the x part is refused, the z part is kept.
-    const slid = walk(r.ground(), start, 0.1, 0.1, 1);
+    const slid = walk(r.ground(), start, 0.1, 0.1, 1, no_blockers, head_height);
     try testing.expectEqual(Vec3{ .x = 0, .y = 0, .z = 0.1 }, slid);
     // From the top, stepping down the same slope is allowed.
     const top: Vec3 = .{ .x = 1, .y = 3, .z = 0 };
-    const down = walk(r.ground(), top, -0.1, 0, 1);
+    const down = walk(r.ground(), top, -0.1, 0, 1, no_blockers, head_height);
     try testing.expectApproxEqAbs(2.7, down.y, 1e-5);
 }
 
 test "walk never leaves the ground" {
     const r: Ramp = .{ .ramp = 0 };
     const edge: Vec3 = .{ .x = 0, .y = 0, .z = 10 };
-    try testing.expectEqual(edge, walk(r.ground(), edge, 0, 0.1, 1));
-    try testing.expectEqual(edge, walk(r.ground(), edge, 0, 0, 1)); // no move
+    try testing.expectEqual(edge, walk(r.ground(), edge, 0, 0.1, 1, no_blockers, head_height));
+    try testing.expectEqual(edge, walk(r.ground(), edge, 0, 0, 1, no_blockers, head_height)); // no move
 }

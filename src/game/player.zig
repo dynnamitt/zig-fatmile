@@ -113,13 +113,13 @@ fn steer(it: *ecs.iter_t, intents: []Intent, looks: []Look, vels: []Velocity) vo
 }
 
 /// Moves along the velocity under the ground rule, round the shrooms
-/// (`core.Blockers.walk`, standing head, `body_radius`), and smooths the eye.
+/// (`core.ground.walk` with `core.Blockers`, standing head), and smooths the eye.
 fn walk(it: *ecs.iter_t, positions: []Position, prevs: []Previous, eyes: []Eye, vels: []const Velocity) void {
     const around: *const Surroundings = @ptrCast(@alignCast(it.ctx.?));
     const dt = it.delta_time;
     for (positions, prevs, eyes, vels) |*pos, *prev, *eye, vel| {
         prev.* = .{ .at = pos.at, .eye_y = eye.y };
-        pos.at = around.blockers.walk(around.ground, pos.at, vel.x * dt, vel.z * dt, max_climb, core.ground.head_height, core.ground.body_radius);
+        pos.at = core.ground.walk(around.ground, pos.at, vel.x * dt, vel.z * dt, max_climb, around.blockers, core.ground.head_height);
         eye.y = motion.approach(eye.y, pos.at.y + eye_height, eye_rate, dt);
     }
 }
@@ -137,7 +137,7 @@ const Step = struct {
     }
 };
 
-const no_blockers: core.Blockers = .init(testing.allocator, core.world.chunk_radius, core.world.hex_size);
+const no_blockers: core.Blockers = .init(testing.allocator);
 
 fn testWorld(around: *const Surroundings) *ecs.world_t {
     const world = ecs.init();
@@ -253,9 +253,9 @@ test "view shows look input that no step has applied yet" {
 
 test "walk stops at a youth's cap" {
     const s: Step = .{ .step = 0 };
-    var blockers: core.Blockers = .init(testing.allocator, core.world.chunk_radius, core.world.hex_size);
+    var blockers: core.Blockers = .init(testing.allocator);
     defer blockers.deinit();
-    const youth: core.Shroom = .{ .species = .steinsopp, .age = .youth, .cell = .zero, .part = 0, .center = .{ .x = -8, .y = 0, .z = 0 }, .stem = @splat(.{ .x = 0.2, .y = 0, .z = 0 }), .stem_reach = 0.2, .cap_reach = 0.4, .cap_turn = 0, .underside = 0.5, .top = 0.8, .sink = 0, .shade = 1, .tone = 1 };
+    const youth: core.Shroom = .forTest(.youth, -8, 0, 0.2, 0.4, 0.5, 0.8);
     try blockers.set(core.Hex.fromWorld(-8, 0, core.world.hex_size).toLowerRes(core.world.chunk_radius), &.{youth});
     const g: Surroundings = .{ .ground = .of(Step, &s), .blockers = &blockers };
     const world = testWorld(&g);

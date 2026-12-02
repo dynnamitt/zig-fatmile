@@ -114,7 +114,7 @@ pub fn init(gpa: std.mem.Allocator, world: *ecs.world_t) !TerrainStream {
         .world = world,
         .terrain = .init(gpa, core.world.chunk_radius, core.world.hex_size),
         .edits = .init(gpa, core.world.chunk_radius),
-        .blockers = .init(gpa, core.world.chunk_radius, core.world.hex_size),
+        .blockers = .init(gpa),
         .material = material,
         .prop_material = try .load(),
     };
