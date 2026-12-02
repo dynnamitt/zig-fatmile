@@ -79,7 +79,7 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | seams | `Chunk.SeamKey.drawn` | ≤ 118 tris a chunk | todo: measure the drawn share |
 | loaded range | `streaming.chunk_range` | load 2, keep 3 | 19 to 37 chunks of everything above |
 | fog | `sky.fog_start`, `fog_end` | 40 m, 110 m | culls whole chunks past `fog_end` |
-| aligned glow | `render/terrain.zig`: `aligned_bright` (0.25), `aligned_pulse` (0.15), `aligned_rate` (1 Hz) | 0 tris | 4 B a vertex (`ChunkMesh.aligned`), a multiply and mix a fragment |
+| aligned glow | `render/terrain.zig`: `aligned_bright` (0.25), `aligned_pulse` (0.15), `aligned_rate` (1 Hz) | 0 tris | 0 B a vertex (the colour's alpha byte, `ChunkMesh.colors`), a multiply and mix a fragment |
 | line width | `render/terrain.zig`: `line_width`, `min_line_px` | 0.05 m, 1 px | 0 tris; fragment work is the same |
 | line alpha | `render/terrain.zig`: `line_alpha` | 0.36 | one more `mix` a fragment |
 
@@ -93,6 +93,13 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | trees | — | not built yet (#1) | — | todo |
 
 ## Log
+
+### 2026-12-02: aligned flag in the colour's alpha byte (#40)
+
+- The aligned flag rides in the terrain colour's alpha byte (0x00 aligned, 0xFF plain),
+  no longer in raylib's bone-index attribute: 36 → 32 B a vertex, one VBO less per
+  terrain mesh, about 21 KB a chunk, about 0.8 MB over 37 kept chunks. Estimated, from
+  the #38 counts. No change in tris or draw calls.
 
 ### 2026-12-02: stones overhang, small props culled by size, softer lines
 
@@ -118,7 +125,7 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 ### 2026-12-02: aligned quads and junctions glow (#38)
 
 - No change in tris or draw calls.
-- `ChunkMesh.aligned` goes up as raylib's bone-index attribute: 4 bytes a vertex (one
+- (Moved into the colour's alpha byte by #40: 0 B a vertex.) `ChunkMesh.aligned` goes up as raylib's bone-index attribute: 4 bytes a vertex (one
   used; raylib uploads no 1-byte attribute). Own mesh: 5,334 vertices, about 21 KB a chunk,
   about 0.8 MB over 37 kept chunks; seams add at most 354 vertices. Estimated.
 - Fragments: one more varying, a `mix` and a multiply on every terrain fragment (no

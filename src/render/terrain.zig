@@ -4,7 +4,7 @@
 //! along all four edges of every gap quad, inside it, from the per-vertex
 //! edge distances in `core.ChunkMesh.rims` and `.bridges`: on the surface,
 //! so they can't float above the ground, and the faces stay clean. Aligned
-//! gap quads and junctions (`core.ChunkMesh.aligned`) glow brighter and
+//! gap quads and junctions (the colour's alpha byte, `core.ChunkMesh.colors`) glow brighter and
 //! pulse. Lines are blended over the ground by `line_alpha`. Then it fades
 //! everything into the horizon haze by distance (`core.sky.fog`).
 const std = @import("std");
@@ -36,7 +36,6 @@ const vs_body =
     \\IN vec2 vertexTexCoord;
     \\IN vec2 vertexTexCoord2;
     \\IN vec4 vertexColor;
-    \\IN float vertexBoneIndices; // core.ChunkMesh.aligned
     \\uniform mat4 mvp;
     \\uniform vec3 viewPos;
     \\uniform float fogStart;
@@ -46,10 +45,8 @@ const vs_body =
     \\OUT vec2 bridges;
     \\OUT float height;
     \\OUT float fog;
-    \\OUT float aligned;
     \\void main() {
     \\    color = vertexColor;
-    \\    aligned = vertexBoneIndices;
     \\    rims = vertexTexCoord;
     \\    bridges = vertexTexCoord2;
     \\    height = vertexPosition.y;
@@ -65,7 +62,6 @@ const fs_body =
     \\IN vec2 bridges;
     \\IN float height;
     \\IN float fog;
-    \\IN float aligned;
     \\uniform vec4 fogColor;
     \\uniform float alignedGlow;
     \\uniform float lineWidth;
@@ -81,7 +77,8 @@ const fs_body =
     \\    float width = max(lineWidth, px * minLinePx);
     \\    float up = smoothstep(lineBlendFrom, lineBlendTo, height);
     \\    vec4 line = mix(lineColor, lineColorHigh, up);
-    \\    vec3 base = color.rgb * mix(1.0, alignedGlow, aligned);
+    \\    // Alpha is the aligned flag (core.ChunkMesh.colors): 0 aligned, 1 plain.
+    \\    vec3 base = color.rgb * mix(alignedGlow, 1.0, color.a);
     \\    // Over the unglowing colour, so the lines over aligned tris stay.
     \\    vec3 over = mix(color.rgb, line.rgb, lineAlpha);
     \\    vec3 lit = mix(over, base, smoothstep(width - px, width, d));
@@ -99,13 +96,11 @@ pub fn upload(m: core.ChunkMesh) rl.Mesh {
     mesh.colors = m.colors.ptr;
     mesh.texcoords = m.rims.ptr;
     mesh.texcoords2 = m.bridges.ptr;
-    mesh.boneIndices = m.aligned.ptr; // boneCount stays 0: no skinning
     rl.uploadMesh(&mesh, false);
     mesh.vertices = null;
     mesh.colors = null;
     mesh.texcoords = null;
     mesh.texcoords2 = null;
-    mesh.boneIndices = null;
     return mesh;
 }
 
