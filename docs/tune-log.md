@@ -80,7 +80,8 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | loaded range | `streaming.chunk_range` | load 2, keep 3 | 19 to 37 chunks of everything above |
 | fog | `sky.fog_start`, `fog_end` | 40 m, 110 m | culls whole chunks past `fog_end` |
 | aligned glow | `render/terrain.zig`: `aligned_bright` (0.25), `aligned_pulse` (0.15), `aligned_rate` (1 Hz) | 0 tris | 4 B a vertex (`ChunkMesh.aligned`), a multiply and mix a fragment |
-| line alpha | `render/terrain.zig`: `line_alpha` | 0.6 | one more `mix` a fragment |
+| line width | `render/terrain.zig`: `line_width`, `min_line_px` | 0.05 m, 1 px | 0 tris; fragment work is the same |
+| line alpha | `render/terrain.zig`: `line_alpha` | 0.36 | one more `mix` a fragment |
 
 ## Others
 
@@ -105,7 +106,8 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
   culled props are clipped whole, as `showRange` does. 46 of the fixture's 1,105 stones
   reach the fog; weighted by the screen area each covers out to its cutoff, about 20% of
   the stones' far fragments remain, and 31% of the infants' within 40 m. Estimated.
-- Terrain: lines mix over the ground by `line_alpha` (0.6): one more `mix` a fragment.
+- Terrain: lines mix over the ground by `line_alpha` (0.36): one more `mix` a fragment.
+  Thinner too: `line_width` 0.08 → 0.05 m, no change in cost.
 - Stone colours lean to the ground's at their height (`stone_mesh.ground_blend`): colour only.
 
 ### 2026-12-02: aligned quads and junctions glow (#38)

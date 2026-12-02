@@ -5,8 +5,8 @@
 //! edge distances in `core.ChunkMesh.rims` and `.bridges`: on the surface,
 //! so they can't float above the ground, and the faces stay clean. Aligned
 //! gap quads and junctions (`core.ChunkMesh.aligned`) glow brighter and
-//! pulse. Lines are blended over the ground by `line_alpha`. Then it fades everything into the horizon haze by distance
-//! (`core.sky.fog`).
+//! pulse. Lines are blended over the ground by `line_alpha`. Then it fades
+//! everything into the horizon haze by distance (`core.sky.fog`).
 const std = @import("std");
 const rl = @import("raylib");
 const core = @import("core");
@@ -15,7 +15,7 @@ const glsl = @import("glsl.zig");
 /// Line width in metres, measured into the gap quad from its edges. Far away
 /// the shader widens it to `min_line_px` pixels, so distant lines don't break
 /// up; its edge is blended over one pixel.
-const line_width: f32 = 0.08;
+const line_width: f32 = 0.05;
 const min_line_px: f32 = 1.0;
 /// Line colour by height: `palette.line` in the valleys, blending to
 /// `palette.line_high` on the ridges. The blend runs over the band of heights
@@ -24,7 +24,7 @@ const line_blend_from: f32 = 0.2;
 const line_blend_to: f32 = 0.8;
 /// How much a line covers the ground under it: 1 paints it solid, less lets
 /// the ground's colour show through.
-const line_alpha: f32 = 0.6;
+const line_alpha: f32 = 0.36;
 /// Aligned tris' colour × `1 + aligned_bright + aligned_pulse * sin(tau *
 /// aligned_rate * t)`, `aligned_rate` in Hz; the lines over them stay.
 const aligned_bright: f32 = 0.25;
