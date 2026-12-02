@@ -1,0 +1,173 @@
+//! Where the shovel aims: it follows the last input used. The mouse moving
+//! frees the shovel to the mouse position, where the dig hits the cell
+//! under it; a touch or the gamepad (a stick crossing its deadzone, a
+//! button) puts it back at the screen centre, aiming along the view. The
+//! keyboard never changes it, so WASD + mouse stays with the mouse, and
+//! neither does a click alone: after the gamepad the hidden mouse may rest
+//! anywhere, and a right-click there must dig the cell the shovel shows.
+//!
+//! On the web a touch also moves the mouse position to the finger (and makes
+//! a left press), so mouse motion only counts while there were no touches
+//! this frame and last: the frame a finger lifts, the touch count is already
+//! zero but the position still jumped with it. A tap that lands and lifts
+//! between two frames leaves no count at all, only a new touch id, so a
+//! change of id counts as a touch too (a mouse never sets one).
+//!
+//! While the view is dragged, the shovel stays where the drag began: the
+//! drag already turns the view under it, and the cursor (not locked) would
+//! carry it off the screen.
+const std = @import("std");
+const Aim = @This();
+
+pub const Mode = enum {
+    /// Along the view, from the screen centre.
+    centre,
+    /// Through the mouse position.
+    mouse,
+};
+
+/// One frame's input, as far as the aim cares.
+pub const Input = struct {
+    /// Screen size, px.
+    screen: [2]f32,
+    /// Mouse position, px.
+    mouse: [2]f32,
+    /// Any finger is on the screen.
+    touched: bool = false,
+    /// Id of the first touch, as last reported (it stays after the lift).
+    touch_id: i32 = 0,
+    /// The view is being dragged.
+    dragging: bool = false,
+    /// Gamepad sticks, zero inside their deadzone.
+    sticks: [4]f32 = @splat(0),
+    /// A gamepad button went down this frame.
+    pad_button: bool = false,
+};
+
+mode: Mode = .centre,
+/// Where the shovel is drawn in `.mouse` mode, px.
+pointer: [2]f32 = .{ 0, 0 },
+/// Last frame's mouse position; null before the first frame.
+last_mouse: ?[2]f32 = null,
+/// Last frame's touch id; null before the first frame.
+last_touch_id: ?i32 = null,
+/// A finger was on the screen last frame.
+touched_last: bool = false,
+/// Which sticks were past their deadzone last frame.
+sticks_last: [4]bool = @splat(false),
+
+/// Takes this frame's input.
+/// @returns {[2]f32} where the shovel's blade tip goes on screen, px: the
+///   mouse (held still while dragging) in `.mouse` mode, else the centre.
+pub fn update(a: *Aim, in: Input) [2]f32 {
+    const last = a.last_mouse;
+    const touched = in.touched or
+        (if (a.last_touch_id) |id| id != in.touch_id else false);
+    const touched_last = a.touched_last;
+    // A stick counts as used when it crosses its deadzone, not while it
+    // rests past it: a drifting stick mustn't hold the shovel at the centre.
+    var stick_moved = false;
+    for (in.sticks, &a.sticks_last) |v, *was| {
+        const past = v != 0;
+        if (past and !was.*) stick_moved = true;
+        was.* = past;
+    }
+    a.last_mouse = in.mouse;
+    a.last_touch_id = in.touch_id;
+    a.touched_last = touched;
+
+    if (touched or stick_moved or in.pad_button) {
+        a.mode = .centre;
+    } else if (!touched_last and a.mode == .centre) {
+        if (last) |l| if (!std.meta.eql(l, in.mouse)) {
+            a.mode = .mouse;
+            // A drag that frees the shovel holds it where the mouse was.
+            a.pointer = onScreen(l, in.screen);
+        };
+    }
+    if (a.mode == .centre) return .{ @floor(in.screen[0] / 2), @floor(in.screen[1] / 2) };
+    if (!in.dragging) a.pointer = onScreen(in.mouse, in.screen);
+    return a.pointer;
+}
+
+fn onScreen(at: [2]f32, screen_size: [2]f32) [2]f32 {
+    return .{ std.math.clamp(at[0], 0, screen_size[0]), std.math.clamp(at[1], 0, screen_size[1]) };
+}
+
+const testing = std.testing;
+const screen: [2]f32 = .{ 800, 450 };
+const centre: [2]f32 = .{ 400, 225 };
+
+test "starts at the centre; the mouse moving frees it" {
+    var a: Aim = .{};
+    try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 10, 10 } }));
+    try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 10, 10 } }));
+    try testing.expectEqual([2]f32{ 12, 10 }, a.update(.{ .screen = screen, .mouse = .{ 12, 10 } }));
+    // Keeps it while the mouse rests (keyboard only).
+    try testing.expectEqual(Mode.mouse, a.mode);
+    try testing.expectEqual([2]f32{ 12, 10 }, a.update(.{ .screen = screen, .mouse = .{ 12, 10 } }));
+}
+
+test "a click alone keeps the centre" {
+    var a: Aim = .{};
+    _ = a.update(.{ .screen = screen, .mouse = .{ 10, 10 } });
+    _ = a.update(.{ .screen = screen, .mouse = .{ 10, 10 } });
+    try testing.expectEqual(Mode.centre, a.mode);
+}
+
+test "the gamepad takes it back to the centre" {
+    var a: Aim = .{};
+    _ = a.update(.{ .screen = screen, .mouse = .{ 0, 0 } });
+    _ = a.update(.{ .screen = screen, .mouse = .{ 5, 0 } });
+    try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 5, 0 }, .pad_button = true }));
+    try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 5, 0 } }));
+    // Both in one frame: the gamepad wins.
+    try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 9, 0 }, .sticks = .{ 0, 0, 0.5, 0 } }));
+}
+
+test "a stick resting past its deadzone doesn't hold the centre" {
+    var a: Aim = .{};
+    const drift: [4]f32 = .{ 0, 0, 0.2, 0 };
+    _ = a.update(.{ .screen = screen, .mouse = .{ 0, 0 }, .sticks = drift });
+    try testing.expectEqual(Mode.centre, a.mode);
+    try testing.expectEqual([2]f32{ 5, 0 }, a.update(.{ .screen = screen, .mouse = .{ 5, 0 }, .sticks = drift }));
+    // Let go and pushed again: the gamepad is back.
+    _ = a.update(.{ .screen = screen, .mouse = .{ 5, 0 } });
+    try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 5, 0 }, .sticks = drift }));
+}
+
+test "a touch, and the mouse jump as it lands and lifts, keep the centre" {
+    var a: Aim = .{};
+    _ = a.update(.{ .screen = screen, .mouse = .{ 0, 0 } });
+    _ = a.update(.{ .screen = screen, .mouse = .{ 3, 0 } });
+    // The finger lands: the mouse position jumps to it.
+    try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 400, 300 }, .touched = true, .touch_id = 1 }));
+    try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 410, 300 }, .touched = true, .touch_id = 1 }));
+    // It lifts: no touches, but the position still moved with it.
+    try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 420, 300 }, .touch_id = 1 }));
+    try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 420, 300 }, .touch_id = 1 }));
+    // A real mouse afterwards.
+    try testing.expectEqual([2]f32{ 421, 300 }, a.update(.{ .screen = screen, .mouse = .{ 421, 300 }, .touch_id = 1 }));
+}
+
+test "a tap between two frames shows only as a new touch id" {
+    var a: Aim = .{};
+    _ = a.update(.{ .screen = screen, .mouse = .{ 0, 0 } });
+    _ = a.update(.{ .screen = screen, .mouse = .{ 3, 0 } });
+    try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 500, 100 }, .touch_id = 7 }));
+    try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 500, 100 }, .touch_id = 7 }));
+}
+
+test "a drag holds the shovel; it stays on the screen" {
+    var a: Aim = .{};
+    _ = a.update(.{ .screen = screen, .mouse = .{ 0, 0 } });
+    _ = a.update(.{ .screen = screen, .mouse = .{ 100, 100 } });
+    try testing.expectEqual([2]f32{ 100, 100 }, a.update(.{ .screen = screen, .mouse = .{ 300, 100 }, .dragging = true }));
+    try testing.expectEqual([2]f32{ 800, 100 }, a.update(.{ .screen = screen, .mouse = .{ 900, 100 } }));
+}
+
+test "a drag from the centre frees the shovel where it began" {
+    var a: Aim = .{};
+    _ = a.update(.{ .screen = screen, .mouse = .{ 100, 100 } });
+    try testing.expectEqual([2]f32{ 100, 100 }, a.update(.{ .screen = screen, .mouse = .{ 150, 100 }, .dragging = true }));
+}
