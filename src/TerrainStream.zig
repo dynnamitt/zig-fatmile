@@ -401,7 +401,7 @@ const Blocked = struct {
 ///   nothing was dug (`canDig` isn't `can_dig`).
 pub fn dig(s: *TerrainStream, cell: core.Hex) error{OutOfMemory}!?[6]core.Vec3 {
     const to = switch (s.canDig(cell)) {
-        .can_dig => |h| h,
+        .can_dig => |d| d.height,
         else => return null,
     };
     const rim = s.terrain.faceRim(cell).?;

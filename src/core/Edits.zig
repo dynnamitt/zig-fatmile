@@ -35,7 +35,7 @@ pub const height: u32 = 0;
 pub const size: u32 = 1;
 
 /// How much one dig lowers a cell, in metres.
-pub const dig_depth: f32 = 1;
+pub const dig_depth: f32 = 0.5;
 
 allocator: std.mem.Allocator,
 chunk_radius: u32,
@@ -230,7 +230,7 @@ test "dig: lowers the cell and keeps its first height" {
 }
 
 test "dug lowers by dig_depth, down to world.min_height" {
-    try testing.expectEqual(4, dug(5));
+    try testing.expectEqual(4.5, dug(5));
     try testing.expectEqual(world.min_height, dug(0.25));
     try testing.expectEqual(world.min_height, dug(world.min_height));
 }
