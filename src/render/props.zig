@@ -6,7 +6,9 @@
 //! whole tris are clipped. The near mesh shows within the piece's
 //! `near_to` and the far one from there to `far_distance`, so every prop
 //! shows at exactly one level. A piece with no far mesh shows its props
-//! only near (the infant shrooms). Fogged like the terrain.
+//! only near (the infant shrooms). A small prop also stops at
+//! `core.PropMesh.cull_per_metre` × its size, from its alpha byte. Fogged
+//! like the terrain.
 const std = @import("std");
 const rl = @import("raylib");
 const core = @import("core");
@@ -21,12 +23,15 @@ const vs_body =
     \\uniform float fogStart;
     \\uniform float fogEnd;
     \\uniform vec2 showRange;
+    \\uniform float sizeCull;
     \\OUT vec4 color;
     \\OUT float fog;
     \\void main() {
     \\    // By the prop's centre, so a prop shows whole or not at all.
     \\    float d = length(vertexTexCoord - viewPos.xz);
-    \\    bool show = d >= showRange.x && d < showRange.y;
+    \\    // A small prop's size in alpha (core.PropMesh.Writer.prop); 1.0: none.
+    \\    float to = vertexColor.a < 1.0 ? min(showRange.y, vertexColor.a * sizeCull) : showRange.y;
+    \\    bool show = d >= showRange.x && d < to;
     \\    color = vertexColor;
     \\    fog = smoothstep(fogStart, fogEnd, length(vertexPosition.xz - viewPos.xz));
     \\    gl_Position = show ? mvp * vec4(vertexPosition, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
@@ -70,6 +75,8 @@ pub const Material = struct {
         const shader = try glsl.load(vs_body, fs_body);
         errdefer rl.unloadShader(shader);
         glsl.setFog(shader);
+        // Alpha 1.0 is 255, and the writer stores size / max_size × 254.
+        glsl.setFloat(shader, "sizeCull", core.PropMesh.cull_per_metre * core.PropMesh.max_size * 255.0 / 254.0);
         var material = try rl.loadMaterialDefault();
         material.shader = shader;
         return .{
