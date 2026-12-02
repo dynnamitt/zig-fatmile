@@ -29,6 +29,8 @@ const web_simulate_infinite_loop = 1;
 const mouse_sensitivity = 0.0025; // rad per pixel
 const turn_rate = 2.2; // rad/s, arrows and right stick at full tilt
 const stick_deadzone = 0.15;
+/// Gamepad button that digs, as F and right-click do.
+const pad_dig: rl.GamepadButton = .right_trigger_2;
 // Debug camera lift (E up, Q down, never below the eye): climb speed in m/s
 // is lift_base_rate + lift_gain × the current lift, so it speeds up with height.
 const lift_base_rate = 20;
@@ -49,13 +51,12 @@ var clock: core.FixedClock = .{};
 /// Walk forward without holding anything: R toggles it (web: the page's
 /// auto-walk button sends R), so touchscreens can travel.
 var auto_walk = false;
-/// A touch was down last frame too, so this frame's delta is a drag, not
-/// the jump to where the finger landed.
-var was_touching = false;
+/// The pointer held last frame, so only a drag turns the view.
+var drag: core.Drag = .{};
 var stats: core.FrameStats = .{};
 /// Debug: metres the camera floats above the player's eye. No upper limit.
 var lift: f32 = 0;
-/// A diggable cell is under the pointer this frame; see `fatmile_can_dig`.
+/// A diggable cell is under the shovel this frame; see `fatmile_can_dig`.
 var can_dig = false;
 /// Seeds each dig burst's spread.
 var burst_seed: std.Random.SplitMix64 = .init(0x5eed_d16);
@@ -105,11 +106,11 @@ fn frame() callconv(.c) void {
     var view = game.player.view(world, player, clock.alpha());
     view.eye.y += lift;
     const cam = scene.camera(view);
-    const cell = cellUnderPointer(cam);
+    const cell = cellAhead(view);
     can_dig = if (cell) |c| stream.canDig(c) else false;
     // Between steps, never during one: systems read the terrain. The dig
     // goes first, so `update`'s refresh covers the chunks it rebuilds.
-    if (cell) |c| if (rl.isMouseButtonPressed(.right) or rl.isKeyPressed(.f)) {
+    if (cell) |c| if (digPressed()) {
         const old_rim = stream.dig(c) catch blk: {
             std.log.err("out of memory: couldn't dig cell {d},{d}", .{ c.q, c.r });
             break :blk null;
@@ -146,31 +147,42 @@ export fn fatmile_can_dig() bool {
     return can_dig;
 }
 
-/// The cell whose face is under the mouse pointer, within the shovel's reach
-/// (`game.player.reach` from the camera, so the debug lift can put every
-/// cell out of reach), or null.
-fn cellUnderPointer(cam: rl.Camera3D) ?core.Hex {
-    const ray = rl.getScreenToWorldRay(rl.getMousePosition(), cam);
-    const hit = stream.terrain.raycast(scene.vec3(ray.position), scene.vec3(ray.direction), game.player.reach) orelse return null;
+/// The cell whose face is at the screen centre, where the shovel is, within
+/// its reach (`game.player.reach` from the camera, so the debug lift can put
+/// every cell out of reach), or null. The aim is the view, for every input:
+/// no pointer, so touch, mouse and gamepad all dig what they look at.
+fn cellAhead(view: game.player.View) ?core.Hex {
+    const hit = stream.terrain.raycast(view.eye, view.dir, game.player.reach) orelse return null;
     return stream.terrain.faceAt(hit.x, hit.z);
 }
 
-/// Mouse, touch, keyboard and gamepad 0 → the player's intent. Mouse look is
-/// drag-to-look (left button held), with no pointer lock: raylib's web
-/// backend can't report lock state, and a lock the browser drops on Escape
-/// would leave the view spinning with a free mouse. Dragging reads the same
-/// mouse delta on both platforms.
+/// F, right-click or the gamepad's dig button, pressed this frame.
+fn digPressed() bool {
+    return rl.isKeyPressed(.f) or rl.isMouseButtonPressed(.right) or
+        (rl.isGamepadAvailable(0) and rl.isGamepadButtonPressed(0, pad_dig));
+}
+
+/// Mouse, touch, keyboard and gamepad 0 → the player's intent. Mouse and
+/// touch look by dragging (left button held, or a finger), with no pointer
+/// lock: raylib's web backend can't report lock state, and a lock the
+/// browser drops on Escape would leave the view spinning with a free mouse.
+/// Pressing alone never turns the view (`core.Drag`): on the web a touch is
+/// also a left press, with the mouse position jumped to the finger.
 fn readInput(intent: *game.player.Intent) void {
     if (rl.isKeyPressed(.r)) auto_walk = !auto_walk;
 
-    // A one-finger drag looks too: raylib moves the mouse position with it.
-    const touching = rl.getTouchPointCount() == 1;
-    defer was_touching = touching;
-    if (rl.isMouseButtonDown(.left) or (touching and was_touching)) {
-        const d = rl.getMouseDelta();
-        intent.look_delta[0] -= d.x * mouse_sensitivity;
-        intent.look_delta[1] -= d.y * mouse_sensitivity;
-    }
+    // Finger 0 by its id (a lifted first finger hands index 0 to the next);
+    // natively there are no touches. Else the mouse, while its left button
+    // is held.
+    const held: ?core.Drag.Pointer, const at = if (rl.getTouchPointCount() > 0)
+        .{ .{ .touch = rl.getTouchPointId(0) }, rl.getTouchPosition(0) }
+    else if (rl.isMouseButtonDown(.left))
+        .{ .mouse, rl.getMousePosition() }
+    else
+        .{ null, rl.getMousePosition() };
+    const d = drag.update(held, .{ at.x, at.y });
+    intent.look_delta[0] -= d[0] * mouse_sensitivity;
+    intent.look_delta[1] -= d[1] * mouse_sensitivity;
 
     var walk: [2]f32 = .{ axis(.d, .a), axis(.w, .s) };
     var turn: [2]f32 = .{ axis(.left, .right), axis(.up, .down) };
