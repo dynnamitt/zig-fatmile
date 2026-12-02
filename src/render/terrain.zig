@@ -3,8 +3,10 @@
 //! shader draws the baked vertex colours and paints the partition lines
 //! along all four edges of every gap quad, inside it, from the per-vertex
 //! edge distances in `core.ChunkMesh.rims` and `.bridges`: on the surface,
-//! so they can't float above the ground, and the faces stay clean. Then it
-//! fades everything into the horizon haze by distance (`core.sky.fog`).
+//! so they can't float above the ground, and the faces stay clean. Aligned
+//! gap quads and junctions (`core.ChunkMesh.aligned`) glow brighter and
+//! pulse. Then it fades everything into the horizon haze by distance
+//! (`core.sky.fog`).
 const std = @import("std");
 const rl = @import("raylib");
 const core = @import("core");
@@ -20,12 +22,18 @@ const min_line_px: f32 = 1.0;
 /// the noise mostly yields, as fractions of `core.world.max_height`.
 const line_blend_from: f32 = 0.2;
 const line_blend_to: f32 = 0.8;
+/// Aligned tris' colour × `1 + aligned_bright + aligned_pulse * sin(tau *
+/// aligned_rate * t)`, `aligned_rate` in Hz; the lines over them stay.
+const aligned_bright: f32 = 0.25;
+const aligned_pulse: f32 = 0.15;
+const aligned_rate: f64 = 1.0;
 
 const vs_body =
     \\IN vec3 vertexPosition;
     \\IN vec2 vertexTexCoord;
     \\IN vec2 vertexTexCoord2;
     \\IN vec4 vertexColor;
+    \\IN float vertexBoneIndices; // core.ChunkMesh.aligned
     \\uniform mat4 mvp;
     \\uniform vec3 viewPos;
     \\uniform float fogStart;
@@ -35,8 +43,10 @@ const vs_body =
     \\OUT vec2 bridges;
     \\OUT float height;
     \\OUT float fog;
+    \\OUT float aligned;
     \\void main() {
     \\    color = vertexColor;
+    \\    aligned = vertexBoneIndices;
     \\    rims = vertexTexCoord;
     \\    bridges = vertexTexCoord2;
     \\    height = vertexPosition.y;
@@ -52,7 +62,9 @@ const fs_body =
     \\IN vec2 bridges;
     \\IN float height;
     \\IN float fog;
+    \\IN float aligned;
     \\uniform vec4 fogColor;
+    \\uniform float alignedGlow;
     \\uniform float lineWidth;
     \\uniform float minLinePx;
     \\uniform vec4 lineColor;
@@ -65,8 +77,9 @@ const fs_body =
     \\    float width = max(lineWidth, px * minLinePx);
     \\    float up = smoothstep(lineBlendFrom, lineBlendTo, height);
     \\    vec4 line = mix(lineColor, lineColorHigh, up);
-    \\    vec4 lit = mix(line, color, smoothstep(width - px, width, d));
-    \\    FRAG_COLOR = vec4(mix(lit.rgb, fogColor.rgb, fog), 1.0);
+    \\    vec3 base = color.rgb * mix(1.0, alignedGlow, aligned);
+    \\    vec3 lit = mix(line.rgb, base, smoothstep(width - px, width, d));
+    \\    FRAG_COLOR = vec4(mix(lit, fogColor.rgb, fog), 1.0);
     \\}
 ;
 
@@ -80,11 +93,13 @@ pub fn upload(m: core.ChunkMesh) rl.Mesh {
     mesh.colors = m.colors.ptr;
     mesh.texcoords = m.rims.ptr;
     mesh.texcoords2 = m.bridges.ptr;
+    mesh.boneIndices = m.aligned.ptr; // boneCount stays 0: no skinning
     rl.uploadMesh(&mesh, false);
     mesh.vertices = null;
     mesh.colors = null;
     mesh.texcoords = null;
     mesh.texcoords2 = null;
+    mesh.boneIndices = null;
     return mesh;
 }
 
@@ -97,6 +112,7 @@ pub fn loadMaterial() !rl.Material {
     // raylib's slot for a camera-position uniform. raylib doesn't fill it;
     // it keeps the location, so `draw` needn't look it up every frame.
     shader.locs[view_pos_slot] = rl.getShaderLocation(shader, "viewPos");
+    shader.locs[glow_slot] = rl.getShaderLocation(shader, "alignedGlow"); // a slot drawMesh never sets
     glsl.setFog(shader);
     glsl.setFloat(shader, "lineWidth", line_width);
     glsl.setFloat(shader, "minLinePx", min_line_px);
@@ -111,6 +127,7 @@ pub fn loadMaterial() !rl.Material {
 }
 
 const view_pos_slot = @backingInt(rl.ShaderLocationIndex.vector_view);
+const glow_slot = @backingInt(rl.ShaderLocationIndex.color_ambient);
 
 /// One chunk to draw: its own mesh and the seams it draws, culled together.
 pub const Piece = struct {
@@ -136,6 +153,10 @@ pub fn frustumOf(m: rl.Matrix) core.Frustum {
 /// @returns {usize} how many meshes were drawn.
 pub fn draw(pieces: []const Piece, frustum: core.Frustum, eye: core.Vec3, material: rl.Material) usize {
     rl.setShaderValue(material.shader, material.shader.locs[view_pos_slot], &eye, .vec3); // for the fog
+    // The pulse's phase on the CPU in f64: fragments may be mediump.
+    const phase: f32 = @floatCast(@mod(rl.getTime() * aligned_rate, 1.0));
+    const glow = 1 + aligned_bright + aligned_pulse * @sin(std.math.tau * phase);
+    rl.setShaderValue(material.shader, material.shader.locs[glow_slot], &glow, .float);
     var n: usize = 0;
     for (pieces) |p| {
         if (!frustum.touches(p.bounds) or core.sky.hiddenByFog(p.bounds, eye)) continue;

@@ -59,10 +59,11 @@ rims: []f32,
 /// 2 floats per vertex (the second GPU texcoord): likewise, to the quad's
 /// two bridge edges, which cross the gap.
 bridges: []f32,
-/// 1 byte per vertex: 1 on the tris of an aligned gap quad or junction,
-/// else 0. A gap quad is aligned when its two cells' heights are exactly
-/// equal and one of them is edited, a junction when its three cells' are
-/// and one is edited; level cells straight from the generator never are.
+/// 4 equal bytes per vertex (GPU bone indices: raylib's one byte attribute
+/// besides colour): 1 on the tris of an aligned gap quad or junction, else
+/// 0. A gap quad is aligned when its two cells' heights are exactly equal
+/// and one of them is edited, a junction when its three cells' are and one
+/// is edited; level cells straight from the generator never are.
 aligned: []u8,
 
 /// A gap quad's edges: its two rims (each along one cell's side), then its
@@ -187,7 +188,7 @@ const Writer = struct {
         errdefer allocator.free(rims);
         const bridges = try allocator.alloc(f32, n * 2);
         errdefer allocator.free(bridges);
-        const aligned = try allocator.alloc(u8, n);
+        const aligned = try allocator.alloc(u8, n * 4);
         return .{ .mesh = .{ .positions = positions, .colors = colors, .rims = rims, .bridges = bridges, .aligned = aligned }, .style = style };
     }
 
@@ -214,7 +215,7 @@ const Writer = struct {
             const i = w.n * 3 + k;
             w.mesh.positions[i * 3 ..][0..3].* = .{ v.x, v.y, v.z };
             std.mem.writeInt(u32, w.mesh.colors[i * 4 ..][0..4], color, .big); // RGBA byte order
-            w.mesh.aligned[i] = @intFromBool(aligned);
+            w.mesh.aligned[i * 4 ..][0..4].* = @splat(@intFromBool(aligned));
             const e = edges orelse {
                 w.mesh.rims[i * 2 ..][0..2].* = @splat(no_rim);
                 w.mesh.bridges[i * 2 ..][0..2].* = @splat(no_rim);
@@ -371,7 +372,7 @@ fn setHeights(chunk: *const Chunk, cells: []const Hex, h: f32) !void {
 fn alignedCount(chunk: *const Chunk, mask: ?Chunk.SeamMask, level: []const Hex, edits: EditedCells) !usize {
     const m = if (mask) |k| try buildSeams(testing.allocator, chunk, k, edits, .{}) else try build(testing.allocator, chunk.*, edits, .{});
     defer m.deinit(testing.allocator);
-    try testing.expectEqual(m.vertexCount(), m.aligned.len);
+    try testing.expectEqual(m.vertexCount() * 4, m.aligned.len);
     var n: usize = 0;
     for (0..m.vertexCount() / 3) |t| {
         const p = m.positions[t * 9 ..][0..9];
@@ -383,7 +384,7 @@ fn alignedCount(chunk: *const Chunk, mask: ?Chunk.SeamMask, level: []const Hex, 
         const spans = !(cells[0].eql(cells[1]) and cells[1].eql(cells[2]));
         const dug = edits.edited(cells[0]) or edits.edited(cells[1]) or edits.edited(cells[2]);
         const want = inside and spans and dug;
-        for (m.aligned[t * 3 ..][0..3]) |a| try testing.expectEqual(@intFromBool(want), a);
+        for (m.aligned[t * 12 ..][0..12]) |a| try testing.expectEqual(@intFromBool(want), a);
         n += @intFromBool(want);
     }
     return n;

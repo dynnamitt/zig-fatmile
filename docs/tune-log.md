@@ -76,6 +76,7 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | seams | `Chunk.SeamKey.drawn` | ≤ 118 tris a chunk | todo: measure the drawn share |
 | loaded range | `streaming.chunk_range` | load 2, keep 3 | 19 to 37 chunks of everything above |
 | fog | `sky.fog_start`, `fog_end` | 40 m, 110 m | culls whole chunks past `fog_end` |
+| aligned glow | `render/terrain.zig`: `aligned_bright` (0.25), `aligned_pulse` (0.15), `aligned_rate` (1 Hz) | 0 tris | 4 B a vertex (`ChunkMesh.aligned`), a multiply and mix a fragment |
 
 ## Others
 
@@ -87,6 +88,17 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | trees | — | not built yet (#1) | — | todo |
 
 ## Log
+
+### 2026-12-02: aligned quads and junctions glow (#38)
+
+- No change in tris or draw calls.
+- `ChunkMesh.aligned` goes up as raylib's bone-index attribute: 4 bytes a vertex (one
+  used; raylib uploads no 1-byte attribute). Own mesh: 5,334 vertices, about 21 KB a chunk,
+  about 0.8 MB over 37 kept chunks; seams add at most 354 vertices. Estimated.
+- Fragments: one more varying, a `mix` and a multiply on every terrain fragment (no
+  branch). The glow factor `1 + aligned_bright + aligned_pulse * sin(tau * aligned_rate *
+  t)` is worked out once a frame on the CPU and set as the `alignedGlow` uniform.
+  Estimated as negligible next to the line work.
 
 ### 2026-12-02: simplify pass
 
