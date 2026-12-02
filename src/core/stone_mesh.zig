@@ -4,7 +4,8 @@
 //!   and the flat top. 28 tris a stone.
 //! - `far`: base straight to the top. 16 tris a stone.
 //!
-//! The base rests on the terrain, so it has no underside.
+//! The base rests on the terrain, so it has no underside. A stone hanging
+//! over its part (`stones.hangsOver`) onto lower ground shows a gap there.
 const std = @import("std");
 const Stone = @import("Stone.zig");
 const ChunkMesh = @import("ChunkMesh.zig");
@@ -13,6 +14,12 @@ const Vec3 = @import("vec.zig").Vec3;
 const palette = @import("palette.zig");
 const Lod = PropMesh.Lod;
 
+/// A hexagonal top as a fan from its first corner.
+const top_tris = 4;
+/// How far a stone's colours lean to the ground's at its centre
+/// (`ChunkMesh.Style.groundColor`), so it sits in the terrain under it.
+pub const ground_blend: f32 = 0.55;
+
 /// Tris per stone at level `lod`.
 pub fn tris(lod: Lod) usize {
     return switch (lod) {
@@ -20,12 +27,6 @@ pub fn tris(lod: Lod) usize {
         .far => 6 * 2 + top_tris,
     };
 }
-
-/// A hexagonal top as a fan from its first corner.
-const top_tris = 4;
-/// How far a stone's colours lean to the ground's at its centre
-/// (`ChunkMesh.Style.groundColor`), so it sits in the terrain under it.
-pub const ground_blend: f32 = 0.55;
 
 /// The mesh of `stones` at level `lod`, every tri wound counter-clockwise
 /// seen from outside the stone.

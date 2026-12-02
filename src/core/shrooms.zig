@@ -24,7 +24,10 @@
 //! level at a part's centroid sets how much of it they cover, up to
 //! `max_cover`, in tight troops (`clump`). They keep clear of the part's
 //! stones and of every big shroom: its stem, and its cap unless they fit
-//! under it. Stones under a big shroom's stem or cap go.
+//! under it. Stones under a big shroom's stem or cap go, and so do stones
+//! hanging over (`stones.hangsOver`) onto an infant of another part: an
+//! infant never depends on another part's stones, so a dig, which clears
+//! such a stone (`stones.clears`), can't add one.
 //!
 //! **Digs only take shrooms away.** Big shrooms are placed on the ground as
 //! generated: every part a dug cell touches is put back at the cell's
@@ -115,7 +118,8 @@ pub fn bigRng(s: Settings, cell: Hex) Rng {
 }
 
 /// Appends chunk `chunk`'s shrooms to `out`, and removes from `stone_list`
-/// the stones under a big one.
+/// the stones under a big one, those hanging over onto an infant, and
+/// those a dig clears (`stones.dropNearEdits`).
 /// @param edits {anytype} has `fn edited(Hex) bool` and
 ///   `fn original(Hex) ?f32` (`Edits`): parts touching an edited cell grow
 ///   none, and big shrooms are placed on the ground as generated.
@@ -154,6 +158,27 @@ pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, stone_list: *std.Arra
         }
     }
     std.debug.assert(next == all.len);
+
+    kept = 0;
+    for (stone_list.items) |st| {
+        if (overInfant(chunk, st, out.items)) continue;
+        stone_list.items[kept] = st;
+        kept += 1;
+    }
+    stone_list.shrinkRetainingCapacity(kept);
+    stones.dropNearEdits(s.hex_size, chunk, edits, stone_list);
+}
+
+/// Whether stone `st`, of an own cell of `chunk`, hangs over its part onto
+/// an infant in `shrooms` of another part.
+fn overInfant(chunk: Chunk, st: Stone, shrooms: []const Shroom) bool {
+    const part: Part = .of(chunk.cellTris(chunk.cellIndex(st.cell).?), st.part);
+    if (!stones.hangsOver(part, st)) return false;
+    for (shrooms) |sh| {
+        if (sh.age != .infant or (sh.cell.eql(st.cell) and sh.part == st.part)) continue;
+        if (sh.center.sub(st.center).length() < sh.reach() + st.reach) return true;
+    }
+    return false;
 }
 
 /// Whether a dig of `cell` clears `shroom`: whether its part touches
@@ -622,9 +647,9 @@ test "the fixture's shrooms: the same each build, where their rules allow" {
             }
         } else {
             try testing.expect(part.insideBy(&part.inward(n), sh.center, sh.reach() * 0.999));
+            // Clear of every stone, its own part's or hanging over from another.
             for (a.stones.items) |st| {
-                if (st.cell.eql(sh.cell) and st.part == sh.part)
-                    try testing.expect(sh.center.sub(st.center).length() >= sh.reach() + st.reach - 1e-4);
+                try testing.expect(sh.center.sub(st.center).length() >= sh.reach() + st.reach - 1e-4);
             }
         }
     }
@@ -660,7 +685,7 @@ fn dugCopy(chunk: Chunk, cell: Hex, depth: f32) !struct { Chunk, []Chunk.Cell, [
     return .{ dug, cells, tris };
 }
 
-test "a dig only takes away: the shrooms and stones whose parts touch it" {
+test "a dig only takes away: the shrooms whose parts touch it, the stones it clears" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
     var before = try Built.of(chunk, NoEdits{});
     defer before.deinit();
@@ -692,7 +717,8 @@ test "a dig only takes away: the shrooms and stones whose parts touch it" {
         var expect_stones: std.ArrayListUnmanaged(Stone) = .empty;
         defer expect_stones.deinit(testing.allocator);
         for (before.stones.items) |st| {
-            if (!touches(s, chunk, st.cell, st.part, edit)) try expect_stones.append(testing.allocator, st);
+            const part = Part.of(chunk.cellTris(chunk.cellIndex(st.cell).?), st.part);
+            if (!stones.clears(s.hex_size, part, st, cell)) try expect_stones.append(testing.allocator, st);
         }
         try testing.expectEqualSlices(Stone, expect_stones.items, after.stones.items);
     }

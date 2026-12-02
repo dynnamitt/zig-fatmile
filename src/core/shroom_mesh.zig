@@ -40,8 +40,9 @@ pub const Which = enum {
     }
 };
 
-/// Infants farther from the eye than this (horizontally, in metres) aren't drawn.
-pub const infant_distance: f32 = 40;
+/// Infants farther from the eye than this (horizontally, in metres) aren't
+/// drawn: where the size cull (`PropMesh.cull_per_metre`) ends the biggest.
+pub const infant_distance: f32 = PropMesh.cull_per_metre * Species.of(.steinsopp).shape(.infant).cap_reach[1];
 
 /// Tris per shroom at level `lod`.
 pub fn tris(lod: PropMesh.Lod) usize {

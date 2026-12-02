@@ -33,7 +33,7 @@ most.
 | stones, near | 28 | 1,105 | 30,940 | within 20 m (+8 m kept) |
 | shrooms, far (youth to ancient) | 48 | 7 | 336 | always, to the fog |
 | shrooms, near | 96 | 7 | 672 | within 20 m (+8 m kept) |
-| infant shrooms | 48 | 466 | 22,368 | within 40 m (+8 m kept); each shown to 250 × its cap reach |
+| infant shrooms | 48 | 466 | 22,368 | within 37.5 m (+8 m kept); each shown to 250 × its cap reach |
 | dig burst chips | 4 per chip | 288 chips a burst | 1,152 a burst | 1.1 s per dig |
 | sky | 2 | 1 quad | 2 | always, full screen |
 
@@ -49,7 +49,7 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | near level | `shroom_mesh.tris(.near)` | 96 tris | per youth, adult and ancient within `near_distance` |
 | far level | `shroom_mesh.tris(.far)` | 48 tris | per big shroom, to the fog; per infant |
 | stem foot ring | `Species.foot_at` (0.15), `foot_light` (1.12) | +12 tris a shroom, both levels | remove the ring to save 12 per shroom |
-| infant draw distance | `shroom_mesh.infant_distance` | 40 m | how far infant meshes are built; the size cull (stones' table) now ends every infant by 37.5 m |
+| infant draw distance | `shroom_mesh.infant_distance` = `cull_per_metre` × the largest infant cap reach | 37.5 m | how far infant meshes are built, where the size cull ends the biggest infant |
 | near/far switch | `PropMesh.near_distance` | 20 m | shared with stones |
 | near mesh kept | `PropMesh.hysteresis` | 8 m | fewer rebuilds, more memory |
 | infant density | `shrooms.Settings.max_cover` (0.015), `levels` ({0.55, 0.72}), `clump` (0.8) | 466 infants in the fixture | the biggest shroom cost |
@@ -63,11 +63,11 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 |---|---|---|---|
 | near level | `stone_mesh.tris(.near)` | 28 tris | per stone within `near_distance` |
 | far level | `stone_mesh.tris(.far)` | 16 tris | per stone, to the fog |
-| density | `stones.Settings.max_cover`, `levels`, `clump` | 1,105 stones in the fixture | the biggest prop cost per chunk |
+| density | `stones.Settings.max_cover`, `levels`, `clump` | 1,105 stones in the fixture | the biggest prop cost per chunk; an overhanging stone's whole base counts to its own part's cover |
 | overhang | `stones.Settings.inside` | 0.5 | centre at least this × reach inside its part; lower fits bigger stones, so fewer fill the cover |
 | sizes | `stones.Settings.min_reach`, `max_reach`, `small_bias` | — | smaller stones: more of them for the same cover |
 | draw distance | `PropMesh.far_distance` = `sky.fog_end` | 110 m | far mesh sent to the fog |
-| size cull | `PropMesh.cull_per_metre` (250), `max_size` (1 m) | stone shown to 250 × reach (min 20 m); 46 of 1,105 reach the fog | 0 B a vertex (alpha byte); vertices still sent, fragments saved |
+| size cull | `PropMesh.cull_per_metre` (250), `max_size` (1 m) | stone shown to 250 × reach (min about 19.7 m, after the alpha byte's rounding); 46 of 1,105 reach the fog | 0 B a vertex (alpha byte); vertices still sent, fragments saved |
 | ground blend | `stone_mesh.ground_blend` | 0.55 | 0 tris, a colour only |
 
 ## Terrain and chunk seams (`core.ChunkMesh`, `TerrainStream`)
@@ -106,6 +106,11 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
   culled props are clipped whole, as `showRange` does. 46 of the fixture's 1,105 stones
   reach the fog; weighted by the screen area each covers out to its cutoff, about 20% of
   the stones' far fragments remain, and 31% of the infants' within 40 m. Estimated.
+- Review fixes: infants built within 37.5 m, not 40 (`infant_distance` now follows the
+  size cull, which already ended them there): fewer infant meshes built, none fewer drawn.
+  A stone hanging over its part goes where a dig may have lowered the ground under it
+  (`stones.clears`) or onto an infant of the next part; none of the fixture's 188
+  overhanging stones meets an infant, so counts are unchanged. CPU only.
 - Terrain: lines mix over the ground by `line_alpha` (0.36): one more `mix` a fragment.
   Thinner too: `line_width` 0.08 → 0.05 m, no change in cost.
 - Stone colours lean to the ground's at their height (`stone_mesh.ground_blend`, 0.55): colour only.

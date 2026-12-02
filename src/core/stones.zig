@@ -16,7 +16,8 @@
 //! is tried once more a `size_step` smaller, so small parts get small stones
 //! because only those fit. A stone's centre lies at least `inside` × its
 //! reach from every edge of its part, so it may hang over onto the next part
-//! whatever that one's slope, and it keeps clear of the part's other
+//! whatever that one's slope (`hangsOver`; its whole base still counts
+//! towards its own part's cover), and it keeps clear of the part's other
 //! stones by both reaches plus the larger of the two stones' own `margin`s,
 //! drawn up to `max_margin`. With odds `clump` a new stone is drawn just
 //! clear of one already in its part, otherwise anywhere in it: tight groups
@@ -25,8 +26,11 @@
 //! Every random draw is seeded from `Settings.seed` and the part (its cell
 //! and its index), so a chunk built again gives the same stones. Parts
 //! steeper than `max_slope` get none, nor do parts touching a cell with a
-//! stored edit: digging clears the stones round a cell for good, with
-//! nothing stored but the edit (`clearedBy` names the ones a dig clears).
+//! stored edit, and `dropNearEdits` drops stones hanging over ground an edit
+//! may have lowered (`clears`): digging clears the stones round a cell for
+//! good, with nothing stored but the edit (`clearedBy` names the ones a dig
+//! clears). `shrooms` also drops a stone hanging over an infant of the next
+//! part.
 const std = @import("std");
 const Chunk = @import("Chunk.zig");
 const Part = @import("Part.zig");
@@ -94,6 +98,12 @@ const min_side_difference: f32 = 0.02;
 /// Slack on a clumped stone's distance, in metres, so rounding never makes
 /// it touch the stone it was drawn beside.
 const clump_slack: f32 = 1e-3;
+/// Every part touching a cell lies within this many hex sizes of the cell's
+/// centre, seen from above: its corners lie on the tops of the cell and its
+/// neighbours, short of their centres.
+const touch_radius: f32 = @sqrt(3.0);
+/// Hex distance from a stone's cell that holds every cell `clears` can name.
+const near_cells = 2;
 
 /// Appends chunk `chunk`'s stones to `out`, cell by cell and part by part.
 /// @param edited {anytype} has `fn edited(Hex) bool`: whether a cell has a
@@ -110,13 +120,78 @@ pub fn forChunk(s: Settings, chunk: Chunk, edited: anytype, gpa: std.mem.Allocat
     }
 }
 
-/// Whether a dig of `cell` clears `stone`: whether its part touches `cell`
-/// (`Terrain.partTouches`), the rule `forChunk` skips parts by, so a dug
-/// chunk keeps just the stones a fresh build would place.
+/// Removes from `list` the stones of `chunk`'s own cells that hang over
+/// their part near a cell `edited` names (`clears`). `shrooms.forChunk`
+/// calls it after placing its infants against the stones as placed, so a
+/// dig never frees room for a new one.
+/// @param edited {anytype} has `fn edited(Hex) bool` (`Edits`).
+pub fn dropNearEdits(hex_size: f32, chunk: Chunk, edited: anytype, list: *std.ArrayListUnmanaged(Stone)) void {
+    var kept: usize = 0;
+    for (list.items) |st| {
+        const part: Part = .of(chunk.cellTris(chunk.cellIndex(st.cell).?), st.part);
+        if (hangsOver(part, st) and nearEdit(hex_size, st, edited)) continue;
+        list.items[kept] = st;
+        kept += 1;
+    }
+    list.shrinkRetainingCapacity(kept);
+}
+
+/// Whether `stone` hangs over the edge of `part`, its own: its centre lies
+/// less than its reach inside an edge.
+pub fn hangsOver(part: Part, stone: Stone) bool {
+    return !part.insideBy(&part.inward(stone.up), stone.center, stone.reach);
+}
+
+/// Whether a dig of `cell` clears `stone`, which lies on `part`: when its
+/// part touches `cell`, or it hangs over its part within its reach of one
+/// that may (within `touch_radius` of `cell`'s centre). The rule `forChunk`
+/// and `dropNearEdits` leave stones out by, so a dug chunk keeps just the
+/// stones a fresh build would place.
+pub fn clears(hex_size: f32, part: Part, stone: Stone, cell: Hex) bool {
+    return part.touchesEdit(hex_size, Only{ .cell = cell }) or
+        (hangsOver(part, stone) and nearCell(hex_size, stone, cell));
+}
+
+/// `clears`, for a stone of a loaded cell.
 /// @param terrain {*const Terrain} holds the stone's cell; a stone of a cell
 ///   that isn't loaded is kept.
 pub fn clearedBy(terrain: *const Terrain, cell: Hex, stone: Stone) bool {
-    return terrain.partTouches(stone.cell, stone.part, cell);
+    const part = terrain.part(stone.cell, stone.part) orelse return false;
+    return clears(terrain.hex_size, part, stone, cell);
+}
+
+/// Edits naming just `cell`.
+const Only = struct {
+    cell: Hex,
+    pub fn edited(o: Only, h: Hex) bool {
+        return h.eql(o.cell);
+    }
+};
+
+/// Whether `stone` reaches within `touch_radius` of `cell`'s centre, seen from above.
+fn nearCell(hex_size: f32, stone: Stone, cell: Hex) bool {
+    const c = cell.toWorld(hex_size);
+    const dx = stone.center.x - c[0];
+    const dz = stone.center.z - c[1];
+    const r = stone.reach + touch_radius * hex_size;
+    return dx * dx + dz * dz < r * r;
+}
+
+/// Whether `stone` is `nearCell` any cell `edited` names.
+fn nearEdit(hex_size: f32, stone: Stone, edited: anytype) bool {
+    var buf: [Hex.rangeCount(near_cells)]Hex = undefined;
+    for (Hex.fromWorld(stone.center.x, stone.center.z, hex_size).spiral(near_cells, &buf)) |h| {
+        if (edited.edited(h) and nearCell(hex_size, stone, h)) return true;
+    }
+    return false;
+}
+
+comptime {
+    // A cell `near_cells + 1` away lies at least 1.5·(near_cells + 1) hex
+    // sizes from the stone's cell's centre: past the stone's own hexagon (1)
+    // and `nearCell`'s reach.
+    const s: Settings = .{};
+    std.debug.assert(1 + s.max_reach / s.hex_size + touch_radius < 1.5 * (near_cells + 1));
 }
 
 /// How much of `part` its stones' bases cover, by the noise at its centroid.
@@ -232,6 +307,7 @@ fn fixtureStones(edited: anytype) !std.ArrayListUnmanaged(Stone) {
     var out: std.ArrayListUnmanaged(Stone) = .empty;
     errdefer out.deinit(testing.allocator);
     try forChunk(.{}, chunk, edited, testing.allocator, &out);
+    dropNearEdits(world.hex_size, chunk, edited, &out);
     return out;
 }
 
@@ -414,6 +490,20 @@ test "a dig clears just the stones a build with its edit leaves out" {
         for (some.items) |st| try testing.expect(!st.cell.eql(dug));
     }
     try testing.expect(clearedBy(&terrain, all.items[all.items.len / 2].cell, all.items[all.items.len / 2]));
+}
+
+test "every part lies within touch_radius of each cell it touches" {
+    const chunk = try Chunk.parse(test_data.chunk_bytes);
+    const s: Settings = .{};
+    var worst: f32 = 0;
+    for (0..chunk.cells.len) |i| for (0..Part.per_cell) |k| {
+        const part: Part = .of(chunk.cellTris(i), @intCast(k));
+        for (part.slice()) |touched| {
+            const c = Hex.fromWorld(touched.x, touched.z, s.hex_size).toWorld(s.hex_size);
+            for (part.slice()) |v| worst = @max(worst, std.math.hypot(v.x - c[0], v.z - c[1]) / s.hex_size);
+        }
+    };
+    try testing.expect(worst < touch_radius);
 }
 
 test "every part touches its own cell, and only it or its neighbours" {
