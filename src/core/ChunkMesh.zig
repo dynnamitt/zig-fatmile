@@ -142,8 +142,13 @@ fn quadEdges(pair: [2]Chunk.Tri) Edges {
     return .{ .{ d, a }, .{ b, c }, .{ a, b }, .{ c, d } };
 }
 
+/// The cell whose hexagon holds `p`, seen from above.
+fn cellAt(p: Vec3) Hex {
+    return .fromWorld(p.x, p.z, world.hex_size);
+}
+
 fn editedAt(edits: anytype, p: Vec3) bool {
-    return edits.edited(Hex.fromWorld(p.x, p.z, world.hex_size));
+    return edits.edited(cellAt(p));
 }
 
 /// A gap quad's two cells are level (exactly) and one of them is dug.
@@ -200,10 +205,10 @@ const Writer = struct {
         for (tris, 0..) |t, i| {
             const up = upFacing(t);
             const avg = (t.a.y + t.b.y + t.c.y) / 3;
-            const in_quad = i >= faces and i < faces + quad_tris;
-            const pair: [2]Chunk.Tri = if (in_quad) quads[(i - faces) & ~@as(usize, 1) ..][0..2].* else undefined;
-            const edges: ?Edges = if (in_quad) quadEdges(pair) else null;
-            const aligned = if (in_quad) quadAligned(pair, edits) else i >= faces and junctionAligned(t, edits);
+            // The gap quad the tri is half of, if it is.
+            const pair: ?[2]Chunk.Tri = if (i >= faces and i < faces + quad_tris) quads[(i - faces) & ~@as(usize, 1) ..][0..2].* else null;
+            const edges: ?Edges = if (pair) |q| quadEdges(q) else null;
+            const aligned = if (pair) |q| quadAligned(q, edits) else i >= faces and junctionAligned(t, edits);
             w.tri(up, w.style.color(avg, up.normal), edges, aligned);
         }
     }
@@ -343,10 +348,6 @@ test "partition lines stand out from the darkest ground" {
 }
 
 const EditedCells = test_data.EditedCells;
-
-fn cellAt(v: Vec3) Hex {
-    return .fromWorld(v.x, v.z, world.hex_size);
-}
 
 /// Test-only height override: puts every vertex in `cells`, own and seam
 /// tris alike, and those own cells' `height` at `h`. Checks first that no
