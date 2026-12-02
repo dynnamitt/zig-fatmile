@@ -118,8 +118,8 @@ pub fn bigRng(s: Settings, cell: Hex) Rng {
 }
 
 /// Appends chunk `chunk`'s shrooms to `out`, and removes from `stone_list`
-/// the stones under a big one, those hanging over onto an infant, and
-/// those a dig clears (`stones.dropNearEdits`).
+/// the stones under a big one and those hanging over onto an infant. Part
+/// of `props.forChunk`, which then drops the stones a dig clears.
 /// @param edits {anytype} has `fn edited(Hex) bool` and
 ///   `fn original(Hex) ?f32` (`Edits`): parts touching an edited cell grow
 ///   none, and big shrooms are placed on the ground as generated.
@@ -166,7 +166,6 @@ pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, stone_list: *std.Arra
         kept += 1;
     }
     stone_list.shrinkRetainingCapacity(kept);
-    stones.dropNearEdits(s.hex_size, chunk, edits, stone_list);
 }
 
 /// Whether stone `st`, of an own cell of `chunk`, hangs over its part onto
@@ -526,8 +525,7 @@ const Built = struct {
     fn of(chunk: Chunk, edits: anytype) !Built {
         var b: Built = .{};
         errdefer b.deinit();
-        try stones.forChunk(.{}, chunk, edits, testing.allocator, &b.stones);
-        try forChunk(.{}, chunk, edits, &b.stones, testing.allocator, &b.shrooms);
+        try @import("props.zig").forChunk(chunk, edits, testing.allocator, &b.stones, &b.shrooms);
         return b;
     }
 

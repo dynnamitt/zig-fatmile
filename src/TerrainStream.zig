@@ -246,8 +246,7 @@ fn addProps(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     const chunk = s.loaded.items(.chunk)[i];
     s.stone_buf.clearRetainingCapacity();
     s.shroom_buf.clearRetainingCapacity();
-    try core.stones.forChunk(.{}, chunk, &s.edits, s.gpa, &s.stone_buf);
-    try core.shrooms.forChunk(.{}, chunk, &s.edits, &s.stone_buf, s.gpa, &s.shroom_buf);
+    try core.props.forChunk(chunk, &s.edits, s.gpa, &s.stone_buf, &s.shroom_buf);
     try s.blockers.set(chunk.coord, s.shroom_buf.items);
     errdefer s.blockers.remove(chunk.coord);
     const parent = game.chunk.spawn(s.world);

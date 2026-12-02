@@ -121,9 +121,9 @@ pub fn forChunk(s: Settings, chunk: Chunk, edited: anytype, gpa: std.mem.Allocat
 }
 
 /// Removes from `list` the stones of `chunk`'s own cells that hang over
-/// their part near a cell `edited` names (`clears`). `shrooms.forChunk`
-/// calls it after placing its infants against the stones as placed, so a
-/// dig never frees room for a new one.
+/// their part near a cell `edited` names (`clears`). `props.forChunk`
+/// calls it after the shrooms placed their infants against the stones as
+/// placed, so a dig never frees room for a new one.
 /// @param edited {anytype} has `fn edited(Hex) bool` (`Edits`).
 pub fn dropNearEdits(hex_size: f32, chunk: Chunk, edited: anytype, list: *std.ArrayListUnmanaged(Stone)) void {
     var kept: usize = 0;

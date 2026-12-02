@@ -270,8 +270,7 @@ test "verdictAt: shroom where a placed big shroom blocks, no_cell while a holdin
     defer stone_list.deinit(testing.allocator);
     var list: std.ArrayListUnmanaged(Shroom) = .empty;
     defer list.deinit(testing.allocator);
-    try stones.forChunk(.{}, chunk, test_data.NoEdits{}, testing.allocator, &stone_list);
-    try shrooms.forChunk(.{}, chunk, test_data.NoEdits{}, &stone_list, testing.allocator, &list);
+    try @import("props.zig").forChunk(chunk, test_data.NoEdits{}, testing.allocator, &stone_list, &list);
     var b: Blockers = .init(testing.allocator);
     defer b.deinit();
     const holding = &.{chunk.coord};
@@ -356,8 +355,7 @@ test "blocks: youth, adults and ancients on a part the dig touches; never infant
     defer stone_list.deinit(testing.allocator);
     var list: std.ArrayListUnmanaged(Shroom) = .empty;
     defer list.deinit(testing.allocator);
-    try stones.forChunk(.{}, chunk, test_data.NoEdits{}, testing.allocator, &stone_list);
-    try shrooms.forChunk(.{}, chunk, test_data.NoEdits{}, &stone_list, testing.allocator, &list);
+    try @import("props.zig").forChunk(chunk, test_data.NoEdits{}, testing.allocator, &stone_list, &list);
     var touching: usize = 0;
     var apart: usize = 0;
     for (list.items) |placed| {
