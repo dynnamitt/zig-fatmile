@@ -85,9 +85,8 @@ pub fn bounds(m: ChunkMesh) Aabb {
 /// @param style {Style} colours and light.
 /// @returns {ChunkMesh} every tri of `chunk.tris`; free with `deinit`.
 pub fn build(allocator: std.mem.Allocator, chunk: Chunk, edits: anytype, style: Style) error{OutOfMemory}!ChunkMesh {
-    _ = edits; // TODO(#36): fill `aligned`
     var w: Writer = try .init(allocator, chunk.tris.len, style);
-    for (0..chunk.cells.len) |i| w.run(chunk.cellTris(i), Chunk.face_tris, Chunk.quad_tris);
+    for (0..chunk.cells.len) |i| w.run(chunk.cellTris(i), Chunk.face_tris, Chunk.quad_tris, edits);
     std.debug.assert(w.n == chunk.tris.len);
     return w.mesh;
 }
@@ -102,7 +101,6 @@ pub fn build(allocator: std.mem.Allocator, chunk: Chunk, edits: anytype, style: 
 /// @param style {Style} colours and light.
 /// @returns {ChunkMesh} those tris, none if `mask` is 0; free with `deinit`.
 pub fn buildSeams(allocator: std.mem.Allocator, chunk: *const Chunk, mask: Chunk.SeamMask, edits: anytype, style: Style) error{OutOfMemory}!ChunkMesh {
-    _ = edits; // TODO(#36): fill `aligned`
     var n: usize = 0;
     for (chunk.seam_keys) |k| {
         if (inMask(chunk, mask, k)) n += 1;
@@ -112,9 +110,9 @@ pub fn buildSeams(allocator: std.mem.Allocator, chunk: *const Chunk, mask: Chunk
     while (it.next()) |item| {
         // A ring cell's quads share one key, so pairs stay whole.
         const nq = item.cell.n_quad_tris;
-        if (nq > 0 and inMask(chunk, mask, item.keys[0])) w.run(item.tris[0..nq], 0, nq);
+        if (nq > 0 and inMask(chunk, mask, item.keys[0])) w.run(item.tris[0..nq], 0, nq, edits);
         for (item.keys[nq..], nq..) |k, j| {
-            if (inMask(chunk, mask, k)) w.run(item.tris[j..][0..1], 0, 0);
+            if (inMask(chunk, mask, k)) w.run(item.tris[j..][0..1], 0, 0, edits);
         }
     }
     std.debug.assert(w.n == n);
@@ -139,6 +137,21 @@ pub fn deinit(m: ChunkMesh, allocator: std.mem.Allocator) void {
 fn quadEdges(pair: [2]Chunk.Tri) Edges {
     const a, const b, const c, const d = Chunk.quadCorners(pair);
     return .{ .{ d, a }, .{ b, c }, .{ a, b }, .{ c, d } };
+}
+
+fn editedAt(edits: anytype, p: Vec3) bool {
+    return edits.edited(Hex.fromWorld(p.x, p.z, world.hex_size));
+}
+
+/// A gap quad's two cells are level (exactly) and one of them is dug.
+fn quadAligned(pair: [2]Chunk.Tri, edits: anytype) bool {
+    const a, const b, _, _ = Chunk.quadCorners(pair);
+    return a.y == b.y and (editedAt(edits, a) or editedAt(edits, b));
+}
+
+/// A junction's three cells are level (exactly) and one of them is dug.
+fn junctionAligned(t: Chunk.Tri, edits: anytype) bool {
+    return t.a.y == t.b.y and t.b.y == t.c.y and (editedAt(edits, t.a) or editedAt(edits, t.b) or editedAt(edits, t.c));
 }
 
 /// Distance from `p` to the line through `l[0]` and `l[1]`.
@@ -180,25 +193,28 @@ const Writer = struct {
 
     /// Writes a run of tris: `faces` face tris, then `quad_tris` gap-quad
     /// tris in `[a,b,c], [a,c,d]` pairs, then junction tris.
-    fn run(w: *Writer, tris: []align(1) const Chunk.Tri, faces: usize, quad_tris: usize) void {
+    /// Heights come from vertex y: ring cells have no `Cell` record.
+    fn run(w: *Writer, tris: []align(1) const Chunk.Tri, faces: usize, quad_tris: usize, edits: anytype) void {
         const quads = tris[faces..][0..quad_tris];
         for (tris, 0..) |t, i| {
             const up = upFacing(t);
             const avg = (t.a.y + t.b.y + t.c.y) / 3;
             const in_quad = i >= faces and i < faces + quad_tris;
-            const edges: ?Edges = if (in_quad) quadEdges(quads[(i - faces) & ~@as(usize, 1) ..][0..2].*) else null;
-            w.tri(up, w.style.color(avg, up.normal), edges);
+            const pair: [2]Chunk.Tri = if (in_quad) quads[(i - faces) & ~@as(usize, 1) ..][0..2].* else undefined;
+            const edges: ?Edges = if (in_quad) quadEdges(pair) else null;
+            const aligned = if (in_quad) quadAligned(pair, edits) else i >= faces and junctionAligned(t, edits);
+            w.tri(up, w.style.color(avg, up.normal), edges, aligned);
         }
     }
 
     /// `edges`: the gap quad's edges if the tri is half of one. Each vertex's
     /// distances come from its own position, so winding doesn't matter.
-    fn tri(w: *Writer, up: UpTri, color: u32, edges: ?Edges) void {
+    fn tri(w: *Writer, up: UpTri, color: u32, edges: ?Edges, aligned: bool) void {
         for ([_]Vec3{ up.tri.a, up.tri.b, up.tri.c }, 0..) |v, k| {
             const i = w.n * 3 + k;
             w.mesh.positions[i * 3 ..][0..3].* = .{ v.x, v.y, v.z };
             std.mem.writeInt(u32, w.mesh.colors[i * 4 ..][0..4], color, .big); // RGBA byte order
-            w.mesh.aligned[i] = 0;
+            w.mesh.aligned[i] = @intFromBool(aligned);
             const e = edges orelse {
                 w.mesh.rims[i * 2 ..][0..2].* = @splat(no_rim);
                 w.mesh.bridges[i * 2 ..][0..2].* = @splat(no_rim);
@@ -384,7 +400,6 @@ fn heightOf(chunk: *const Chunk, cell: Hex) f32 {
 }
 
 test "aligned: a cell dug level with one neighbour aligns their shared quad alone" {
-    if (true) return error.SkipZigTest; // TODO(#36): remove when aligned is implemented
     var copy = test_data.chunk_bytes.*;
     const chunk = try Chunk.parse(&copy);
     const pair = ownPair(&chunk);
@@ -393,7 +408,6 @@ test "aligned: a cell dug level with one neighbour aligns their shared quad alon
 }
 
 test "aligned: a level pair across a chunk border, in the seam mesh that draws it" {
-    if (true) return error.SkipZigTest; // TODO(#36): remove when aligned is implemented
     var copy = test_data.chunk_bytes.*;
     const chunk = try Chunk.parse(&copy);
     var it = chunk.ringIterator();
@@ -414,7 +428,6 @@ test "aligned: a level pair across a chunk border, in the seam mesh that draws i
 }
 
 test "aligned: three cells level round a junction: it, and its quads that touch an edit" {
-    if (true) return error.SkipZigTest; // TODO(#36): remove when aligned is implemented
     var copy = test_data.chunk_bytes.*;
     const chunk = try Chunk.parse(&copy);
     const junction = chunk.cellTris(0)[Chunk.face_tris + Chunk.quad_tris];
@@ -428,7 +441,6 @@ test "aligned: three cells level round a junction: it, and its quads that touch 
 }
 
 test "aligned: never without an edit among the level cells" {
-    if (true) return error.SkipZigTest; // TODO(#36): remove when aligned is implemented
     var copy = test_data.chunk_bytes.*;
     const chunk = try Chunk.parse(&copy);
     const pair = ownPair(&chunk);
@@ -444,7 +456,6 @@ test "aligned: never without an edit among the level cells" {
 }
 
 test "aligned: 0.0001 m apart is not level" {
-    if (true) return error.SkipZigTest; // TODO(#36): remove when aligned is implemented
     var copy = test_data.chunk_bytes.*;
     const chunk = try Chunk.parse(&copy);
     const pair = ownPair(&chunk);
