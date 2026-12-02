@@ -10,11 +10,11 @@ pub const player = @import("player.zig");
 pub const burst = @import("burst.zig");
 pub const chunk = @import("chunk.zig");
 
-/// Registers every component and system on `world`. `ground` is what the
-/// player walks on; it must outlive `world` and only change between
-/// `ecs.progress` calls.
-pub fn register(world: *ecs.world_t, ground: *const core.ground.Ground) void {
-    player.register(world, ground);
+/// Registers every component and system on `world`. `around` is what the
+/// player walks on and round; it must outlive `world` and only change
+/// between `ecs.progress` calls.
+pub fn register(world: *ecs.world_t, around: *const player.Surroundings) void {
+    player.register(world, around);
     burst.register(world);
     chunk.register(world);
 }
@@ -29,10 +29,12 @@ test "register leaves a world that steps" {
             return 0;
         }
     };
-    const ground: core.ground.Ground = .of(Flat, &.{});
+    var blockers: core.Blockers = .init(@import("std").testing.allocator, core.world.chunk_radius, core.world.hex_size);
+    defer blockers.deinit();
+    const around: player.Surroundings = .{ .ground = .of(Flat, &.{}), .blockers = &blockers };
     const world = ecs.init();
     defer _ = ecs.fini(world);
-    register(world, &ground);
+    register(world, &around);
     _ = player.spawn(world, core.Vec3.zero, 0);
     try @import("std").testing.expect(ecs.progress(world, core.FixedClock.step_dt));
 }
