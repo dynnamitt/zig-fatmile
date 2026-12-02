@@ -23,6 +23,9 @@ pub fn tris(lod: Lod) usize {
 
 /// A hexagonal top as a fan from its first corner.
 const top_tris = 4;
+/// How far a stone's colours lean to the ground's at its centre
+/// (`ChunkMesh.Style.groundColor`), so it sits in the terrain under it.
+pub const ground_blend: f32 = 0.35;
 
 /// The mesh of `stones` at level `lod`, every tri wound counter-clockwise
 /// seen from outside the stone.
@@ -31,18 +34,21 @@ const top_tris = 4;
 pub fn build(gpa: std.mem.Allocator, stones: []const Stone, lod: Lod, style: ChunkMesh.Style) error{OutOfMemory}!PropMesh {
     var w: PropMesh.Writer = try .init(gpa, stones.len * tris(lod), style);
     for (stones) |s| {
-        w.prop(s.center, s.shade);
+        w.prop(s.center, s.shade, s.reach);
+        const ground = style.groundColor(s.center.y);
+        const side = palette.lerp(palette.stone_side, ground, ground_blend);
         const base = s.ring(.base);
         const top = s.ring(.top);
         switch (lod) {
             .near => {
                 const wall = s.ring(.wall);
-                w.band(base, wall, palette.stone_side);
-                w.band(wall, top, palette.stone_bevel);
+                w.band(base, wall, side);
+                w.band(wall, top, palette.lerp(palette.stone_bevel, ground, ground_blend));
             },
-            .far => w.band(base, top, palette.stone_side),
+            .far => w.band(base, top, side),
         }
-        for (1..1 + top_tris) |k| w.tri(.{ top[0], top[k], top[k + 1] }, palette.stone_top);
+        const top_color = palette.lerp(palette.stone_top, ground, ground_blend);
+        for (1..1 + top_tris) |k| w.tri(.{ top[0], top[k], top[k + 1] }, top_color);
     }
     return w.finish();
 }
@@ -77,18 +83,21 @@ test "each level's tri count, and every tri faces out of the stone" {
             try testing.expectEqual(s.center.x, m.centers[t * 6]);
             try testing.expectEqual(s.center.z, m.centers[t * 6 + 5]);
         }
-        try testing.expectEqual(0xFF, m.colors[3]);
+        // Alpha: the stone's size.
+        try testing.expectEqual(@as(u8, @intFromFloat(@round(0.4 / PropMesh.max_size * 0xFE))), m.colors[3]);
     }
 }
 
-test "the top is lit as a level face of stone colour" {
+test "the top is lit as a level face of stone colour, leaning to the ground's" {
     const stones = [_]Stone{testStone(.zero, Vec3.up)};
     const style: ChunkMesh.Style = .{};
     const m = try build(testing.allocator, &stones, .far, style);
     defer m.deinit(testing.allocator);
     const last = m.vertexCount() - 1;
-    const want = palette.shade(palette.stone_top, style.light(Vec3.up) * stones[0].shade);
-    try testing.expectEqual(want, std.mem.readInt(u32, m.colors[last * 4 ..][0..4], .big));
+    const top = palette.lerp(palette.stone_top, style.groundColor(0), ground_blend);
+    const want = palette.shade(top, style.light(Vec3.up) * stones[0].shade);
+    // RGB only: alpha holds the size.
+    try testing.expectEqual(want >> 8, std.mem.readInt(u32, m.colors[last * 4 ..][0..4], .big) >> 8);
 }
 
 test "stones read darker than the sand they lie on, tops lighter than sides" {

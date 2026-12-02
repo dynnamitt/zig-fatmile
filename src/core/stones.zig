@@ -14,8 +14,9 @@
 //! ones. Each stone's reach is drawn from one mix between `min_reach` and
 //! `max_reach`, leaning to small stones (`small_bias`); one that doesn't fit
 //! is tried once more a `size_step` smaller, so small parts get small stones
-//! because only those fit. A stone lies wholly inside its part (its centre
-//! at least its reach from every edge), and keeps clear of the part's other
+//! because only those fit. A stone's centre lies at least `inside` × its
+//! reach from every edge of its part, so it may hang over onto the next part
+//! whatever that one's slope, and it keeps clear of the part's other
 //! stones by both reaches plus the larger of the two stones' own `margin`s,
 //! drawn up to `max_margin`. With odds `clump` a new stone is drawn just
 //! clear of one already in its part, otherwise anywhere in it: tight groups
@@ -75,6 +76,10 @@ pub const Settings = struct {
     inset: [2]f32 = .{ 0.55, 0.75 },
     /// Light on a stone, as a fraction: each differs a little.
     shade: [2]f32 = .{ 0.85, 1 },
+    /// How far inside every edge of its part a stone's centre lies, as a
+    /// fraction of its reach: 1 keeps it wholly on the part; less lets it
+    /// hang over onto the next, for looser, less tidy clusters.
+    inside: f32 = 0.5,
     /// Failed tries in a row before a part takes no more stones; also tries
     /// at a shape before a stone is dropped.
     attempts: u32 = 12,
@@ -130,7 +135,7 @@ pub fn forPart(s: Settings, part: Part, cell: Hex, index: u8, gpa: std.mem.Alloc
     const up = part.normal();
     if (up.y < @cos(std.math.degreesToRadians(s.max_slope))) return;
     // No circle wider than `2·area / perimeter` fits in a convex polygon.
-    if (2 * area / part.perimeter() < s.min_reach) return;
+    if (2 * area / part.perimeter() < s.inside * s.min_reach) return;
     const target = cover(s, part) * area;
     if (!(target > 0)) return;
     var rng = Rng.init(s.seed, cell, index);
@@ -172,7 +177,7 @@ const Placer = struct {
                 },
                 .at => |at| at,
             };
-            if (plane.part.insideBy(&plane.edges, at, reach) and clearOf(placed, at, reach, d.margin)) break .{ reach, at };
+            if (plane.part.insideBy(&plane.edges, at, s.inside * reach) and clearOf(placed, at, reach, d.margin)) break .{ reach, at };
         } else return null;
         const flat = shape(s.*, rng) orelse return null;
         var base: [6]Vec3 = undefined;
@@ -257,7 +262,7 @@ test "shapes: convex hexagons, counter-clockwise, six different sides, reach 1" 
     try testing.expect(made > 480);
 }
 
-test "every stone lies inside its part, on it, and clear of the others" {
+test "every stone's centre lies `inside` its part, on it, and clear of the others" {
     var stones = try fixtureStones(NoEdits{});
     defer stones.deinit(testing.allocator);
     const chunk = try Chunk.parse(test_data.chunk_bytes);
@@ -267,7 +272,7 @@ test "every stone lies inside its part, on it, and clear of the others" {
         const part = try partOf(chunk, st);
         const n = part.normal();
         const c = part.slice();
-        try testing.expect(part.insideBy(&part.inward(n), st.center, st.reach * 0.999));
+        try testing.expect(part.insideBy(&part.inward(n), st.center, s.inside * st.reach * 0.999));
         // On the part's plane, its axis the part's normal.
         try testing.expectApproxEqAbs(0, st.center.sub(c[0]).dot(n), 1e-3);
         try testing.expectApproxEqAbs(1, st.up.dot(n), 1e-5);

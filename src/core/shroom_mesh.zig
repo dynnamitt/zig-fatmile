@@ -87,7 +87,8 @@ pub fn build(gpa: std.mem.Allocator, shrooms: []const Shroom, which: Which, styl
 }
 
 fn write(w: *PropMesh.Writer, s: Shroom, lod: PropMesh.Lod) void {
-    w.prop(s.center, s.shade);
+    // Infants are culled by size, like stones; big ones show to the fog.
+    w.prop(s.center, s.shade, if (s.age == .infant) s.cap_reach else null);
     const sp = Species.of(s.species);
     const sh = sp.shape(s.age);
     const g = sh.rings;
