@@ -56,6 +56,14 @@ pub fn setVec3(shader: rl.Shader, name: [:0]const u8, v: core.Vec3) void {
     rl.setShaderValue(shader, rl.getShaderLocation(shader, name), &v, .vec3); // extern: 3 packed f32s
 }
 
+/// The phase of a cycle now: worked out on the CPU in f64, as fragments
+/// may be mediump.
+/// @param rate {f64} cycles a second.
+/// @returns {f32} the phase, `0..1`.
+pub fn phase(rate: f64) f32 {
+    return @floatCast(@mod(rl.getTime() * rate, 1.0));
+}
+
 /// Sets a vec4 uniform to colour `c` (0xRRGGBBAA).
 pub fn setColor(shader: rl.Shader, name: [:0]const u8, c: u32) void {
     const v = color(c);

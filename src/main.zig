@@ -145,7 +145,13 @@ fn frame() callconv(.c) void {
     rl.beginDrawing();
     defer rl.endDrawing();
     rl.clearBackground(rl.getColor(core.palette.background)); // the sky covers it
-    const draws = scene.draw(view, sky, stream.loaded.items(.piece), stream.material, &.{ stream.loaded.items(.stones), stream.loaded.items(.shrooms), stream.loaded.items(.infants) }, stream.prop_material, world, clock.alpha());
+    // The dig arrows: on the gaps to the cell's targets, while it can be dug.
+    var gap_buf: [core.dig.max_gaps]core.dig.Gap = undefined;
+    const arrows = switch (verdict) {
+        .can_dig => |d| core.dig.gaps(&stream.terrain, cell.?, d.toward, &gap_buf),
+        else => gap_buf[0..0],
+    };
+    const draws = scene.draw(view, sky, stream.loaded.items(.piece), stream.material, stream.loaded.items(.stones), &.{ stream.loaded.items(.shrooms), stream.loaded.items(.infants) }, stream.prop_material, world, clock.alpha(), arrows);
 
     // CPU work = ECS steps + chunk loads + issuing draw calls, up to here.
     // Flush raylib's last draw batch first so it counts. GPU time isn't

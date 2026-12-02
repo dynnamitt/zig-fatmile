@@ -8,11 +8,13 @@
 //! shows at exactly one level. A piece with no far mesh shows its props
 //! only near (the infant shrooms). A small prop also stops at
 //! `core.PropMesh.cull_per_metre` × its size, from its alpha byte. Fogged
-//! like the terrain.
+//! like the terrain. The stones carry the dig arrows (`arrows.zig`), at
+//! `arrows.rock_alpha`.
 const std = @import("std");
 const rl = @import("raylib");
 const core = @import("core");
 const glsl = @import("glsl.zig");
+const arrows = @import("arrows.zig");
 
 const vs_body =
     \\IN vec3 vertexPosition;
@@ -26,6 +28,7 @@ const vs_body =
     \\uniform float sizeCull;
     \\OUT vec4 color;
     \\OUT float fog;
+    \\OUT vec2 local;
     \\void main() {
     \\    // By the prop's centre, so a prop shows whole or not at all.
     \\    float d = length(vertexTexCoord - viewPos.xz);
@@ -33,6 +36,7 @@ const vs_body =
     \\    float to = vertexColor.a < 1.0 ? min(showRange.y, vertexColor.a * sizeCull) : showRange.y;
     \\    bool show = d >= showRange.x && d < to;
     \\    color = vertexColor;
+    \\    local = vertexPosition.xz - viewPos.xz; // for the dig arrows
     \\    fog = smoothstep(fogStart, fogEnd, length(vertexPosition.xz - viewPos.xz));
     \\    gl_Position = show ? mvp * vec4(vertexPosition, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
     \\}
@@ -40,9 +44,13 @@ const vs_body =
 const fs_body =
     \\IN vec4 color;
     \\IN float fog;
+    \\IN vec2 local;
     \\uniform vec4 fogColor;
+    \\
+;
+const fs_main =
     \\void main() {
-    \\    FRAG_COLOR = vec4(mix(color.rgb, fogColor.rgb, fog), 1.0);
+    \\    FRAG_COLOR = vec4(mix(color.rgb * arrows(local), fogColor.rgb, fog), 1.0);
     \\}
 ;
 
@@ -69,10 +77,11 @@ pub const Material = struct {
     material: rl.Material,
     view_pos: c_int,
     show_range: c_int,
+    arrows: arrows.Locs,
 
     /// Call after the window opens.
     pub fn load() !Material {
-        const shader = try glsl.load(vs_body, fs_body);
+        const shader = try glsl.load(vs_body, fs_body ++ arrows.fs ++ fs_main);
         errdefer rl.unloadShader(shader);
         glsl.setFog(shader);
         // Alpha 1.0 is 255, and the writer stores size / max_size × 254.
@@ -83,6 +92,7 @@ pub const Material = struct {
             .material = material,
             .view_pos = rl.getShaderLocation(shader, "viewPos"),
             .show_range = rl.getShaderLocation(shader, "showRange"),
+            .arrows = .load(shader, arrows.rock_alpha),
         };
     }
 
@@ -117,9 +127,12 @@ pub fn upload(m: core.PropMesh) ?rl.Mesh {
 /// Draws the `pieces` in view from `eye`: those touching `frustum` that the
 /// fog doesn't wholly hide. A chunk with no near mesh shows all its props at
 /// the far level.
+/// @param gaps {[]const core.dig.Gap} the dig arrows over these props
+///   (`arrows.set`): the stones', none for the shrooms.
 /// @returns {usize} how many meshes were drawn.
-pub fn draw(pieces: []const Piece, frustum: core.Frustum, eye: core.Vec3, m: Material) usize {
+pub fn draw(pieces: []const Piece, frustum: core.Frustum, eye: core.Vec3, m: Material, gaps: []const core.dig.Gap) usize {
     rl.setShaderValue(m.material.shader, m.view_pos, &eye, .vec3);
+    arrows.set(m.material.shader, m.arrows, eye, gaps);
     var n: usize = 0;
     for (pieces) |p| {
         if (p.far == null and p.near == null) continue;

@@ -15,6 +15,9 @@ const ChunkMesh = @This();
 
 /// Edge distance on faces and junction tris: far past any line width.
 pub const no_rim = 1e3;
+/// The colour's alpha byte: the aligned flag (`colors`).
+pub const plain_alpha: u8 = 0xFF;
+pub const aligned_alpha: u8 = 0x00;
 
 pub const Style = struct {
     /// Height that maps to the top of the colour ramp.
@@ -50,7 +53,13 @@ pub const Style = struct {
 
 /// 3 floats per vertex.
 positions: []f32,
-/// RGBA bytes per vertex.
+/// RGBA bytes per vertex. The alpha byte isn't transparency: it is the
+/// aligned flag, 0x00 on the tris of an aligned gap quad or junction, else
+/// 0xFF; so the terrain's shader must not use it as alpha (an alpha test or
+/// blend would drop the aligned tris). A gap quad is
+/// aligned when its two cells' heights are exactly equal and one of them is
+/// edited, a junction when its three cells' are and one is edited; level
+/// cells straight from the generator never are.
 colors: []u8,
 /// 2 floats per vertex (a GPU texcoord). On a gap quad: the distances in
 /// metres to the quad's two rim edges (the owning cell's, then its
@@ -59,12 +68,6 @@ rims: []f32,
 /// 2 floats per vertex (the second GPU texcoord): likewise, to the quad's
 /// two bridge edges, which cross the gap.
 bridges: []f32,
-/// 4 equal bytes per vertex (GPU bone indices: raylib's one byte attribute
-/// besides colour): 1 on the tris of an aligned gap quad or junction, else
-/// 0. A gap quad is aligned when its two cells' heights are exactly equal
-/// and one of them is edited, a junction when its three cells' are and one
-/// is edited; level cells straight from the generator never are.
-aligned: []u8,
 
 /// A gap quad's edges: its two rims (each along one cell's side), then its
 /// two bridges. Each lies wholly in one of the quad's two tris.
@@ -82,7 +85,7 @@ pub fn bounds(m: ChunkMesh) Aabb {
 
 /// The mesh of `chunk`'s own triangles.
 /// @param chunk {Chunk} the parsed chunk.
-/// @param edits {anytype} has `fn edited(Hex) bool` (`Edits`), for `aligned`.
+/// @param edits {anytype} has `fn edited(Hex) bool` (`Edits`), for the aligned flag.
 /// @param style {Style} colours and light.
 /// @returns {ChunkMesh} every tri of `chunk.tris`; free with `deinit`.
 pub fn build(allocator: std.mem.Allocator, chunk: Chunk, edits: anytype, style: Style) error{OutOfMemory}!ChunkMesh {
@@ -98,7 +101,7 @@ pub fn build(allocator: std.mem.Allocator, chunk: Chunk, edits: anytype, style: 
 /// @param chunk {*const Chunk} the carrier, whose seam tris these are.
 /// @param mask {Chunk.SeamMask} bit `i` takes the tris keyed `chunk.groups()[i]`,
 ///   e.g. from `Chunk.drawnSeams`.
-/// @param edits {anytype} has `fn edited(Hex) bool` (`Edits`), for `aligned`.
+/// @param edits {anytype} has `fn edited(Hex) bool` (`Edits`), for the aligned flag.
 /// @param style {Style} colours and light.
 /// @returns {ChunkMesh} those tris, none if `mask` is 0; free with `deinit`.
 pub fn buildSeams(allocator: std.mem.Allocator, chunk: *const Chunk, mask: Chunk.SeamMask, edits: anytype, style: Style) error{OutOfMemory}!ChunkMesh {
@@ -130,7 +133,6 @@ pub fn deinit(m: ChunkMesh, allocator: std.mem.Allocator) void {
     allocator.free(m.colors);
     allocator.free(m.rims);
     allocator.free(m.bridges);
-    allocator.free(m.aligned);
 }
 
 /// The edges of a gap quad (`Chunk.quadCorners`): its rims `d`–`a` and
@@ -187,9 +189,7 @@ const Writer = struct {
         const rims = try allocator.alloc(f32, n * 2);
         errdefer allocator.free(rims);
         const bridges = try allocator.alloc(f32, n * 2);
-        errdefer allocator.free(bridges);
-        const aligned = try allocator.alloc(u8, n * 4);
-        return .{ .mesh = .{ .positions = positions, .colors = colors, .rims = rims, .bridges = bridges, .aligned = aligned }, .style = style };
+        return .{ .mesh = .{ .positions = positions, .colors = colors, .rims = rims, .bridges = bridges }, .style = style };
     }
 
     /// Writes a run of tris: `faces` face tris, then `quad_tris` gap-quad
@@ -215,7 +215,7 @@ const Writer = struct {
             const i = w.n * 3 + k;
             w.mesh.positions[i * 3 ..][0..3].* = .{ v.x, v.y, v.z };
             std.mem.writeInt(u32, w.mesh.colors[i * 4 ..][0..4], color, .big); // RGBA byte order
-            w.mesh.aligned[i * 4 ..][0..4].* = @splat(@intFromBool(aligned));
+            w.mesh.colors[i * 4 + 3] = if (aligned) aligned_alpha else plain_alpha;
             const e = edges orelse {
                 w.mesh.rims[i * 2 ..][0..2].* = @splat(no_rim);
                 w.mesh.bridges[i * 2 ..][0..2].* = @splat(no_rim);
@@ -365,14 +365,13 @@ fn setHeights(chunk: *const Chunk, cells: []const Hex, h: f32) !void {
 }
 
 /// Builds `chunk`'s own mesh (`mask` null) or its seam mesh of `mask`, and
-/// checks its `aligned` tri by tri, for a chunk whose only level cells are
+/// checks its aligned flag (the colours' alpha) tri by tri, for a chunk whose only level cells are
 /// `level`: a tri is aligned when its corners lie in 2 or 3 of `level` and
 /// none outside, one of them edited. Its 3 vertices agree.
 /// @returns {usize} the number of aligned tris.
 fn alignedCount(chunk: *const Chunk, mask: ?Chunk.SeamMask, level: []const Hex, edits: EditedCells) !usize {
     const m = if (mask) |k| try buildSeams(testing.allocator, chunk, k, edits, .{}) else try build(testing.allocator, chunk.*, edits, .{});
     defer m.deinit(testing.allocator);
-    try testing.expectEqual(m.vertexCount() * 4, m.aligned.len);
     var n: usize = 0;
     for (0..m.vertexCount() / 3) |t| {
         const p = m.positions[t * 9 ..][0..9];
@@ -384,7 +383,7 @@ fn alignedCount(chunk: *const Chunk, mask: ?Chunk.SeamMask, level: []const Hex, 
         const spans = !(cells[0].eql(cells[1]) and cells[1].eql(cells[2]));
         const dug = edits.edited(cells[0]) or edits.edited(cells[1]) or edits.edited(cells[2]);
         const want = inside and spans and dug;
-        for (m.aligned[t * 12 ..][0..12]) |a| try testing.expectEqual(@intFromBool(want), a);
+        for (0..3) |k| try testing.expectEqual(if (want) aligned_alpha else plain_alpha, m.colors[(t * 3 + k) * 4 + 3]);
         n += @intFromBool(want);
     }
     return n;
