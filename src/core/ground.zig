@@ -9,6 +9,14 @@ const std = @import("std");
 const Vec3 = @import("vec.zig").Vec3;
 const Tri = @import("Chunk.zig").Tri;
 
+/// Top of a standing player's head above the ground, in metres: a little
+/// over the eye (`game.player.eye_height`). Scenery that the player walks
+/// under clears it (`Species`).
+pub const head_height: f32 = 1.85;
+/// Top of a crouching player's head: the crouch to come. Scenery that the
+/// player crouches under clears it.
+pub const crouch_head_height: f32 = 1.0;
+
 /// Ground height lookup, so the rule runs on terrain, test planes or
 /// anything else. `heightAt` is null where there is no ground (off the
 /// world, or a chunk that isn't loaded): the walker never steps there.

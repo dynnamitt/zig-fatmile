@@ -118,9 +118,16 @@ pub fn touchesEdit(s: Settings, part: Part, edited: anytype) bool {
 /// @param terrain {*const Terrain} holds the stone's cell; a stone of a cell
 ///   that isn't loaded is kept.
 pub fn clearedBy(s: Settings, terrain: *const Terrain, cell: Hex, stone: Stone) bool {
+    return partTouches(s.hex_size, terrain, stone.cell, stone.part, cell);
+}
+
+/// Whether part `index` of loaded cell `owner` touches `cell`: `clearedBy`'s
+/// rule, for anything placed on a part (`shrooms` too).
+/// @returns {bool} false if `owner` isn't loaded.
+pub fn partTouches(hex_size: f32, terrain: *const Terrain, owner: Hex, index: u8, cell: Hex) bool {
     // Only a cell or its neighbours own parts touching it.
-    if (stone.cell.distance(cell) > 1) return false;
-    return touchesEdit(s, terrain.part(stone.cell, stone.part) orelse return false, OneCell{ .cell = cell });
+    if (owner.distance(cell) > 1) return false;
+    return touchesEdit(.{ .hex_size = hex_size }, terrain.part(owner, index) orelse return false, OneCell{ .cell = cell });
 }
 
 const OneCell = struct {
@@ -216,7 +223,7 @@ fn clearOf(placed: []const Stone, p: Vec3, reach: f32, margin: f32) bool {
 }
 
 /// The area of an outline in the plane.
-fn flatArea(o: [6][2]f32) f32 {
+pub fn flatArea(o: [6][2]f32) f32 {
     var sum: f32 = 0;
     for (0..6) |i| {
         const a = o[i];
@@ -257,7 +264,7 @@ fn shape(s: Settings, rng: *Rng) ?[6][2]f32 {
 }
 
 /// Whether each corner turns counter-clockwise (left), so the outline is convex.
-fn isConvex(o: [6][2]f32) bool {
+pub fn isConvex(o: [6][2]f32) bool {
     for (0..6) |i| {
         const a = o[i];
         const b = o[(i + 1) % 6];
@@ -268,7 +275,7 @@ fn isConvex(o: [6][2]f32) bool {
 }
 
 /// Whether no two sides are within `min` of the same length.
-fn sidesDiffer(o: [6][2]f32, min: f32) bool {
+pub fn sidesDiffer(o: [6][2]f32, min: f32) bool {
     var sides: [6]f32 = undefined;
     for (&sides, 0..) |*l, i| {
         const a = o[i];
@@ -282,26 +289,29 @@ fn sidesDiffer(o: [6][2]f32, min: f32) bool {
 }
 
 /// The random factor of one part: a SplitMix64 stream seeded from the
-/// settings' seed and the part's cell and index alone.
-const Rng = struct {
+/// settings' seed and the part's cell and index alone. `shrooms` draws
+/// from it too, with its own seed.
+pub const Rng = struct {
     inner: std.Random.SplitMix64,
 
-    fn init(seed: u32, cell: Hex, part: u8) Rng {
+    /// @param part {u8} the part's index, or any other number for another
+    ///   stream of the same cell.
+    pub fn init(seed: u32, cell: Hex, part: u8) Rng {
         const key = [_]i32{ cell.q, cell.r, part };
         return .{ .inner = .init(std.hash.Wyhash.hash(seed, std.mem.asBytes(&key))) };
     }
 
     /// Uniform in `0..1`, 1 excluded.
-    fn unit(r: *Rng) f32 {
+    pub fn unit(r: *Rng) f32 {
         return @as(f32, @floatFromInt(r.inner.next() >> 40)) / (1 << 24);
     }
 
     /// Uniform in `0..n`, `n` excluded.
-    fn index(r: *Rng, n: usize) usize {
+    pub fn index(r: *Rng, n: usize) usize {
         return @intCast(r.inner.next() % n);
     }
 
-    fn range(r: *Rng, lo_hi: [2]f32) f32 {
+    pub fn range(r: *Rng, lo_hi: [2]f32) f32 {
         return lo_hi[0] + (lo_hi[1] - lo_hi[0]) * r.unit();
     }
 };
