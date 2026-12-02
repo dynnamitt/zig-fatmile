@@ -174,7 +174,7 @@ fn refresh(s: *TerrainStream) error{OutOfMemory}!void {
         piece.seams = null;
         piece.bounds = own;
         if (want == 0) continue;
-        const cpu = core.ChunkMesh.buildSeams(s.gpa, &chunk, want, style) catch {
+        const cpu = core.ChunkMesh.buildSeams(s.gpa, &chunk, want, &s.edits, style) catch {
             complete = false;
             continue;
         };
@@ -354,7 +354,7 @@ fn load(s: *TerrainStream, coord: core.Hex) !void {
     const chunk = try core.Chunk.parse(bytes);
     if (!chunk.coord.eql(coord)) return error.WrongChunk;
 
-    const cpu = try core.ChunkMesh.build(s.gpa, chunk, style);
+    const cpu = try core.ChunkMesh.build(s.gpa, chunk, &s.edits, style);
     defer cpu.deinit(s.gpa);
     try s.loaded.ensureUnusedCapacity(s.gpa, 1);
     try s.terrain.insert(chunk);
