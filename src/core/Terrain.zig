@@ -4,6 +4,7 @@
 const std = @import("std");
 const Hex = @import("Hex.zig");
 const Chunk = @import("Chunk.zig");
+const Part = @import("Part.zig");
 const ground = @import("ground.zig");
 const Vec3 = @import("vec.zig").Vec3;
 const Terrain = @This();
@@ -79,10 +80,12 @@ pub fn cellTris(t: *const Terrain, h: Hex) ?[]align(1) const Chunk.Tri {
 /// A loaded cell's face rim: its corners in order round it, at its height.
 /// @returns {?[6]Vec3} the corners, or null if its chunk isn't loaded.
 pub fn faceRim(t: *const Terrain, h: Hex) ?[6]Vec3 {
-    const face = (t.cellTris(h) orelse return null)[0..Chunk.face_tris];
-    var rim: [6]Vec3 = undefined;
-    for (face, &rim) |tri, *v| v.* = tri.b; // face tris are (centre, corner, next corner)
-    return rim;
+    return Chunk.faceRim(t.cellTris(h) orelse return null);
+}
+
+/// Part `index` of loaded cell `h` (`Part.of`), or null if its chunk isn't loaded.
+pub fn part(t: *const Terrain, h: Hex, index: u8) ?Part {
+    return .of(t.cellTris(h) orelse return null, index);
 }
 
 /// Cell whose flat top (its face, not a gap or junction) covers a world

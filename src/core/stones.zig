@@ -1,6 +1,6 @@
 //! Where stones lie: in clusters over a chunk's terrain, part by part.
 //!
-//! A cell's `tri_sequence` makes `parts_per_cell` parts (`Part`), each a flat
+//! A cell's `tri_sequence` makes `Part.per_cell` parts (`Part`), each a flat
 //! convex polygon: its hex top, its 3 gap quads and its 2 junction tris.
 //! Placement depends on a part's area and outline alone, never on how many
 //! tris it is cut into.
@@ -28,6 +28,7 @@
 //! nothing stored but the edit (`clearedBy` names the ones a dig clears).
 const std = @import("std");
 const Chunk = @import("Chunk.zig");
+const Part = @import("Part.zig");
 const Fbm = @import("Fbm.zig");
 const Hex = @import("Hex.zig");
 const Stone = @import("Stone.zig");
@@ -86,87 +87,13 @@ const min_side_difference: f32 = 0.02;
 /// it touch the stone it was drawn beside.
 const clump_slack: f32 = 1e-3;
 
-/// Parts in a cell's `tri_sequence`: its hex top, 3 gap quads, 2 junctions.
-pub const parts_per_cell = 6;
-
-/// One part of a cell's ground: a flat convex polygon, its corners
-/// counter-clockwise seen from above. A gap quad is flat because its two
-/// long sides are facing sides of two level hex tops, which are parallel.
-pub const Part = struct {
-    corners: [6]Vec3,
-    /// Corners in use: 6, 4 or 3.
-    n: u8,
-
-    pub const Kind = enum { top, quad, junction };
-
-    /// What part `index` of a cell is: 0 its top, 1–3 its gap quads, 4–5 its junctions.
-    pub fn kind(index: u8) Kind {
-        return switch (index) {
-            0 => .top,
-            1...3 => .quad,
-            else => .junction,
-        };
-    }
-
-    /// Part `index` (below `parts_per_cell`) of a cell's `tri_sequence` `tris`.
-    pub fn of(tris: []align(1) const Chunk.Tri, index: u8) Part {
-        std.debug.assert(tris.len == Chunk.tri_sequence and index < parts_per_cell);
-        var p: Part = .{ .corners = undefined, .n = undefined };
-        switch (kind(index)) {
-            .top => {
-                // Face tris are (centre, corner, next corner).
-                p.n = 6;
-                for (tris[0..Chunk.face_tris], &p.corners) |t, *c| c.* = t.b;
-            },
-            .quad => {
-                // A quad's tris are `[a,b,c], [a,c,d]`.
-                const t = tris[Chunk.face_tris + 2 * @as(usize, index - 1) ..];
-                p.n = 4;
-                p.corners[0..4].* = .{ t[0].a, t[0].b, t[0].c, t[1].c };
-            },
-            .junction => {
-                const t = tris[Chunk.face_tris + Chunk.quad_tris + @as(usize, index - 4)];
-                p.n = 3;
-                p.corners[0..3].* = .{ t.a, t.b, t.c };
-            },
-        }
-        if (p.areaVector().y < 0) std.mem.reverse(Vec3, p.corners[0..p.n]);
-        return p;
-    }
-
-    pub fn slice(p: *const Part) []const Vec3 {
-        return p.corners[0..p.n];
-    }
-
-    /// The centre of its area.
-    pub fn centroid(p: *const Part) Vec3 {
-        const c = p.slice();
-        var sum = Vec3.zero;
-        var area: f32 = 0;
-        for (1..c.len - 1) |i| {
-            const a = c[i].sub(c[0]).cross(c[i + 1].sub(c[0])).length();
-            sum = sum.add(c[0].add(c[i]).add(c[i + 1]).scale(a / 3));
-            area += a;
-        }
-        return sum.scale(1 / area);
-    }
-
-    /// Along the part's normal, twice its area (Newell's method).
-    fn areaVector(p: *const Part) Vec3 {
-        const c = p.slice();
-        var sum = Vec3.zero;
-        for (1..c.len - 1) |i| sum = sum.add(c[i].sub(c[0]).cross(c[i + 1].sub(c[0])));
-        return sum;
-    }
-};
-
 /// Appends chunk `chunk`'s stones to `out`, cell by cell and part by part.
 /// @param edited {anytype} has `fn edited(Hex) bool`: whether a cell has a
 ///   stored edit (`Edits`). Parts touching one get no stones.
 pub fn forChunk(s: Settings, chunk: Chunk, edited: anytype, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Stone)) error{OutOfMemory}!void {
     for (chunk.cells, 0..) |cell, i| {
         const tris = chunk.cellTris(i);
-        for (0..parts_per_cell) |k| {
+        for (0..Part.per_cell) |k| {
             const part: Part = .of(tris, @intCast(k));
             if (touchesEdit(s, part, edited)) continue;
             try forPart(s, part, cell.hex(), @intCast(k), gpa, out);
@@ -193,8 +120,7 @@ pub fn touchesEdit(s: Settings, part: Part, edited: anytype) bool {
 pub fn clearedBy(s: Settings, terrain: *const Terrain, cell: Hex, stone: Stone) bool {
     // Only a cell or its neighbours own parts touching it.
     if (stone.cell.distance(cell) > 1) return false;
-    const tris = terrain.cellTris(stone.cell) orelse return false;
-    return touchesEdit(s, Part.of(tris, stone.part), OneCell{ .cell = cell });
+    return touchesEdit(s, terrain.part(stone.cell, stone.part) orelse return false, OneCell{ .cell = cell });
 }
 
 const OneCell = struct {
@@ -216,37 +142,20 @@ pub fn cover(s: Settings, part: Part) f32 {
 /// @param cell {Hex} the cell owning the part.
 /// @param index {u8} its index in the cell (`Part.of`).
 pub fn forPart(s: Settings, part: Part, cell: Hex, index: u8, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Stone)) error{OutOfMemory}!void {
-    const c = part.slice();
-    const area_vector = part.areaVector();
-    const area = area_vector.length() / 2;
+    const fan = part.fan();
+    const area = fan[part.n - 3];
     if (!(area > 0)) return;
-    const up = area_vector.normalize();
+    const up = part.normal();
     if (up.y < @cos(std.math.degreesToRadians(s.max_slope))) return;
-
-    // Each edge's unit normal into the part, and the perimeter.
-    var inward: [6]Vec3 = undefined;
-    var perimeter: f32 = 0;
-    for (c, 0..) |a, i| {
-        const along = c[(i + 1) % c.len].sub(a);
-        perimeter += along.length();
-        inward[i] = up.cross(along).normalize();
-    }
     // No circle wider than `2·area / perimeter` fits in a convex polygon.
-    if (2 * area / perimeter < s.min_reach) return;
-
+    if (2 * area / part.perimeter() < s.min_reach) return;
     const target = cover(s, part) * area;
     if (!(target > 0)) return;
-    // A fan from the first corner: its tris' areas, running.
-    var fan: [4]f32 = undefined;
-    var running: f32 = 0;
-    for (1..c.len - 1) |i| {
-        running += c[i].sub(c[0]).cross(c[i + 1].sub(c[0])).length() / 2;
-        fan[i - 1] = running;
-    }
 
+    const edges = part.inward(up);
     // The part's plane: `e1`, `e2` and `up` form a right-handed frame, so a
     // rising angle in (e1, e2) turns counter-clockwise round `up`.
-    const e1 = c[1].sub(c[0]).normalize();
+    const e1 = part.corners[1].sub(part.corners[0]).normalize();
     const e2 = up.cross(e1);
     var rng = Rng.init(s.seed, cell, index);
     const first = out.items.len;
@@ -256,20 +165,22 @@ pub fn forPart(s: Settings, part: Part, cell: Hex, index: u8, gpa: std.mem.Alloc
     while (covered < target and fails < s.attempts) {
         const drawn = s.min_reach * @exp(log_span * std.math.pow(f32, rng.unit(), s.small_bias));
         const margin = rng.range(.{ 0, s.max_margin });
-        const clumped = rng.unit() < s.clump;
-        const pick = rng.unit();
-        const angle = rng.range(.{ 0, std.math.tau });
-        const spot = uniformIn(c, fan[0 .. c.len - 2], rng.unit(), rng.unit(), rng.unit());
         const placed = out.items[first..];
-        const fit: ?struct { Vec3, f32 } = for ([_]f32{ drawn, @max(s.min_reach, drawn * s.size_step) }) |reach| {
-            const p = if (clumped and placed.len > 0) beside: {
-                const o = placed[@min(placed.len - 1, @as(usize, @intFromFloat(pick * @as(f32, @floatFromInt(placed.len)))))];
-                const dir = e1.scale(@cos(angle)).add(e2.scale(@sin(angle)));
-                break :beside o.center.add(dir.scale(o.reach + reach + @max(o.margin, margin) + clump_slack));
-            } else spot;
-            if (insideBy(c, &inward, p, reach) and clearOf(placed, p, reach, margin)) break .{ p, reach };
+        // Beside a stone of the part, in a direction, or anywhere in it.
+        const Spot = union(enum) { beside: struct { *const Stone, Vec3 }, at: Vec3 };
+        const spot: Spot = if (placed.len > 0 and rng.unit() < s.clump) beside: {
+            const angle = rng.range(.{ 0, std.math.tau });
+            break :beside .{ .beside = .{ &placed[rng.index(placed.len)], e1.scale(@cos(angle)).add(e2.scale(@sin(angle))) } };
+        } else .{ .at = part.uniformAt(fan, rng.unit(), rng.unit(), rng.unit()) };
+        // As drawn, or once more a step smaller.
+        const fit: ?struct { f32, Vec3 } = for ([_]f32{ drawn, @max(s.min_reach, drawn * s.size_step) }) |reach| {
+            const p = switch (spot) {
+                .beside => |b| b[0].center.add(b[1].scale(b[0].reach + reach + @max(b[0].margin, margin) + clump_slack)),
+                .at => |p| p,
+            };
+            if (part.insideBy(&edges, p, reach) and clearOf(placed, p, reach, margin)) break .{ reach, p };
         } else null;
-        const p, const reach = fit orelse {
+        const reach, const p = fit orelse {
             fails += 1;
             continue;
         };
@@ -294,28 +205,6 @@ pub fn forPart(s: Settings, part: Part, cell: Hex, index: u8, gpa: std.mem.Alloc
             .shade = rng.range(s.shade),
         });
     }
-}
-
-/// A point uniform over convex polygon `c`, from three uniform draws: the
-/// first picks a tri of its fan by `fan` (each tri's running area), the
-/// other two a point in it.
-fn uniformIn(c: []const Vec3, fan: []const f32, pick: f32, du: f32, dv: f32) Vec3 {
-    const at = pick * fan[fan.len - 1];
-    const i = for (fan, 0..) |f, i| {
-        if (at < f) break i;
-    } else fan.len - 1;
-    // Fold the unit square's far half back into the tri.
-    const u, const v = if (du + dv > 1) .{ 1 - du, 1 - dv } else .{ du, dv };
-    return c[0].add(c[i + 1].sub(c[0]).scale(u)).add(c[i + 2].sub(c[0]).scale(v));
-}
-
-/// Whether `p`, in a polygon's plane, lies at least `d` inside every edge.
-/// @param inward {[]const Vec3} each edge's unit normal into the polygon.
-fn insideBy(c: []const Vec3, inward: []const Vec3, p: Vec3, d: f32) bool {
-    for (c, inward[0..c.len]) |a, n| {
-        if (p.sub(a).dot(n) < d) return false;
-    }
-    return true;
 }
 
 /// Whether a stone at `p` of `reach` and `margin` keeps clear of `placed`.
@@ -356,10 +245,13 @@ fn shape(s: Settings, rng: *Rng) ?[6][2]f32 {
             // Stretch along `axis`.
             const along = (stretch - 1) * (x * axis[0] + y * axis[1]);
             p.* = .{ x + along * axis[0], y + along * axis[1] };
-            far = @max(far, @sqrt(p[0] * p[0] + p[1] * p[1]));
+            far = @max(far, p[0] * p[0] + p[1] * p[1]);
         }
+        // Both checks hold at any scale: scale only an outline that passes.
+        far = @sqrt(far);
+        if (!isConvex(o) or !sidesDiffer(o, min_side_difference * far)) continue;
         for (&o) |*p| p.* = .{ p[0] / far, p[1] / far };
-        if (isConvex(o) and sidesDiffer(o, min_side_difference)) return o;
+        return o;
     }
     return null;
 }
@@ -394,14 +286,19 @@ fn sidesDiffer(o: [6][2]f32, min: f32) bool {
 const Rng = struct {
     inner: std.Random.SplitMix64,
 
-    fn init(seed: u32, cell: Hex, index: u8) Rng {
-        const key = [_]i32{ cell.q, cell.r, index };
+    fn init(seed: u32, cell: Hex, part: u8) Rng {
+        const key = [_]i32{ cell.q, cell.r, part };
         return .{ .inner = .init(std.hash.Wyhash.hash(seed, std.mem.asBytes(&key))) };
     }
 
     /// Uniform in `0..1`, 1 excluded.
     fn unit(r: *Rng) f32 {
         return @as(f32, @floatFromInt(r.inner.next() >> 40)) / (1 << 24);
+    }
+
+    /// Uniform in `0..n`, `n` excluded.
+    fn index(r: *Rng, n: usize) usize {
+        return @intCast(r.inner.next() % n);
     }
 
     fn range(r: *Rng, lo_hi: [2]f32) f32 {
@@ -434,45 +331,11 @@ fn partOf(chunk: Chunk, st: Stone) !Part {
     return error.NoSuchCell;
 }
 
-fn triArea(t: Chunk.Tri) f32 {
-    return t.b.sub(t.a).cross(t.c.sub(t.a)).length() / 2;
-}
-
 fn median(gpa: std.mem.Allocator, values: []const f32) !f32 {
     const sorted = try gpa.dupe(f32, values);
     defer gpa.free(sorted);
     std.mem.sort(f32, sorted, {}, std.sort.asc(f32));
     return sorted[sorted.len / 2];
-}
-
-test "parts: flat convex polygons, counter-clockwise, that tile a cell's tris" {
-    const chunk = try Chunk.parse(test_data.chunk_bytes);
-    for (0..chunk.cells.len) |i| {
-        const tris = chunk.cellTris(i);
-        var tri_area: f32 = 0;
-        for (tris) |t| tri_area += triArea(t);
-        var part_area: f32 = 0;
-        for (0..parts_per_cell) |k| {
-            const p: Part = .of(tris, @intCast(k));
-            try testing.expectEqual(@as(u8, switch (Part.kind(@intCast(k))) {
-                .top => 6,
-                .quad => 4,
-                .junction => 3,
-            }), p.n);
-            const av = p.areaVector();
-            try testing.expect(av.y > 0);
-            part_area += av.length() / 2;
-            const n = av.normalize();
-            const c = p.slice();
-            for (c, 0..) |a, j| {
-                try testing.expectApproxEqAbs(0, a.sub(c[0]).dot(n), 1e-3);
-                const b = c[(j + 1) % c.len];
-                const d = c[(j + 2) % c.len];
-                try testing.expect(b.sub(a).cross(d.sub(b)).dot(n) > 0);
-            }
-        }
-        try testing.expectApproxEqRel(tri_area, part_area, 1e-4);
-    }
 }
 
 test "shapes: convex hexagons, counter-clockwise, six different sides, reach 1" {
@@ -498,12 +361,9 @@ test "every stone lies inside its part, on it, and clear of the others" {
     try testing.expect(stones.items.len > 500);
     for (stones.items, 0..) |st, i| {
         const part = try partOf(chunk, st);
-        const n = part.areaVector().normalize();
+        const n = part.normal();
         const c = part.slice();
-        for (c, 0..) |a, k| {
-            const inward = n.cross(c[(k + 1) % c.len].sub(a)).normalize();
-            try testing.expect(st.center.sub(a).dot(inward) >= st.reach * 0.999);
-        }
+        try testing.expect(part.insideBy(&part.inward(n), st.center, st.reach * 0.999));
         // On the part's plane, its axis the part's normal.
         try testing.expectApproxEqAbs(0, st.center.sub(c[0]).dot(n), 1e-3);
         try testing.expectApproxEqAbs(1, st.up.dot(n), 1e-5);
@@ -536,9 +396,9 @@ test "size and density don't depend on the part's kind" {
     // Stones and area of the parts with at least half the most cover.
     var count: [3]f32 = @splat(0);
     var area: [3]f32 = @splat(0);
-    for (0..chunk.cells.len) |i| for (0..parts_per_cell) |k| {
+    for (0..chunk.cells.len) |i| for (0..Part.per_cell) |k| {
         const p: Part = .of(chunk.cellTris(i), @intCast(k));
-        if (cover(s, p) >= s.max_cover / 2) area[@backingInt(Part.kind(@intCast(k)))] += p.areaVector().length() / 2;
+        if (cover(s, p) >= s.max_cover / 2) area[@backingInt(Part.kind(@intCast(k)))] += p.area();
     };
     for (stones.items) |st| {
         const kind = @backingInt(Part.kind(st.part));
@@ -602,7 +462,7 @@ test "stones cluster: many parts have none, some hold several, of every kind" {
         gop.value_ptr.* = if (gop.found_existing) gop.value_ptr.* + 1 else 1;
         kinds[@backingInt(Part.kind(st.part))] += 1;
     }
-    const parts: f32 = @floatFromInt(chunk.cells.len * parts_per_cell);
+    const parts: f32 = @floatFromInt(chunk.cells.len * Part.per_cell);
     const covered = @as(f32, @floatFromInt(per_part.count())) / parts;
     try testing.expect(covered > 0.05 and covered < 0.6);
     var most: u32 = 0;
@@ -651,7 +511,7 @@ test "every part touches its own cell, and only it or its neighbours" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
     const s: Settings = .{};
     for (chunk.cells, 0..) |cell, i| {
-        for (0..parts_per_cell) |k| {
+        for (0..Part.per_cell) |k| {
             const part: Part = .of(chunk.cellTris(i), @intCast(k));
             var own = false;
             for (part.slice()) |v| {

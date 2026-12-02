@@ -3,8 +3,8 @@
 //! both the native and the web build), parses it into `terrain`, uploads its
 //! own mesh, and keeps per chunk one mesh of the seam tris `core.Chunk.SeamKey.drawn`
 //! allows, which fill the gaps towards chunks that aren't loaded. The seam
-//! meshes and the draw list (`pieces`) are rebuilt only when a chunk loads or
-//! unloads. Each chunk's stones (`core.stones`) are spawned as entities
+//! meshes are rebuilt only when a chunk loads or unloads. What to draw is
+//! the loaded chunks' `piece` and `stones` columns. Each chunk's stones (`core.stones`) are spawned as entities
 //! (`game.stone`) under one parent, a few frames after it loads at most
 //! (`stone_loads_per_frame`, nearest first: new chunks load far off, in the
 //! fog), and are deleted with it; a dig keeps them, but for the ones round
@@ -32,14 +32,13 @@ const Loaded = struct {
     bytes: []u8,
     /// Views into `bytes`.
     chunk: core.Chunk,
-    mesh: rl.Mesh,
-    /// Round `mesh`.
+    /// Its own mesh and one mesh of the seams in `seam_mask` (null while
+    /// that is 0), with bounds round both.
+    piece: terrain_render.Piece,
+    /// Round its own mesh.
     bounds: core.Aabb,
-    /// The seam groups in `seam_mesh`.
+    /// The seam groups in `piece.seams`.
     seam_mask: core.Chunk.SeamMask = 0,
-    /// One mesh of the seams in `seam_mask`; null while that is 0.
-    seam_mesh: ?rl.Mesh = null,
-    seam_bounds: core.Aabb = .empty,
     /// The parent of the chunk's stone entities (`game.stone`); null until
     /// they are spawned.
     stone_parent: ?ecs.entity_t = null,
@@ -69,9 +68,7 @@ stone_buf: std.ArrayListUnmanaged(core.Stone) = .empty,
 loaded: std.MultiArrayList(Loaded) = .empty,
 /// Chunks that failed to load, so they aren't retried every frame.
 broken: std.ArrayList(core.Hex) = .empty,
-/// What to draw (before culling); rebuilt when a chunk loads or unloads.
-pieces: std.ArrayList(terrain_render.Piece) = .empty,
-/// Set when the loaded set changed and `pieces` or a seam mesh is out of date.
+/// Set when the loaded set changed and a seam mesh is out of date.
 stale: bool = false,
 /// Whether the current run of failed refreshes was logged, so a lasting
 /// shortage logs once, not every frame.
@@ -100,7 +97,6 @@ pub fn deinit(s: *TerrainStream) void {
     while (s.loaded.len > 0) s.unload(0);
     s.loaded.deinit(s.gpa);
     s.broken.deinit(s.gpa);
-    s.pieces.deinit(s.gpa);
     s.terrain.deinit();
     s.edits.deinit();
     s.edit_buf.deinit(s.gpa);
@@ -112,8 +108,7 @@ pub fn deinit(s: *TerrainStream) void {
 /// Loads up to `budget` missing chunks round world point `x`, `z` and frees
 /// those out of range; gives up to `stone_budget` loaded chunks their
 /// stones, nearest first, and builds or frees near stone meshes for an eye
-/// there; after any change, rebuilds the seam meshes that changed and the
-/// draw list.
+/// there; after any change, rebuilds the seam meshes that changed.
 pub fn update(s: *TerrainStream, x: f32, z: f32, budget: usize, stone_budget: usize) void {
     var load_buf: [core.Hex.rangeCount(core.streaming.chunk_range.load)]core.Hex = undefined;
     var unload_buf: [core.Hex.rangeCount(core.streaming.chunk_range.keep)]core.Hex = undefined;
@@ -134,36 +129,25 @@ pub fn update(s: *TerrainStream, x: f32, z: f32, budget: usize, stone_budget: us
     if (s.refresh()) {
         s.refresh_failure_logged = false;
     } else |_| if (!s.refresh_failure_logged) {
-        std.log.err("out of memory: some terrain seams or the draw list are behind; retrying each frame", .{});
+        std.log.err("out of memory: some terrain seams are behind; retrying each frame", .{});
         s.refresh_failure_logged = true;
     }
 }
 
-/// The stone meshes to draw, one per loaded chunk: none while `pieces` is
-/// behind (a failed `refresh` leaves it empty), so stones never stand on
-/// terrain that isn't drawn.
-pub fn stonePieces(s: *const TerrainStream) []const stone_render.Piece {
-    return if (s.pieces.items.len == s.loaded.len) s.loaded.items(.stones) else &.{};
-}
-
-/// Rebuilds each chunk's seam mesh whose drawn seams changed, then `pieces`.
-/// A chunk whose seam mesh fails to build draws no seams until a retry
-/// works: its old mesh may hold seams a loaded owner now draws itself, and
-/// drawing both would z-fight. `stale` then stays set, so the next `update`
-/// retries. If `pieces` can't be rebuilt it is left empty: it may name
-/// freed meshes.
+/// Rebuilds each chunk's seam mesh whose drawn seams changed. A chunk
+/// whose seam mesh fails to build draws no seams until a retry works: its
+/// old mesh may hold seams a loaded owner now draws itself, and drawing
+/// both would z-fight. `stale` then stays set, so the next `update` retries.
 fn refresh(s: *TerrainStream) error{OutOfMemory}!void {
     var complete = true;
     const set: core.Chunk.LoadedSet = .{ .coords = s.loaded.items(.coord) };
-    const seam_meshes = s.loaded.items(.seam_mesh);
-    const seam_bounds = s.loaded.items(.seam_bounds);
-    for (s.loaded.items(.chunk), s.loaded.items(.seam_mask), seam_meshes, seam_bounds) |chunk, *mask, *mesh, *bounds| {
+    for (s.loaded.items(.chunk), s.loaded.items(.seam_mask), s.loaded.items(.piece), s.loaded.items(.bounds)) |chunk, *mask, *piece, own| {
         const want = chunk.drawnSeams(set);
         if (want == mask.*) continue;
-        if (mesh.*) |old| rl.unloadMesh(old);
+        if (piece.seams) |old| rl.unloadMesh(old);
         mask.* = 0;
-        mesh.* = null;
-        bounds.* = .empty;
+        piece.seams = null;
+        piece.bounds = own;
         if (want == 0) continue;
         const cpu = core.ChunkMesh.buildSeams(s.gpa, &chunk, want, style) catch {
             complete = false;
@@ -171,14 +155,8 @@ fn refresh(s: *TerrainStream) error{OutOfMemory}!void {
         };
         defer cpu.deinit(s.gpa);
         mask.* = want;
-        mesh.* = terrain_render.upload(cpu);
-        bounds.* = cpu.bounds();
-    }
-
-    s.pieces.clearRetainingCapacity();
-    try s.pieces.ensureTotalCapacity(s.gpa, s.loaded.len);
-    for (s.loaded.items(.mesh), s.loaded.items(.bounds), seam_meshes, seam_bounds) |mesh, bounds, seams, sb| {
-        s.pieces.appendAssumeCapacity(.{ .bounds = bounds.join(sb), .own = mesh, .seams = seams });
+        piece.seams = terrain_render.upload(cpu);
+        piece.bounds = own.join(cpu.bounds());
     }
     if (!complete) return error.OutOfMemory;
     s.stale = false;
@@ -187,8 +165,13 @@ fn refresh(s: *TerrainStream) error{OutOfMemory}!void {
 /// Builds a near stone mesh for each chunk close to an eye at `x`, `z`, and
 /// frees those it has moved away from. A chunk whose near mesh can't be
 /// built shows all its stones at the far level, and tries again next frame;
-/// the first of a run of failures is logged.
+/// the first of a run of failing frames is logged.
 fn updateNearStones(s: *TerrainStream, x: f32, z: f32) void {
+    var failed = false;
+    defer {
+        if (failed and !s.near_failure_logged) std.log.err("out of memory: some near stones show at the far level; retrying each frame", .{});
+        s.near_failure_logged = failed;
+    }
     for (s.loaded.items(.stones), s.loaded.items(.stone_parent)) |*p, maybe_parent| {
         const parent = maybe_parent orelse continue;
         if (p.far == null) continue;
@@ -200,13 +183,11 @@ fn updateNearStones(s: *TerrainStream, x: f32, z: f32) void {
             continue;
         }
         const cpu = s.stoneMesh(parent, .near) catch {
-            if (!s.near_failure_logged) std.log.err("out of memory: some near stones show at the far level; retrying each frame", .{});
-            s.near_failure_logged = true;
+            failed = true;
             continue;
         };
         defer cpu.deinit(s.gpa);
         p.near = stone_render.upload(cpu);
-        s.near_failure_logged = false;
     }
 }
 
@@ -319,7 +300,7 @@ fn load(s: *TerrainStream, coord: core.Hex) !void {
     try s.loaded.ensureUnusedCapacity(s.gpa, 1);
     try s.terrain.insert(chunk);
     // Its seam mesh comes from the next `refresh`, its stones from `update`.
-    s.loaded.appendAssumeCapacity(.{ .coord = coord, .bytes = bytes, .chunk = chunk, .mesh = terrain_render.upload(cpu), .bounds = cpu.bounds() });
+    s.loaded.appendAssumeCapacity(.{ .coord = coord, .bytes = bytes, .chunk = chunk, .piece = .{ .bounds = cpu.bounds(), .own = terrain_render.upload(cpu), .seams = null }, .bounds = cpu.bounds() });
     s.stale = true;
 }
 
@@ -334,8 +315,7 @@ pub fn canDig(s: *const TerrainStream, cell: core.Hex) bool {
 /// holds it, 1 to 3 (apicult's consumer rule 3), each from noise plus its
 /// edits; their stones stay, but for those on the parts round the dug cell. Call it
 /// between ECS steps, never during one (systems read the terrain), and
-/// before `update`, whose refresh rebuilds the seams and the draw list for
-/// the reloaded chunks.
+/// before `update`, whose refresh rebuilds the seams for the reloaded chunks.
 /// @param cell {core.Hex} a loaded cell; any other is ignored.
 /// @returns {?[6]core.Vec3} the cell's face rim before the dig, or null if
 ///   nothing was dug (not loaded, or already at `core.world.min_height`).
@@ -370,12 +350,12 @@ pub fn dig(s: *TerrainStream, cell: core.Hex) error{OutOfMemory}!?[6]core.Vec3 {
     return rim;
 }
 
-/// Frees chunk `i`. `pieces` still names its meshes until the next `refresh`.
+/// Frees chunk `i`.
 fn unload(s: *TerrainStream, i: usize) void {
     const l = s.loaded.get(i);
     s.terrain.remove(l.coord);
-    rl.unloadMesh(l.mesh);
-    if (l.seam_mesh) |m| rl.unloadMesh(m);
+    rl.unloadMesh(l.piece.own);
+    if (l.piece.seams) |m| rl.unloadMesh(m);
     if (l.stone_parent) |p| game.stone.despawnChunk(s.world, p);
     freeStoneMeshes(l.stones);
     ac_free(l.bytes.ptr, l.bytes.len);

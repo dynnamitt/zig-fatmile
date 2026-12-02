@@ -37,11 +37,15 @@ pub fn despawnWhere(world: *ecs.world_t, parent: ecs.entity_t, gpa: std.mem.Allo
     // Collected first: deleting while iterating would move the rows under it.
     var doomed: std.ArrayListUnmanaged(ecs.entity_t) = .empty;
     defer doomed.deinit(gpa);
-    var it = ecs.children(world, parent);
-    while (ecs.children_next(&it)) {
-        const stones = column(world, &it) orelse continue;
-        for (it.entities(), stones) |e, s| {
-            if (which.despawns(s)) try doomed.append(gpa, e);
+    const q = under(world, parent);
+    defer ecs.query_fini(q);
+    var it = ecs.query_iter(world, q);
+    while (ecs.query_next(&it)) {
+        for (it.entities(), ecs.field(&it, Stone, 0).?) |e, s| {
+            if (which.despawns(s)) doomed.append(gpa, e) catch |err| {
+                ecs.iter_fini(&it);
+                return err;
+            };
         }
     }
     for (doomed.items) |e| ecs.delete(world, e);
@@ -49,16 +53,26 @@ pub fn despawnWhere(world: *ecs.world_t, parent: ecs.entity_t, gpa: std.mem.Allo
 
 /// Appends the stones under `parent` to `out`.
 pub fn collect(world: *ecs.world_t, parent: ecs.entity_t, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Stone)) error{OutOfMemory}!void {
-    var it = ecs.children(world, parent);
-    while (ecs.children_next(&it)) try out.appendSlice(gpa, column(world, &it) orelse continue);
+    const q = under(world, parent);
+    defer ecs.query_fini(q);
+    var it = ecs.query_iter(world, q);
+    while (ecs.query_next(&it)) {
+        out.appendSlice(gpa, ecs.field(&it, Stone, 0).?) catch |err| {
+            ecs.iter_fini(&it);
+            return err;
+        };
+    }
 }
 
-/// The `Stone` column of the table `children_next` is at, read once rather
-/// than an `ecs.get` per entity; null for a table without one.
-fn column(world: *ecs.world_t, it: *ecs.iter_t) ?[]const Stone {
-    const at = ecs.table_get_id(world, it.table, ecs.id(Stone), it.offset) orelse return null;
-    const stones: [*]const Stone = @ptrCast(@alignCast(at));
-    return stones[0..it.count()];
+/// A query of the stones under `parent`, table by table, so each table's
+/// `Stone` column is read whole (`ecs.field(&it, Stone, 0)`); free it with
+/// `ecs.query_fini`.
+fn under(world: *ecs.world_t, parent: ecs.entity_t) *ecs.query_t {
+    var desc: ecs.query_desc_t = .{};
+    desc.terms[0] = .{ .id = ecs.id(Stone), .inout = .In };
+    desc.terms[1] = .{ .id = ecs.pair(ecs.ChildOf, parent) };
+    // Fails only for a malformed query, and these terms are fixed.
+    return ecs.query_init(world, &desc) catch unreachable;
 }
 
 const testing = std.testing;
