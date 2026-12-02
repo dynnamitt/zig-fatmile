@@ -77,13 +77,13 @@ pub const Material = struct {
     material: rl.Material,
     view_pos: c_int,
     show_range: c_int,
+    arrows: arrows.Locs,
 
     /// Call after the window opens.
     pub fn load() !Material {
         const shader = try glsl.load(vs_body, fs_body ++ arrows.fs ++ fs_main);
         errdefer rl.unloadShader(shader);
         glsl.setFog(shader);
-        arrows.setAlpha(shader, arrows.rock_alpha);
         // Alpha 1.0 is 255, and the writer stores size / max_size × 254.
         glsl.setFloat(shader, "sizeCull", core.PropMesh.cull_per_metre * core.PropMesh.max_size * 255.0 / 254.0);
         var material = try rl.loadMaterialDefault();
@@ -92,6 +92,7 @@ pub const Material = struct {
             .material = material,
             .view_pos = rl.getShaderLocation(shader, "viewPos"),
             .show_range = rl.getShaderLocation(shader, "showRange"),
+            .arrows = .load(shader, arrows.rock_alpha),
         };
     }
 
@@ -131,7 +132,7 @@ pub fn upload(m: core.PropMesh) ?rl.Mesh {
 /// @returns {usize} how many meshes were drawn.
 pub fn draw(pieces: []const Piece, frustum: core.Frustum, eye: core.Vec3, m: Material, gaps: []const core.dig.Gap) usize {
     rl.setShaderValue(m.material.shader, m.view_pos, &eye, .vec3);
-    arrows.set(m.material.shader, eye, gaps);
+    arrows.set(m.material.shader, m.arrows, eye, gaps);
     var n: usize = 0;
     for (pieces) |p| {
         if (p.far == null and p.near == null) continue;

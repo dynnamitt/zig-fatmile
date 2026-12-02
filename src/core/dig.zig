@@ -17,6 +17,7 @@ const Edits = @import("Edits.zig");
 const Hex = @import("Hex.zig");
 const Shroom = @import("Shroom.zig");
 const Terrain = @import("Terrain.zig");
+const Chunk = @import("Chunk.zig");
 const Vec3 = @import("vec.zig").Vec3;
 const shrooms = @import("shrooms.zig");
 const world = @import("world.zig");
@@ -77,35 +78,41 @@ pub const Gap = struct {
 /// @param terrain {*const Terrain} holds `cell` and its neighbours.
 /// @param out {*[6]Gap} where they are written.
 /// @returns {[]Gap} one per bit of `toward`, in `Hex.neighbors` order, a
-///   prefix of `out`; none for a neighbour that isn't loaded.
+///   prefix of `out`; none where neither cell of the quad is loaded.
 pub fn gaps(terrain: *const Terrain, cell: Hex, toward: u6, out: *[6]Gap) []Gap {
-    const rim = terrain.faceRim(cell) orelse return out[0..0];
-    const c = cell.toWorld(terrain.hex_size);
     var n: usize = 0;
     for (cell.neighbors(), 0..) |nb, i| {
         if (toward >> @intCast(i) & 1 == 0) continue;
-        const nb_rim = terrain.faceRim(nb) orelse continue;
-        const a = facing(rim, nb.toWorld(terrain.hex_size));
-        const b = facing(nb_rim, c);
-        out[n] = .{ .from = a[0].add(a[1]).scale(0.5), .to = b[0].add(b[1]).scale(0.5), .half_from = a[1].sub(a[0]).length() / 2, .half_to = b[1].sub(b[0]).length() / 2 };
+        out[n] = gapTo(terrain, cell, nb) orelse continue;
         n += 1;
     }
     return out[0..n];
 }
 
-/// The two corners of face `rim` nearest world point `xz`: its edge facing it.
-fn facing(rim: [6]Vec3, xz: [2]f32) [2]Vec3 {
-    var best: [2]usize = .{ 0, 1 };
-    var d: [6]f32 = undefined;
-    for (rim, &d) |v, *di| di.* = (v.x - xz[0]) * (v.x - xz[0]) + (v.z - xz[1]) * (v.z - xz[1]);
-    if (d[1] < d[0]) best = .{ 1, 0 };
-    for (2..6) |i| {
-        if (d[i] < d[best[0]]) {
-            const was = best[0]; // not inline: the literal would read best[0] after writing it
-            best = .{ i, was };
-        } else if (d[i] < d[best[1]]) best[1] = i;
+/// The gap quad between `cell` and neighbour `nb`, read from the one of
+/// them that owns it (`Chunk.quadCorners`: `d`–`a` along the owner's side,
+/// `b`–`c` along the other's).
+fn gapTo(terrain: *const Terrain, cell: Hex, nb: Hex) ?Gap {
+    for ([2][2]Hex{ .{ cell, nb }, .{ nb, cell } }, [2]bool{ false, true }) |pair, flip| {
+        const quads = (terrain.cellTris(pair[0]) orelse continue)[Chunk.face_tris..][0..Chunk.quad_tris];
+        for (0..Chunk.quad_tris / 2) |k| {
+            const a, const b, const c, const d = Chunk.quadCorners(quads[k * 2 ..][0..2].*);
+            if (!Hex.fromWorld(b.x, b.z, terrain.hex_size).eql(pair[1])) continue;
+            const own: [2]Vec3 = .{ d, a };
+            const other: [2]Vec3 = .{ b, c };
+            const from, const to = if (flip) .{ other, own } else .{ own, other };
+            return .{ .from = mid(from), .to = mid(to), .half_from = halfLength(from), .half_to = halfLength(to) };
+        }
     }
-    return .{ rim[best[0]], rim[best[1]] };
+    return null;
+}
+
+fn mid(e: [2]Vec3) Vec3 {
+    return e[0].add(e[1]).scale(0.5);
+}
+
+fn halfLength(e: [2]Vec3) f32 {
+    return e[1].sub(e[0]).length() / 2;
 }
 
 /// `verdict` for loaded cell `cell` of `terrain`, from its own and its 6
@@ -131,7 +138,6 @@ pub fn blocks(terrain: *const Terrain, cell: Hex, shroom: Shroom) bool {
 }
 
 const testing = std.testing;
-const Chunk = @import("Chunk.zig");
 const Stone = @import("Stone.zig");
 const Species = @import("Species.zig");
 const stones = @import("stones.zig");

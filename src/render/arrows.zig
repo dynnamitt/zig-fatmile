@@ -34,7 +34,11 @@ pub const fs = std.fmt.comptimePrint(
     \\uniform float arrowCount;
     \\uniform float arrowPhase;
     \\uniform float arrowAlpha;
+    \\// A circle round them all: centre xz, radius squared.
+    \\uniform vec3 arrowBound;
     \\float arrows(vec2 local) {{
+    \\    vec2 o = local - arrowBound.xy;
+    \\    if (dot(o, o) > arrowBound.z) return 1.0; // most fragments
     \\    for (int i = 0; i < {[n]d}; i++) {{
     \\        if (float(i) >= arrowCount) break;
     \\        vec2 a = arrowEnds[i].xy;
@@ -54,29 +58,56 @@ pub const fs = std.fmt.comptimePrint(
     \\
 , .{ .n = max, .chevrons = chevrons, .lean = lean, .duty = duty, .shade = shade, .width = width });
 
-/// Sets the surface's alpha (`ground_alpha`, `rock_alpha`) on a shader
-/// with `fs`, once at load.
-pub fn setAlpha(shader: rl.Shader, alpha: f32) void {
-    glsl.setFloat(shader, "arrowAlpha", alpha);
-}
+/// A shader's arrow uniform locations, looked up once at load.
+pub const Locs = struct {
+    ends: i32,
+    halves: i32,
+    count: i32,
+    phase: i32,
+    bound: i32,
 
-/// Sets the arrows' uniforms on a shader with `fs`: `gaps` relative to
-/// `eye` (none: no arrows), and the belt's phase, worked out on the CPU in
-/// f64, as fragments may be mediump.
+    /// Looks them up in a shader with `fs`, and sets its surface's alpha
+    /// (`ground_alpha`, `rock_alpha`).
+    pub fn load(shader: rl.Shader, alpha: f32) Locs {
+        glsl.setFloat(shader, "arrowAlpha", alpha);
+        return .{
+            .ends = rl.getShaderLocation(shader, "arrowEnds"),
+            .halves = rl.getShaderLocation(shader, "arrowHalves"),
+            .count = rl.getShaderLocation(shader, "arrowCount"),
+            .phase = rl.getShaderLocation(shader, "arrowPhase"),
+            .bound = rl.getShaderLocation(shader, "arrowBound"),
+        };
+    }
+};
+
+/// Sets the arrows' uniforms at `locs`: `gaps` relative to `eye` (none: no
+/// arrows, and only the count is set), the circle round them, and the
+/// belt's phase.
 /// @param gaps {[]const core.dig.Gap} at most `max`.
-pub fn set(shader: rl.Shader, eye: core.Vec3, gaps: []const core.dig.Gap) void {
+pub fn set(shader: rl.Shader, locs: Locs, eye: core.Vec3, gaps: []const core.dig.Gap) void {
     std.debug.assert(gaps.len <= max);
+    const count: f32 = @floatFromInt(gaps.len);
+    rl.setShaderValue(shader, locs.count, &count, .float);
+    if (gaps.len == 0) return;
     var ends: [max][4]f32 = undefined;
     var halves: [max][2]f32 = undefined;
+    var centre: [2]f32 = .{ 0, 0 };
     for (gaps, ends[0..gaps.len], halves[0..gaps.len]) |g, *e, *h| {
         e.* = .{ g.from.x - eye.x, g.from.z - eye.z, g.to.x - eye.x, g.to.z - eye.z };
         h.* = .{ g.half_from, g.half_to };
+        centre = .{ centre[0] + (e[0] + e[2]) / 2, centre[1] + (e[1] + e[3]) / 2 };
     }
-    if (gaps.len > 0) {
-        const n: i32 = @intCast(gaps.len);
-        rl.setShaderValueV(shader, rl.getShaderLocation(shader, "arrowEnds"), &ends, .vec4, n);
-        rl.setShaderValueV(shader, rl.getShaderLocation(shader, "arrowHalves"), &halves, .vec2, n);
+    centre = .{ centre[0] / count, centre[1] / count };
+    var r: f32 = 0;
+    for (ends[0..gaps.len], halves[0..gaps.len]) |e, h| {
+        r = @max(r, std.math.hypot(e[0] - centre[0], e[1] - centre[1]) + h[0]);
+        r = @max(r, std.math.hypot(e[2] - centre[0], e[3] - centre[1]) + h[1]);
     }
-    glsl.setFloat(shader, "arrowCount", @floatFromInt(gaps.len));
-    glsl.setFloat(shader, "arrowPhase", @floatCast(@mod(rl.getTime() * rate, 1.0)));
+    const bound: [3]f32 = .{ centre[0], centre[1], r * r };
+    const n: i32 = @intCast(gaps.len);
+    rl.setShaderValueV(shader, locs.ends, &ends, .vec4, n);
+    rl.setShaderValueV(shader, locs.halves, &halves, .vec2, n);
+    rl.setShaderValue(shader, locs.bound, &bound, .vec3);
+    const p = glsl.phase(rate);
+    rl.setShaderValue(shader, locs.phase, &p, .float);
 }

@@ -99,14 +99,14 @@ stale: bool = false,
 refresh_failure_logged: bool = false,
 /// Likewise for near and infant meshes that failed to build.
 near_failure_logged: bool = false,
-material: rl.Material,
+material: terrain_render.Material,
 prop_material: props_render.Material,
 
 /// Call `deinit` before closing the window and before `world` ends.
 /// `game.register` must have run on `world` before the first `update`.
 pub fn init(gpa: std.mem.Allocator, world: *ecs.world_t) !TerrainStream {
     const material = try terrain_render.loadMaterial();
-    errdefer rl.unloadMaterial(material);
+    errdefer material.unload();
     return .{
         .gpa = gpa,
         .world = world,
@@ -126,7 +126,7 @@ pub fn deinit(s: *TerrainStream) void {
     s.edit_buf.deinit(s.gpa);
     s.stone_buf.deinit(s.gpa);
     s.shroom_buf.deinit(s.gpa);
-    rl.unloadMaterial(s.material);
+    s.material.unload();
     s.prop_material.unload();
 }
 

@@ -113,10 +113,20 @@ pub fn upload(m: core.ChunkMesh) rl.Mesh {
     return mesh;
 }
 
-/// The terrain material: raylib's default with the terrain shader. Call
-/// after the window opens; `rl.unloadMaterial` frees the shader too.
-/// @returns {rl.Material} the material; see `glsl.load` for its errors.
-pub fn loadMaterial() !rl.Material {
+/// The terrain material: raylib's default with the terrain shader, and its
+/// arrow uniform locations. Free with `unload`.
+pub const Material = struct {
+    material: rl.Material,
+    arrows: arrows.Locs,
+
+    pub fn unload(m: Material) void {
+        rl.unloadMaterial(m.material); // frees the shader too
+    }
+};
+
+/// Loads the terrain material. Call after the window opens.
+/// @returns {Material} the material; see `glsl.load` for its errors.
+pub fn loadMaterial() !Material {
     const shader = try glsl.load(vs_body, fs_body ++ arrows.fs ++ fs_main);
     errdefer rl.unloadShader(shader);
     // raylib's slot for a camera-position uniform. raylib doesn't fill it;
@@ -131,11 +141,11 @@ pub fn loadMaterial() !rl.Material {
     glsl.setFloat(shader, "lineBlendFrom", line_blend_from * core.world.max_height);
     glsl.setFloat(shader, "lineBlendTo", line_blend_to * core.world.max_height);
     glsl.setFloat(shader, "lineAlpha", line_alpha);
-    arrows.setAlpha(shader, arrows.ground_alpha);
+    const locs: arrows.Locs = .load(shader, arrows.ground_alpha);
 
     var material = try rl.loadMaterialDefault();
     material.shader = shader;
-    return material;
+    return .{ .material = material, .arrows = locs };
 }
 
 const view_pos_slot = @backingInt(rl.ShaderLocationIndex.vector_view);
@@ -160,17 +170,16 @@ pub fn frustumOf(m: rl.Matrix) core.Frustum {
 }
 
 /// Draws the `pieces` in view from `eye` (vertex colours, world-space
-/// vertices) with `material`: those that touch `frustum` and that the fog
+/// vertices) with `terrain_material`: those that touch `frustum` and that the fog
 /// doesn't wholly hide (`core.sky.hiddenByFog`).
 /// @param gaps {[]const core.dig.Gap} the gaps to draw dig arrows on
 ///   (`arrows.set`); none when the shovel can't dig.
 /// @returns {usize} how many meshes were drawn.
-pub fn draw(pieces: []const Piece, frustum: core.Frustum, eye: core.Vec3, material: rl.Material, gaps: []const core.dig.Gap) usize {
+pub fn draw(pieces: []const Piece, frustum: core.Frustum, eye: core.Vec3, terrain_material: Material, gaps: []const core.dig.Gap) usize {
+    const material = terrain_material.material;
     rl.setShaderValue(material.shader, material.shader.locs[view_pos_slot], &eye, .vec3); // for the fog
-    arrows.set(material.shader, eye, gaps);
-    // The pulse's phase on the CPU in f64: fragments may be mediump.
-    const phase: f32 = @floatCast(@mod(rl.getTime() * aligned_rate, 1.0));
-    const glow = 1 + aligned_bright + aligned_pulse * @sin(std.math.tau * phase);
+    arrows.set(material.shader, terrain_material.arrows, eye, gaps);
+    const glow = 1 + aligned_bright + aligned_pulse * @sin(std.math.tau * glsl.phase(aligned_rate));
     rl.setShaderValue(material.shader, material.shader.locs[glow_slot], &glow, .float);
     var n: usize = 0;
     for (pieces) |p| {
