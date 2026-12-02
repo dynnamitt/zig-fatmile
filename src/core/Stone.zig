@@ -1,4 +1,5 @@
-//! One stone: an irregular hexagon lying on a terrain tri, every side a
+//! One stone: an irregular hexagon lying on a part of the terrain (a hex
+//! top, gap quad or junction, `stones.Part`), every side a
 //! different length. From its base it rises as a short, near-vertical wall,
 //! then an inset bevel ring slopes in to its flat top, which sets its height.
 //! `stones` places them; `StoneMesh` builds their triangles.
@@ -12,19 +13,22 @@ pub const wall_height: f32 = 0.55;
 /// The wall's top outline, as a fraction of the base's: it leans in a little.
 pub const wall_inset: f32 = 0.96;
 
-/// The cell owning the tri the stone lies on.
+/// The cell owning the part the stone lies on.
 cell: Hex,
-/// That tri's index in the cell's `Chunk.tri_sequence`.
-tri: u8,
-/// The base's centre, on the tri.
+/// That part's index in the cell (`stones.Part.of`).
+part: u8,
+/// The base's centre, on the part.
 center: Vec3,
-/// The tri's unit normal, pointing up: the stone's axis.
+/// The part's unit normal, pointing up: the stone's axis.
 up: Vec3,
-/// The base's six corners as offsets from `center`, in the tri's plane,
+/// The base's six corners as offsets from `center`, in the part's plane,
 /// counter-clockwise round `up`. Convex, with six different side lengths.
 outline: [6]Vec3,
 /// Distance from `center` to the base's farthest corner.
 reach: f32,
+/// Clear ground the stone keeps round it, in metres: another stone of its
+/// part keeps both reaches plus the larger of their margins away.
+margin: f32,
 /// The top's height above the base, along `up`.
 height: f32,
 /// The top outline, as a fraction of the base's.
@@ -56,7 +60,7 @@ test "rings rise along up and shrink towards the top" {
         const a = std.math.pi / 3.0 * @as(f32, @floatFromInt(i));
         o.* = .{ .x = @cos(a), .y = 0, .z = -@sin(a) };
     }
-    const s: Stone = .{ .cell = .{ .q = 0, .r = 0 }, .tri = 0, .center = .{ .x = 1, .y = 2, .z = 3 }, .up = Vec3.up, .outline = outline, .reach = 1, .height = 0.5, .inset = 0.6, .shade = 1 };
+    const s: Stone = .{ .cell = .{ .q = 0, .r = 0 }, .part = 0, .center = .{ .x = 1, .y = 2, .z = 3 }, .up = Vec3.up, .outline = outline, .reach = 1, .margin = 0, .height = 0.5, .inset = 0.6, .shade = 1 };
     const base = s.ring(.base);
     const wall = s.ring(.wall);
     const top = s.ring(.top);

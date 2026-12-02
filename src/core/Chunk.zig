@@ -259,6 +259,21 @@ pub fn cellTris(chunk: *const Chunk, i: usize) []align(1) const Tri {
     return chunk.tris[i * tri_sequence ..][0..tri_sequence];
 }
 
+/// A cell's face rim, from its `tri_sequence` `tris`: its corners in order
+/// round it, at its height (face tris are (centre, corner, next corner)).
+pub fn faceRim(tris: []align(1) const Tri) [6]Vec3 {
+    var rim: [6]Vec3 = undefined;
+    for (tris[0..face_tris], &rim) |t, *v| v.* = t.b;
+    return rim;
+}
+
+/// The corners `a`, `b`, `c`, `d` of the gap quad split as `[a,b,c], [a,c,d]`,
+/// as apicult's `owned_tris_into` emits it: `d`–`a` lies along the owning
+/// cell's side and `b`–`c` along its neighbour's.
+pub fn quadCorners(pair: [2]Tri) [4]Vec3 {
+    return .{ pair[0].a, pair[0].b, pair[0].c, pair[1].c };
+}
+
 fn readInt(comptime T: type, bytes: []const u8, at: usize) T {
     return std.mem.readInt(T, bytes[at..][0..@sizeOf(T)], .little);
 }

@@ -16,6 +16,7 @@ pub const Edits = @import("Edits.zig");
 pub const ChunkMesh = @import("ChunkMesh.zig");
 pub const DigBurst = @import("DigBurst.zig");
 pub const Fbm = @import("Fbm.zig");
+pub const Part = @import("Part.zig");
 pub const Stone = @import("Stone.zig");
 pub const stones = @import("stones.zig");
 pub const StoneMesh = @import("StoneMesh.zig");

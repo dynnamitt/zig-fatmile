@@ -118,14 +118,10 @@ pub fn deinit(m: ChunkMesh, allocator: std.mem.Allocator) void {
     allocator.free(m.bridges);
 }
 
-/// The edges of the gap quad `[a,b,c], [a,c,d]`: `d`–`a` lies along the
-/// owning cell's side and `b`–`c` along its neighbour's; `a`–`b` and `c`–`d`
-/// bridge the gap, as apicult's `owned_tris_into` emits it.
+/// The edges of a gap quad (`Chunk.quadCorners`): its rims `d`–`a` and
+/// `b`–`c`, then its bridges `a`–`b` and `c`–`d`.
 fn quadEdges(pair: [2]Chunk.Tri) Edges {
-    const a = pair[0].a;
-    const b = pair[0].b;
-    const c = pair[0].c;
-    const d = pair[1].c;
+    const a, const b, const c, const d = Chunk.quadCorners(pair);
     return .{ .{ d, a }, .{ b, c }, .{ a, b }, .{ c, d } };
 }
 
@@ -139,9 +135,9 @@ fn lineDistance(p: Vec3, l: [2]Vec3) f32 {
 /// A triangle wound counter-clockwise seen from above (GL's front face), and
 /// its unit normal, which then points up. The generator's tris don't all
 /// wind the same way, and the GPU culls triangles facing away.
-pub const UpTri = struct { tri: Chunk.Tri, normal: Vec3 };
+const UpTri = struct { tri: Chunk.Tri, normal: Vec3 };
 
-pub fn upFacing(t: Chunk.Tri) UpTri {
+fn upFacing(t: Chunk.Tri) UpTri {
     const n = t.b.sub(t.a).cross(t.c.sub(t.a));
     if (n.y >= 0) return .{ .tri = t, .normal = n.normalize() };
     return .{ .tri = .{ .a = t.a, .b = t.c, .c = t.b }, .normal = n.scale(-1).normalize() };

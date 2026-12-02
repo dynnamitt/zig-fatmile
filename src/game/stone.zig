@@ -37,11 +37,15 @@ pub fn despawnWhere(world: *ecs.world_t, parent: ecs.entity_t, gpa: std.mem.Allo
     // Collected first: deleting while iterating would move the rows under it.
     var doomed: std.ArrayListUnmanaged(ecs.entity_t) = .empty;
     defer doomed.deinit(gpa);
-    var it = ecs.children(world, parent);
-    while (ecs.children_next(&it)) {
-        for (it.entities()) |e| {
-            const s = ecs.get(world, e, Stone) orelse continue;
-            if (which.despawns(s.*)) try doomed.append(gpa, e);
+    const q = under(world, parent);
+    defer ecs.query_fini(q);
+    var it = ecs.query_iter(world, q);
+    while (ecs.query_next(&it)) {
+        for (it.entities(), ecs.field(&it, Stone, 0).?) |e, s| {
+            if (which.despawns(s)) doomed.append(gpa, e) catch |err| {
+                ecs.iter_fini(&it);
+                return err;
+            };
         }
     }
     for (doomed.items) |e| ecs.delete(world, e);
@@ -49,20 +53,33 @@ pub fn despawnWhere(world: *ecs.world_t, parent: ecs.entity_t, gpa: std.mem.Allo
 
 /// Appends the stones under `parent` to `out`.
 pub fn collect(world: *ecs.world_t, parent: ecs.entity_t, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Stone)) error{OutOfMemory}!void {
-    var it = ecs.children(world, parent);
-    while (ecs.children_next(&it)) {
-        for (it.entities()) |e| {
-            const s = ecs.get(world, e, Stone) orelse continue;
-            try out.append(gpa, s.*);
-        }
+    const q = under(world, parent);
+    defer ecs.query_fini(q);
+    var it = ecs.query_iter(world, q);
+    while (ecs.query_next(&it)) {
+        out.appendSlice(gpa, ecs.field(&it, Stone, 0).?) catch |err| {
+            ecs.iter_fini(&it);
+            return err;
+        };
     }
+}
+
+/// A query of the stones under `parent`, table by table, so each table's
+/// `Stone` column is read whole (`ecs.field(&it, Stone, 0)`); free it with
+/// `ecs.query_fini`.
+fn under(world: *ecs.world_t, parent: ecs.entity_t) *ecs.query_t {
+    var desc: ecs.query_desc_t = .{};
+    desc.terms[0] = .{ .id = ecs.id(Stone), .inout = .In };
+    desc.terms[1] = .{ .id = ecs.pair(ecs.ChildOf, parent) };
+    // Fails only for a malformed query, and these terms are fixed.
+    return ecs.query_init(world, &desc) catch unreachable;
 }
 
 const testing = std.testing;
 
 fn testStone(i: usize) Stone {
     const x: f32 = @floatFromInt(i);
-    return .{ .cell = .zero, .tri = @intCast(i), .center = .{ .x = x, .y = 0, .z = 0 }, .up = core.Vec3.up, .outline = @splat(core.Vec3.zero), .reach = 0.2, .height = 0.1, .inset = 0.6, .shade = 1 };
+    return .{ .cell = .zero, .part = @intCast(i), .center = .{ .x = x, .y = 0, .z = 0 }, .up = core.Vec3.up, .outline = @splat(core.Vec3.zero), .reach = 0.2, .margin = 0, .height = 0.1, .inset = 0.6, .shade = 1 };
 }
 
 test "a chunk's stones spawn under one parent and go with it" {
@@ -77,9 +94,9 @@ test "a chunk's stones spawn under one parent and go with it" {
     defer got.deinit(testing.allocator);
     try collect(world, a, testing.allocator, &got);
     try testing.expectEqual(3, got.items.len);
-    var tris: u32 = 0;
-    for (got.items) |s| tris |= @as(u32, 1) << @intCast(s.tri);
-    try testing.expectEqual(0b111, tris);
+    var parts: u32 = 0;
+    for (got.items) |s| parts |= @as(u32, 1) << @intCast(s.part);
+    try testing.expectEqual(0b111, parts);
 
     despawnChunk(world, a);
     try testing.expect(!ecs.is_alive(world, a));
@@ -98,9 +115,11 @@ test "despawnWhere deletes only the stones it picks" {
     register(world);
     const stones = [_]Stone{ testStone(0), testStone(1), testStone(2), testStone(3) };
     const parent = spawnChunk(world, &stones);
+    // A child that isn't a stone is left alone.
+    const other = ecs.new_w_pair(world, ecs.ChildOf, parent);
     const Odd = struct {
         pub fn despawns(_: @This(), s: Stone) bool {
-            return s.tri % 2 == 1;
+            return s.part % 2 == 1;
         }
     };
     try despawnWhere(world, parent, testing.allocator, Odd{});
@@ -108,5 +127,6 @@ test "despawnWhere deletes only the stones it picks" {
     defer got.deinit(testing.allocator);
     try collect(world, parent, testing.allocator, &got);
     try testing.expectEqual(2, got.items.len);
-    for (got.items) |s| try testing.expect(s.tri % 2 == 0);
+    for (got.items) |s| try testing.expect(s.part % 2 == 0);
+    try testing.expect(ecs.is_alive(world, other));
 }
