@@ -1,5 +1,5 @@
 //! What the walker can't walk through: the shrooms, youth and older
-//! (infants are walked over, like stones), kept per chunk. The stream sets
+//! (infants are walked over, like stones), and the trees (`setTrees`), kept per chunk. The stream sets
 //! a chunk's when its props are placed or a dig clears some, and removes
 //! them when it unloads. `ground.walk` pushes each move out of them
 //! (`pushOut`), and the shovel's aim stops at them (`raycast`). A shroom stands on its chunk's own cells, its cap over
@@ -8,6 +8,7 @@
 const std = @import("std");
 const Hex = @import("Hex.zig");
 const Shroom = @import("Shroom.zig");
+const Tree = @import("Tree.zig");
 const ground = @import("ground.zig");
 const world = @import("world.zig");
 const Vec3 = @import("vec.zig").Vec3;
@@ -42,6 +43,13 @@ pub const Blocker = struct {
             .{ .x = s.center.x, .z = s.center.z, .r = s.stem_reach, .lo = s.center.y - s.sink, .hi = under },
             .{ .x = s.center.x, .z = s.center.z, .r = s.cap_reach * @cos(std.math.pi / 6.0), .lo = under, .hi = s.topY() },
         };
+    }
+
+    /// A tree, as one upright cylinder from its foot to its apex: its
+    /// fronds out to `tree_skirt` of their reach, so the walker brushes the
+    /// tips of the lowest but doesn't walk into the tree.
+    pub fn ofTree(t: Tree) Blocker {
+        return .{ .x = t.center.x, .z = t.center.z, .r = @max(t.stemRadius(), tree_skirt * t.reach), .lo = t.center.y - t.sink, .hi = t.topY() };
     }
 
     /// How far along a ray it is first met: where the ray is both within
@@ -80,9 +88,14 @@ pub const Blocker = struct {
     }
 };
 
+/// How much of a tree's reach blocks (`Blocker.ofTree`).
+pub const tree_skirt: f32 = 0.55;
+
 allocator: std.mem.Allocator,
 /// Chunk coordinate → its youth and older shrooms.
 by_chunk: std.AutoHashMapUnmanaged(Hex, []Shroom) = .empty,
+/// Chunk coordinate → its trees' blockers.
+trees: std.AutoHashMapUnmanaged(Hex, []Blocker) = .empty,
 
 pub fn init(allocator: std.mem.Allocator) Blockers {
     return .{ .allocator = allocator };
@@ -92,6 +105,9 @@ pub fn deinit(b: *Blockers) void {
     var it = b.by_chunk.valueIterator();
     while (it.next()) |list| b.allocator.free(list.*);
     b.by_chunk.deinit(b.allocator);
+    var trees = b.trees.valueIterator();
+    while (trees.next()) |list| b.allocator.free(list.*);
+    b.trees.deinit(b.allocator);
 }
 
 /// Sets chunk `coord`'s blockers to `shrooms`, replacing any.
@@ -110,10 +126,18 @@ pub fn set(b: *Blockers, coord: Hex, shrooms: []const Shroom) error{OutOfMemory}
     if (try b.by_chunk.fetchPut(b.allocator, coord, list)) |old| b.allocator.free(old.value);
 }
 
-/// Drops chunk `coord`'s blockers, if it has any.
+/// Sets chunk `coord`'s tree blockers to those of `trees`, replacing any.
+pub fn setTrees(b: *Blockers, coord: Hex, trees: []const Tree) error{OutOfMemory}!void {
+    const list = try b.allocator.alloc(Blocker, trees.len);
+    errdefer b.allocator.free(list);
+    for (list, trees) |*l, t| l.* = .ofTree(t);
+    if (try b.trees.fetchPut(b.allocator, coord, list)) |old| b.allocator.free(old.value);
+}
+
+/// Drops chunk `coord`'s blockers, shrooms' and trees', if it has any.
 pub fn remove(b: *Blockers, coord: Hex) void {
-    const kv = b.by_chunk.fetchRemove(coord) orelse return;
-    b.allocator.free(kv.value);
+    if (b.by_chunk.fetchRemove(coord)) |kv| b.allocator.free(kv.value);
+    if (b.trees.fetchRemove(coord)) |kv| b.allocator.free(kv.value);
 }
 
 /// World point `x`, `z` pushed out of every blocker a walker with feet at
@@ -125,48 +149,64 @@ pub fn remove(b: *Blockers, coord: Hex) void {
 /// @param head {f32} the head's height above the feet, m.
 /// @returns {[2]f32} the point's x and z, outside them.
 pub fn pushOut(b: *const Blockers, x: f32, z: f32, feet: f32, head: f32) [2]f32 {
-    const lists = b.near(x, z);
+    const lists = near(Shroom, &b.by_chunk, x, z);
+    const tree_lists = near(Blocker, &b.trees, x, z);
     var p: [2]f32 = .{ x, z };
     for (0..passes) |_| {
         var pushed = false;
         for (lists) |list| for (list) |s| for (Blocker.ofShroom(s)) |bl| {
-            if (!bl.spans(feet, head)) continue;
-            const r = bl.r + ground.body_radius;
-            const ox = p[0] - bl.x;
-            const oz = p[1] - bl.z;
-            const d = std.math.hypot(ox, oz);
-            if (d >= r) continue;
-            // Dead centre has no normal: any way out will do.
-            const n: [2]f32 = if (d > 1e-6) .{ ox / d, oz / d } else .{ 1, 0 };
-            p = .{ bl.x + n[0] * r, bl.z + n[1] * r };
-            pushed = true;
+            pushed = pushOne(&p, bl, feet, head) or pushed;
+        };
+        for (tree_lists) |list| for (list) |bl| {
+            pushed = pushOne(&p, bl, feet, head) or pushed;
         };
         if (!pushed) break;
     }
     return p;
 }
 
-/// How far a ray goes before it meets a stem or cap (`Blocker.hitAlong`),
-/// so the shovel can't aim through a shroom.
+/// Pushes `p` out of `bl` (grown by `ground.body_radius`) if a walker
+/// there meets it; whether it did.
+fn pushOne(p: *[2]f32, bl: Blocker, feet: f32, head: f32) bool {
+    if (!bl.spans(feet, head)) return false;
+    const r = bl.r + ground.body_radius;
+    const ox = p[0] - bl.x;
+    const oz = p[1] - bl.z;
+    const d = std.math.hypot(ox, oz);
+    if (d >= r) return false;
+    // Dead centre has no normal: any way out will do.
+    const n: [2]f32 = if (d > 1e-6) .{ ox / d, oz / d } else .{ 1, 0 };
+    p.* = .{ bl.x + n[0] * r, bl.z + n[1] * r };
+    return true;
+}
+
+/// How far a ray goes before it meets a stem or cap, or a tree
+/// (`Blocker.hitAlong`), so the shovel can't aim through a shroom or tree.
 /// @param origin {Vec3} where the ray starts.
 /// @param dir {Vec3} its direction, unit length.
 /// @param max_dist {f32} how far to look, m: far shorter than a chunk.
 /// @returns {?f32} the distance to the first hit, or null within `max_dist`.
 pub fn raycast(b: *const Blockers, origin: Vec3, dir: Vec3, max_dist: f32) ?f32 {
     var first: ?f32 = null;
-    for (b.near(origin.x, origin.z)) |list| for (list) |s| for (Blocker.ofShroom(s)) |bl| {
-        const t = bl.hitAlong(origin, dir) orelse continue;
-        if (t <= @min(first orelse max_dist, max_dist)) first = t;
+    for (near(Shroom, &b.by_chunk, origin.x, origin.z)) |list| for (list) |s| for (Blocker.ofShroom(s)) |bl| {
+        closer(&first, bl, origin, dir, max_dist);
     };
+    for (near(Blocker, &b.trees, origin.x, origin.z)) |list| for (list) |bl| closer(&first, bl, origin, dir, max_dist);
     return first;
 }
 
-/// The shroom lists of the chunk holding world point `x`, `z` and the 6
+/// Sets `first` to where the ray meets `bl`, if that is nearer and within `max_dist`.
+fn closer(first: *?f32, bl: Blocker, origin: Vec3, dir: Vec3, max_dist: f32) void {
+    const t = bl.hitAlong(origin, dir) orelse return;
+    if (t <= @min(first.* orelse max_dist, max_dist)) first.* = t;
+}
+
+/// The lists in `map` of the chunk holding world point `x`, `z` and the 6
 /// round it.
-fn near(b: *const Blockers, x: f32, z: f32) [7][]const Shroom {
+fn near(comptime T: type, map: *const std.AutoHashMapUnmanaged(Hex, []T), x: f32, z: f32) [7][]const T {
     const home = Hex.fromWorld(x, z, world.hex_size).toLowerRes(world.chunk_radius);
-    var lists: [7][]const Shroom = undefined;
-    for (&lists, [_]Hex{home} ++ home.neighbors()) |*l, c| l.* = b.by_chunk.get(c) orelse &.{};
+    var lists: [7][]const T = undefined;
+    for (&lists, [_]Hex{home} ++ home.neighbors()) |*l, c| l.* = map.get(c) orelse &.{};
     return lists;
 }
 
@@ -286,4 +326,21 @@ test "raycast: the nearest stem or cap within reach" {
     try testing.expectApproxEqAbs(4, b.raycast(eye, .{ .x = 1, .y = 0, .z = 0 }, 7.2).?, 1e-4);
     try testing.expectEqual(null, b.raycast(eye, .{ .x = 1, .y = 0, .z = 0 }, 3.9));
     try testing.expectEqual(null, b.raycast(eye, .{ .x = -1, .y = 0, .z = 0 }, 7.2));
+}
+
+test "trees block walking and the aim, out to their skirt" {
+    var b: Blockers = .init(testing.allocator);
+    defer b.deinit();
+    const t: Tree = .forTest(.perfect_xmas, 0, 0, 6);
+    try b.setTrees(.zero, &.{t});
+    const r = tree_skirt * t.reach + ground.body_radius;
+    const p = b.pushOut(0.2, 0, 0, ground.head_height);
+    try testing.expectApproxEqAbs(r, p[0], 1e-5);
+    // Walking straight at it ends at its skirt.
+    const end = walkFrom(&b, .{ .x = -5, .y = 0, .z = 0 }, .{ step, 0 }, 100, ground.head_height);
+    try testing.expectApproxEqAbs(-r, end.x, 1e-4);
+    const hit = b.raycast(.{ .x = -5, .y = 1.7, .z = 0 }, .{ .x = 1, .y = 0, .z = 0 }, 10).?;
+    try testing.expectApproxEqAbs(5 - tree_skirt * t.reach, hit, 1e-4);
+    b.remove(.zero);
+    try testing.expectEqual(null, b.raycast(.{ .x = -5, .y = 1.7, .z = 0 }, .{ .x = 1, .y = 0, .z = 0 }, 10));
 }

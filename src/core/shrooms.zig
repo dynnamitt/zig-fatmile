@@ -123,23 +123,21 @@ pub fn bigRng(s: Settings, cell: Hex) Rng {
 /// @param edits {anytype} has `fn edited(Hex) bool` and
 ///   `fn original(Hex) ?f32` (`Edits`): parts touching an edited cell grow
 ///   none, and big shrooms are placed on the ground as generated.
+/// @param bigs {[]const Shroom} the chunk's `big` shrooms, with the same
+///   settings and edits.
 /// @param stone_list {*std.ArrayListUnmanaged(Stone)} the chunk's stones,
 ///   as `stones.forChunk` gives them with the same edits: cell by cell,
 ///   part by part.
-pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, stone_list: *std.ArrayListUnmanaged(Stone), gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Shroom)) error{OutOfMemory}!void {
-    var bigs: std.ArrayListUnmanaged(Shroom) = .empty;
-    defer bigs.deinit(gpa);
-    try big(s, chunk, edits, gpa, &bigs);
-
+pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, bigs: []const Shroom, stone_list: *std.ArrayListUnmanaged(Stone), gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Shroom)) error{OutOfMemory}!void {
     var kept: usize = 0;
     for (stone_list.items) |st| {
-        if (blocked(s, bigs.items, st.center, st.reach, st.center.add(st.up.scale(st.height)).y)) continue;
+        if (blocked(s, bigs, st.center, st.reach, st.center.add(st.up.scale(st.height)).y)) continue;
         stone_list.items[kept] = st;
         kept += 1;
     }
     stone_list.shrinkRetainingCapacity(kept);
 
-    for (bigs.items) |b| {
+    for (bigs) |b| {
         if (!touches(s, chunk, b.cell, b.part, edits)) try out.append(gpa, b);
     }
 
@@ -154,7 +152,7 @@ pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, stone_list: *std.Arra
             while (next < all.len and all[next].cell.eql(cell) and all[next].part == k) next += 1;
             const part: Part = .of(tris, @intCast(k));
             if (part.touchesEdit(s.hex_size, edits)) continue;
-            try infants(s, part, cell, @intCast(k), all[from..next], bigs.items, gpa, out);
+            try infants(s, part, cell, @intCast(k), all[from..next], bigs, gpa, out);
         }
     }
     std.debug.assert(next == all.len);
@@ -239,7 +237,7 @@ fn bigFor(s: Settings, chunk: Chunk, i: usize, edits: anytype) ?Shroom {
     var rng = bigRng(s, cell);
     const wanted = rolls(s, cell, &rng);
     if (std.mem.indexOfScalar(bool, &wanted, true) == null) return null;
-    const parts: CellParts = .of(s, chunk, i, edits);
+    const parts: CellParts = .of(s.hex_size, chunk, i, edits);
     for (big_ages, wanted) |age, want| {
         if (want) return fitAge(s, chunk, edits, &parts, age, &rng) orelse continue;
     }
@@ -247,14 +245,15 @@ fn bigFor(s: Settings, chunk: Chunk, i: usize, edits: anytype) ?Shroom {
 }
 
 /// An own cell's parts as generated, and seen from above.
-const CellParts = struct {
+pub const CellParts = struct {
     cell: Hex,
     parts: [Part.per_cell]Part,
     plans: [Part.per_cell]Part,
     /// Running plan areas: entry `k` is the area of parts `0..k`.
     areas: [Part.per_cell]f32,
 
-    fn of(s: Settings, chunk: Chunk, i: usize, edits: anytype) CellParts {
+    /// @param edits {anytype} has `fn original(Hex) ?f32` (`Edits`).
+    pub fn of(hex_size: f32, chunk: Chunk, i: usize, edits: anytype) CellParts {
         const tris = chunk.cellTris(i);
         var c: CellParts = .{ .cell = chunk.cells[i].hex(), .parts = undefined, .plans = undefined, .areas = undefined };
         var total: f32 = 0;
@@ -262,7 +261,7 @@ const CellParts = struct {
             p.* = .of(tris, @intCast(k));
             // Each corner on a dug cell back at its height as generated.
             for (p.corners[0..p.n]) |*corner| {
-                if (edits.original(Hex.fromWorld(corner.x, corner.z, s.hex_size))) |h| corner.y = h;
+                if (edits.original(Hex.fromWorld(corner.x, corner.z, hex_size))) |h| corner.y = h;
             }
             flat.* = p.*;
             for (flat.corners[0..flat.n]) |*corner| corner.y = 0;
@@ -271,17 +270,22 @@ const CellParts = struct {
         }
         return c;
     }
+
+    /// A part drawn by plan area, and a plan point drawn uniformly in it.
+    pub fn pick(c: *const CellParts, rng: *Rng) struct { u8, Vec3 } {
+        const at = rng.unit() * c.areas[Part.per_cell - 1];
+        const k: u8 = for (c.areas, 0..) |a, k| {
+            if (at < a) break @intCast(k);
+        } else Part.per_cell - 1;
+        return .{ k, c.plans[k].uniformAt(c.plans[k].fan(), rng.unit(), rng.unit(), rng.unit()) };
+    }
 };
 
 /// A big shroom of `age` on a cell, from up to `tries` spots drawn over its
 /// parts by area seen from above, each at its drawn size and then once smaller.
 fn fitAge(s: Settings, chunk: Chunk, edits: anytype, c: *const CellParts, age: Age, rng: *Rng) ?Shroom {
     for (0..s.tries) |_| {
-        const pick = rng.unit() * c.areas[Part.per_cell - 1];
-        const k: u8 = for (c.areas, 0..) |a, k| {
-            if (pick < a) break @intCast(k);
-        } else Part.per_cell - 1;
-        const at = c.plans[k].uniformAt(c.plans[k].fan(), rng.unit(), rng.unit(), rng.unit());
+        const k, const at = c.pick(rng);
         const size = rng.unit();
         for ([_]f32{ size, size * s.size_step }) |sz| {
             if (place(s, chunk, edits, c, k, age, at, sz, rng)) |b| return b;
@@ -399,13 +403,13 @@ comptime {
 
 /// Height of `part`'s plane over world point `x`, `z`.
 /// @param n {Vec3} its `normal`.
-fn heightOn(part: *const Part, n: Vec3, x: f32, z: f32) f32 {
+pub fn heightOn(part: *const Part, n: Vec3, x: f32, z: f32) f32 {
     const c = part.corners[0];
     return c.y - (n.x * (x - c.x) + n.z * (z - c.z)) / n.y;
 }
 
 /// The tangent of the slope of a plane with unit normal `n`.
-fn tanOf(n: Vec3) f32 {
+pub fn tanOf(n: Vec3) f32 {
     return @sqrt(@max(0, 1 - n.y * n.y)) / n.y;
 }
 
@@ -505,33 +509,24 @@ const test_data = @import("test_data.zig");
 
 const stones = @import("stones.zig");
 const NoEdits = test_data.NoEdits;
-
-/// One dug cell; `height` is its height before the dig.
-const OneDig = struct {
-    cell: Hex,
-    height: f32,
-    pub fn edited(d: OneDig, h: Hex) bool {
-        return h.eql(d.cell);
-    }
-    pub fn original(d: OneDig, h: Hex) ?f32 {
-        return if (h.eql(d.cell)) d.height else null;
-    }
-};
+const OneDig = test_data.OneDig;
 
 const Built = struct {
     stones: std.ArrayListUnmanaged(Stone) = .empty,
     shrooms: std.ArrayListUnmanaged(Shroom) = .empty,
+    trees: std.ArrayListUnmanaged(@import("Tree.zig")) = .empty,
 
     fn of(chunk: Chunk, edits: anytype) !Built {
         var b: Built = .{};
         errdefer b.deinit();
-        try @import("props.zig").forChunk(chunk, edits, testing.allocator, &b.stones, &b.shrooms);
+        try @import("props.zig").forChunk(chunk, edits, testing.allocator, &b.stones, &b.shrooms, &b.trees);
         return b;
     }
 
     fn deinit(b: *Built) void {
         b.stones.deinit(testing.allocator);
         b.shrooms.deinit(testing.allocator);
+        b.trees.deinit(testing.allocator);
     }
 };
 
@@ -600,7 +595,7 @@ test "the older the shroom, the fewer cells it fits" {
     for (big_ages, &fits) |age, *n| {
         for (chunk.cells, 0..) |c, i| {
             var rng = Rng.init(99, c.hex(), 0);
-            if (fitAge(s, chunk, NoEdits{}, &CellParts.of(s, chunk, i, NoEdits{}), age, &rng) != null) n.* += 1;
+            if (fitAge(s, chunk, NoEdits{}, &CellParts.of(s.hex_size, chunk, i, NoEdits{}), age, &rng) != null) n.* += 1;
         }
     }
     // Ancients need a cell well inside the chunk with a big top, and room

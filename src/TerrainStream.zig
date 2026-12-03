@@ -4,12 +4,13 @@
 //! own mesh, and keeps per chunk one mesh of the seam tris `core.Chunk.SeamKey.drawn`
 //! allows, which fill the gaps towards chunks that aren't loaded. The seam
 //! meshes are rebuilt only when a chunk loads or unloads. What to draw is
-//! the loaded chunks' `piece`, `stones`, `shrooms` and `infants` columns. Each chunk's
-//! props, its stones (`core.stones`) then its shrooms (`core.shrooms`), are
+//! the loaded chunks' `piece`, `stones`, `shrooms`, `infants` and `trees` columns. Each chunk's
+//! props, its stones (`core.stones`), its shrooms (`core.shrooms`) and its
+//! trees (`core.trees`), are
 //! spawned as entities under one parent (`game.chunk`), a few frames after
 //! it loads at most (`prop_loads_per_frame`, nearest first: new chunks load
 //! far off, in the fog), and are deleted with it; a dig keeps them, but for
-//! the ones round the dug cell. Its prop meshes: stones and shrooms each at
+//! the ones round the dug cell. Its prop meshes: stones, shrooms and trees each at
 //! the far level, and at the near level while the eye is close; and its
 //! infant shrooms while the eye is within `core.shroom_mesh.infant_distance`
 //! (`core.PropMesh.wanted`).
@@ -49,6 +50,7 @@ const Loaded = struct {
     stones: props_render.Piece = .{},
     shrooms: props_render.Piece = .{},
     infants: props_render.Piece = .{},
+    trees: props_render.Piece = .{},
 };
 
 /// The kinds of prop a chunk draws, each its own `props_render.Piece`: the
@@ -57,6 +59,7 @@ const Kind = enum {
     stones,
     shrooms,
     infants,
+    trees,
 
     /// The loaded chunks' pieces of this kind.
     fn pieces(k: Kind, s: *TerrainStream) []props_render.Piece {
@@ -64,6 +67,7 @@ const Kind = enum {
             .stones => s.loaded.items(.stones),
             .shrooms => s.loaded.items(.shrooms),
             .infants => s.loaded.items(.infants),
+            .trees => s.loaded.items(.trees),
         };
     }
 };
@@ -84,14 +88,17 @@ world: *ecs.world_t,
 terrain: core.Terrain,
 /// The dug cells: every chunk is built from noise plus its edits.
 edits: core.Edits,
-/// The loaded chunks' shrooms the player walks round and digs can't
-/// clear: a chunk has an entry exactly while its props are spawned.
+/// The loaded chunks' shrooms and trees the player walks round (digs can't
+/// clear the shrooms): a chunk has an entry exactly while its props are spawned.
 blockers: core.Blockers,
 /// Scratch for one chunk's edits, reused by every `load`.
 edit_buf: std.ArrayListUnmanaged(core.Edits.Edit) = .empty,
-/// Scratch for one chunk's stones and shrooms, reused.
+/// Scratch for one chunk's stones, shrooms and trees, reused.
 stone_buf: std.ArrayListUnmanaged(core.Stone) = .empty,
 shroom_buf: std.ArrayListUnmanaged(core.Shroom) = .empty,
+tree_buf: std.ArrayListUnmanaged(core.Tree) = .empty,
+/// Every kind of tree's shape at both levels, built once.
+tree_shapes: core.tree_mesh.Shapes,
 loaded: std.MultiArrayList(Loaded) = .empty,
 /// Chunks that failed to load, so they aren't retried every frame.
 broken: std.ArrayList(core.Hex) = .empty,
@@ -110,12 +117,15 @@ prop_material: props_render.Material,
 pub fn init(gpa: std.mem.Allocator, world: *ecs.world_t) !TerrainStream {
     const material = try terrain_render.loadMaterial();
     errdefer material.unload();
+    const tree_shapes: core.tree_mesh.Shapes = try .init(gpa);
+    errdefer tree_shapes.deinit(gpa);
     return .{
         .gpa = gpa,
         .world = world,
         .terrain = .init(gpa, core.world.chunk_radius, core.world.hex_size),
         .edits = .init(gpa, core.world.chunk_radius),
         .blockers = .init(gpa),
+        .tree_shapes = tree_shapes,
         .material = material,
         .prop_material = try .load(),
     };
@@ -131,6 +141,8 @@ pub fn deinit(s: *TerrainStream) void {
     s.edit_buf.deinit(s.gpa);
     s.stone_buf.deinit(s.gpa);
     s.shroom_buf.deinit(s.gpa);
+    s.tree_buf.deinit(s.gpa);
+    s.tree_shapes.deinit(s.gpa);
     s.material.unload();
     s.prop_material.unload();
 }
@@ -200,7 +212,7 @@ fn refresh(s: *TerrainStream) error{OutOfMemory}!void {
 fn updateCloseMeshes(s: *TerrainStream, x: f32, z: f32) void {
     var failed = false;
     defer {
-        if (failed and !s.near_failure_logged) std.log.err("out of memory: some near stones and shrooms show at the far level; retrying each frame", .{});
+        if (failed and !s.near_failure_logged) std.log.err("out of memory: some near stones, shrooms and trees show at the far level; retrying each frame", .{});
         s.near_failure_logged = failed;
     }
     for (std.enums.values(Kind)) |kind| {
@@ -240,35 +252,41 @@ fn nearestWithoutProps(s: *const TerrainStream, x: f32, z: f32) ?usize {
 }
 
 /// Places loaded chunk `i`'s stones, then its shrooms (which may take
-/// stones' places), none on the parts round a dug cell, spawns them and
-/// builds their far meshes.
+/// stones' places), then its trees, none on the parts round a dug cell,
+/// spawns them and builds their far meshes.
 fn addProps(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     const chunk = s.loaded.items(.chunk)[i];
     s.stone_buf.clearRetainingCapacity();
     s.shroom_buf.clearRetainingCapacity();
-    try core.props.forChunk(chunk, &s.edits, s.gpa, &s.stone_buf, &s.shroom_buf);
-    try s.blockers.set(chunk.coord, s.shroom_buf.items);
+    s.tree_buf.clearRetainingCapacity();
+    try core.props.forChunk(chunk, &s.edits, s.gpa, &s.stone_buf, &s.shroom_buf, &s.tree_buf);
     errdefer s.blockers.remove(chunk.coord);
+    try s.blockers.set(chunk.coord, s.shroom_buf.items);
+    try s.blockers.setTrees(chunk.coord, s.tree_buf.items);
     const parent = game.chunk.spawn(s.world);
     errdefer game.chunk.despawn(s.world, parent);
     game.chunk.spawnAll(s.world, parent, core.Stone, s.stone_buf.items);
     game.chunk.spawnAll(s.world, parent, core.Shroom, s.shroom_buf.items);
+    game.chunk.spawnAll(s.world, parent, core.Tree, s.tree_buf.items);
     // The props just spawned are still in the buffers.
     try s.farMeshes(i);
     s.loaded.items(.props)[i] = parent;
 }
 
-/// Builds loaded chunk `i`'s far meshes from the props in `stone_buf` and
-/// `shroom_buf`, and sets every piece's bounds. Its near meshes, and the
+/// Builds loaded chunk `i`'s far meshes from the props in `stone_buf`,
+/// `shroom_buf` and `tree_buf`, and sets every piece's bounds. Its near meshes, and the
 /// infants' (they have no far one), come from `updateCloseMeshes`.
 fn farMeshes(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     const stones = try core.stone_mesh.build(s.gpa, s.stone_buf.items, .far, style);
     defer stones.deinit(s.gpa);
     const shrooms = try core.shroom_mesh.build(s.gpa, s.shroom_buf.items, .far, style);
     defer shrooms.deinit(s.gpa);
+    const trees = try core.tree_mesh.build(s.gpa, &s.tree_shapes, s.tree_buf.items, .far, style);
+    defer trees.deinit(s.gpa);
     s.loaded.items(.stones)[i] = .{ .bounds = stones.bounds(), .far = props_render.upload(stones) };
     s.loaded.items(.shrooms)[i] = .{ .bounds = core.shroom_mesh.bounds(s.shroom_buf.items, .far), .far = props_render.upload(shrooms) };
     s.loaded.items(.infants)[i] = .{ .bounds = core.shroom_mesh.bounds(s.shroom_buf.items, .infants), .near_to = core.shroom_mesh.infant_distance };
+    s.loaded.items(.trees)[i] = .{ .bounds = core.tree_mesh.bounds(s.tree_buf.items), .far = props_render.upload(trees) };
 }
 
 /// Frees chunk `i`'s prop meshes and hands the caller the parent of its
@@ -292,14 +310,17 @@ fn keepProps(s: *TerrainStream, i: usize, parent: ecs.entity_t, cell: core.Hex) 
     const cleared: Cleared = .{ .terrain = &s.terrain, .cell = cell };
     try game.chunk.despawnWhere(s.world, parent, core.Stone, s.gpa, cleared);
     try game.chunk.despawnWhere(s.world, parent, core.Shroom, s.gpa, cleared);
+    try game.chunk.despawnWhere(s.world, parent, core.Tree, s.gpa, cleared);
     try s.collect(parent, core.Stone, &s.stone_buf);
     try s.collect(parent, core.Shroom, &s.shroom_buf);
+    try s.collect(parent, core.Tree, &s.tree_buf);
     try s.blockers.set(s.loaded.items(.coord)[i], s.shroom_buf.items);
+    try s.blockers.setTrees(s.loaded.items(.coord)[i], s.tree_buf.items);
     try s.farMeshes(i);
 }
 
 /// The props a dig of `cell` clears (`core.stones.clearedBy`,
-/// `core.shrooms.clearedBy`).
+/// `core.shrooms.clearedBy`, `core.trees.clearedBy`).
 const Cleared = struct {
     terrain: *const core.Terrain,
     cell: core.Hex,
@@ -308,6 +329,7 @@ const Cleared = struct {
         return switch (@TypeOf(prop)) {
             core.Stone => core.stones.clearedBy(c.terrain, c.cell, prop),
             core.Shroom => core.shrooms.clearedBy(c.terrain, c.cell, prop),
+            core.Tree => core.trees.clearedBy(c.terrain, c.cell, prop),
             else => @compileError("not a prop"),
         };
     }
@@ -325,6 +347,10 @@ fn nearMesh(s: *TerrainStream, parent: ecs.entity_t, kind: Kind) error{OutOfMemo
     if (kind == .stones) {
         try s.collect(parent, core.Stone, &s.stone_buf);
         return core.stone_mesh.build(s.gpa, s.stone_buf.items, .near, style);
+    }
+    if (kind == .trees) {
+        try s.collect(parent, core.Tree, &s.tree_buf);
+        return core.tree_mesh.build(s.gpa, &s.tree_shapes, s.tree_buf.items, .near, style);
     }
     try s.collect(parent, core.Shroom, &s.shroom_buf);
     return core.shroom_mesh.build(s.gpa, s.shroom_buf.items, if (kind == .infants) .infants else .near, style);
@@ -412,7 +438,7 @@ pub fn dig(s: *TerrainStream, cell: core.Hex) error{OutOfMemory}!?[6]core.Vec3 {
         const p = parent orelse continue; // not spawned yet: `update` will
         s.keepProps(s.loaded.len - 1, p, cell) catch {
             // Start over within `update`'s budget.
-            std.log.err("out of memory: chunk {d},{d}'s stones and shrooms will be placed again", .{ c.q, c.r });
+            std.log.err("out of memory: chunk {d},{d}'s stones, shrooms and trees will be placed again", .{ c.q, c.r });
             game.chunk.despawn(s.world, s.takeProps(s.loaded.len - 1) orelse p);
         };
     }
@@ -427,7 +453,7 @@ fn unload(s: *TerrainStream, i: usize) void {
     rl.unloadMesh(l.piece.own);
     if (l.piece.seams) |m| rl.unloadMesh(m);
     if (l.props) |p| game.chunk.despawn(s.world, p);
-    inline for (.{ l.stones, l.shrooms, l.infants }) |p| p.unload();
+    inline for (.{ l.stones, l.shrooms, l.infants, l.trees }) |p| p.unload();
     ac_free(l.bytes.ptr, l.bytes.len);
     s.loaded.swapRemove(i);
     s.stale = true;

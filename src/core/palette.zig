@@ -41,17 +41,25 @@ pub const shovel_blocked: u32 = 0xD8322AFF; // signal red
 /// Ground colour by height, low to high: teal hollows, sand slopes, pale crests.
 pub const ground_stops = [_]u32{ 0x1E4A48FF, teal, sand, 0xE8DCB8FF };
 
-/// Shrooms (`shroom_mesh`, the steinsopp): a stem of the palest ground
-/// stop, its net band under the cap a little darker.
-pub const shroom_stem: u32 = ground_stops[3];
-pub const shroom_net: u32 = 0xD2C196FF;
-/// Caps, youngest age first: tan to deep umber, darker with age, kept off
-/// the ground's copper lines (`line_high`).
-pub const shroom_caps = [4]u32{ 0xB59068FF, 0x8E5A34FF, 0x7A4426FF, 0x5E3220FF };
-/// A cap's paler margin blends towards this tan.
-pub const shroom_margin: u32 = 0xC9A577FF;
-/// The pores under a cap, youngest age first: cream, yellow, olive.
-pub const shroom_pores = [4]u32{ 0xF0E8CCFF, 0xEDE3C0FF, 0xD8C060FF, 0x9A9A48FF };
+/// Shrooms (`shroom_mesh`, the steinsopp): a dusty lilac-grey stem that
+/// stays back behind the caps, yet paler than the sand; its net band under
+/// the cap a little deeper.
+pub const shroom_stem: u32 = 0xB4ACC0FF;
+pub const shroom_net: u32 = 0x9E92B2FF;
+/// Caps, youngest age first: coral, rose, magenta, violet, darker with age;
+/// opposite the teal hollows and kept off the ground's copper lines (`line_high`).
+pub const shroom_caps = [4]u32{ 0xFF8A5CFF, 0xF0507AFF, 0xC0388FFF, 0x7A2E9EFF };
+/// A cap's paler margin blends towards this peach pink.
+pub const shroom_margin: u32 = 0xFFC2A8FF;
+/// The pores under a cap, youngest age first: a mint glow deepening to teal.
+pub const shroom_pores = [4]u32{ 0xF4FFF8FF, 0xC8FFE6FF, 0x6EF5CFFF, 0x26C9B4FF };
+
+/// Trees (`tree_mesh`, the gran): flat spruce-green needles, between a
+/// dark spruce and a dusty sage, on the teal ground; on the sand
+/// (`trees.needlesAt`) cobalt needles instead; the stem a dusky bark.
+pub const needles: u32 = 0x385743FF;
+pub const needles_blue: u32 = 0x2B4F8AFF;
+pub const bark: u32 = 0x4A3428FF;
 
 /// Ground colour at `t` = height / max height (clamped to 0..1).
 pub fn ground(t: f32) u32 {
