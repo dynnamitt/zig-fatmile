@@ -32,6 +32,8 @@ zig build -Dtarget=wasm32-emscripten -Doptimize=ReleaseSmall   # web → zig-out
 zig build run -Dtarget=wasm32-emscripten                       # web build + serve with emrun
 cargo test --manifest-path apicult-ffi/Cargo.toml            # the Rust chunk wrapper's tests (CI runs them, and cargo fmt --check)
 UPDATE_FIXTURE=1 cargo test --manifest-path apicult-ffi/Cargo.toml   # remake the test fixture (and the seam draw table copy) after an apicult bump or a world change
+zig run tools/gran/main.zig -- --preset furu --out furu.obj   # the gran tree's levels as OBJ (see Tools)
+zig test tools/gran/mesh.zig                                  # its tests
 ```
 
 `zig build` (native and web, not `zig build test`) runs cargo: it needs Rust, and for web `rustup target add wasm32-unknown-emscripten`. CI pins Rust 1.94.0. The cargo step (`addApicult` in build.zig) runs on every build, in cargo's own `apicult-ffi/target` (shared with `cargo test`), so cargo decides what to rebuild; the `.a` is copied into the zig cache for the link. Natively Rust's std also needs an unwinder: Zig's bundled libunwind (`linkSystemLibrary("unwind")`).
@@ -41,6 +43,10 @@ The web build installs the Emscripten SDK on first use, into `zig-pkg/<emsdk has
 On Linux, raylib's GLFW backend needs X11/GL **dev headers** (`libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev libxi-dev libgl-dev`). `zig build test` does not link raylib, so it works without them.
 
 CI (`.github/workflows/ci.yml`) runs on pull requests (and manually via workflow_dispatch). Job `build-test` runs fmt check (zig + cargo) → `cargo test` (apicult-ffi) → `zig build test` → `zig build`. Job `web` runs the emscripten build and uploads `zig-out/web` as the `web` artifact. `.github/workflows/pages.yml` runs `zig build test` and then the same web build on every push to `main`, and deploys it (deploys are never cancelled midway) to GitHub Pages (`https://dynnamitt.github.io/zig-fatmile/`). That needs Settings → Pages → Source: **GitHub Actions**. Both workflows key the Emscripten SDK cache on the `emsdk` and `raylib_zig` hashes in `build.zig.zon`, which they read with `sed`, so keep those entries in their `.name = .{ ... .hash = "..." }` form.
+
+## Tools
+
+`tools/gran/` is a standalone CLI, outside `build.zig` and the module graph (std only; no raylib, flecs or cargo), that writes the gran (Norway spruce) from the "Hex gran mesh" three.js prototype as a Wavefront OBJ: one object per level, then the stem. `mesh.zig` holds the geometry and its tests, `main.zig` the flags (`--preset` from the prototype's presets, then `--n --w --t --d --dt --kt --ts`, `--no-stem`, `--out`, `--list`). Each level is one closed mesh, the union of its 6 fronds: each frond is clipped by face to its 60° wedge and the cut faces are left out, since the neighbour's cut closes them (exact except next to the stem's axis). Nothing in the game draws it yet; when it does, it gets a `docs/tune-log.md` table.
 
 ## Dependencies
 
