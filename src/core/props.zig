@@ -27,7 +27,10 @@ const world = @import("world.zig");
 /// @param tree_out {*std.ArrayListUnmanaged(Tree)} gets the trees.
 pub fn forChunk(chunk: Chunk, edits: anytype, gpa: std.mem.Allocator, stone_out: *std.ArrayListUnmanaged(Stone), shroom_out: *std.ArrayListUnmanaged(Shroom), tree_out: *std.ArrayListUnmanaged(Tree)) error{OutOfMemory}!void {
     try stones.forChunk(.{}, chunk, edits, gpa, stone_out);
-    try shrooms.forChunk(.{}, chunk, edits, stone_out, gpa, shroom_out);
-    try trees.forChunk(.{}, chunk, edits, stone_out, shroom_out, gpa, tree_out);
+    var bigs: std.ArrayListUnmanaged(Shroom) = .empty;
+    defer bigs.deinit(gpa);
+    try shrooms.big(.{}, chunk, edits, gpa, &bigs);
+    try shrooms.forChunk(.{}, chunk, edits, bigs.items, stone_out, gpa, shroom_out);
+    try trees.forChunk(.{}, chunk, edits, bigs.items, stone_out, shroom_out, gpa, tree_out);
     stones.dropNearEdits(world.hex_size, chunk, edits, stone_out);
 }

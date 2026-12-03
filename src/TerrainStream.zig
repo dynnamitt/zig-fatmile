@@ -93,7 +93,7 @@ edits: core.Edits,
 blockers: core.Blockers,
 /// Scratch for one chunk's edits, reused by every `load`.
 edit_buf: std.ArrayListUnmanaged(core.Edits.Edit) = .empty,
-/// Scratch for one chunk's stones and shrooms, reused.
+/// Scratch for one chunk's stones, shrooms and trees, reused.
 stone_buf: std.ArrayListUnmanaged(core.Stone) = .empty,
 shroom_buf: std.ArrayListUnmanaged(core.Shroom) = .empty,
 tree_buf: std.ArrayListUnmanaged(core.Tree) = .empty,
@@ -438,7 +438,7 @@ pub fn dig(s: *TerrainStream, cell: core.Hex) error{OutOfMemory}!?[6]core.Vec3 {
         const p = parent orelse continue; // not spawned yet: `update` will
         s.keepProps(s.loaded.len - 1, p, cell) catch {
             // Start over within `update`'s budget.
-            std.log.err("out of memory: chunk {d},{d}'s stones and shrooms will be placed again", .{ c.q, c.r });
+            std.log.err("out of memory: chunk {d},{d}'s stones, shrooms and trees will be placed again", .{ c.q, c.r });
             game.chunk.despawn(s.world, s.takeProps(s.loaded.len - 1) orelse p);
         };
     }

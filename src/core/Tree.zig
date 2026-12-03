@@ -93,13 +93,29 @@ pub fn topY(t: Tree) f32 {
 
 /// Tree-space point `p` (`gran`) in the world.
 pub fn place(t: Tree, p: Vec3) Vec3 {
-    const s = t.scale();
-    const x = p.x * s * t.girth;
-    const z = p.z * s * t.girth;
-    const c = @cos(t.turn);
-    const sn = @sin(t.turn);
-    return .{ .x = t.center.x + x * c + z * sn, .y = t.center.y + p.y * s, .z = t.center.z - x * sn + z * c };
+    return t.placer().place(p);
 }
+
+/// `place`'s transform, worked out once for many points.
+pub fn placer(t: Tree) Placer {
+    const s = t.scale();
+    return .{ .center = t.center, .up = s, .out = s * t.girth, .cos = @cos(t.turn), .sin = @sin(t.turn) };
+}
+
+/// Tree space to the world: scaled up by `up`, out by `out`, turned, at `center`.
+pub const Placer = struct {
+    center: Vec3,
+    up: f32,
+    out: f32,
+    cos: f32,
+    sin: f32,
+
+    pub fn place(m: Placer, p: Vec3) Vec3 {
+        const x = p.x * m.out;
+        const z = p.z * m.out;
+        return .{ .x = m.center.x + x * m.cos + z * m.sin, .y = m.center.y + p.y * m.up, .z = m.center.z - x * m.sin + z * m.cos };
+    }
+};
 
 /// The bottom level's frond length of kind `k` in tree space, its reach.
 pub fn baseReach(k: Kind) f32 {

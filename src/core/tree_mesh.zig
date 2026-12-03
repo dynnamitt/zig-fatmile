@@ -25,6 +25,8 @@ const palette = @import("palette.zig");
 pub const Shape = struct {
     corners: []Vec3,
     colors: []u32,
+    /// The stem's tris come last, from this one on: bark, not toned.
+    stem_from: usize,
 
     pub fn tris(s: Shape) usize {
         return s.corners.len / 3;
@@ -38,36 +40,38 @@ pub const Shape = struct {
 
 /// Every kind's shape at both levels. Build once with `init`.
 pub const Shapes = struct {
-    near: std.EnumArray(Tree.Kind, Shape),
-    far: std.EnumArray(Tree.Kind, Shape),
+    by_lod: std.EnumArray(PropMesh.Lod, std.EnumArray(Tree.Kind, Shape)),
 
     pub fn init(gpa: std.mem.Allocator) error{OutOfMemory}!Shapes {
-        var s: Shapes = .{ .near = .initUndefined(), .far = .initUndefined() };
+        var s: Shapes = .{ .by_lod = .initUndefined() };
         var done: usize = 0;
-        errdefer for (std.enums.values(Tree.Kind)[0..done]) |k| {
-            s.near.get(k).deinit(gpa);
-            s.far.get(k).deinit(gpa);
-        };
-        for (std.enums.values(Tree.Kind)) |k| {
-            s.near.set(k, try nearShape(gpa, k.params()));
-            errdefer s.near.get(k).deinit(gpa);
-            s.far.set(k, try farShape(gpa, k.params()));
+        errdefer s.free(gpa, done);
+        for (std.enums.values(PropMesh.Lod)) |lod| for (std.enums.values(Tree.Kind)) |k| {
+            const shape = switch (lod) {
+                .near => try nearShape(gpa, k.params()),
+                .far => try farShape(gpa, k.params()),
+            };
+            s.by_lod.getPtr(lod).set(k, shape);
             done += 1;
-        }
+        };
         return s;
     }
 
     pub fn deinit(s: *const Shapes, gpa: std.mem.Allocator) void {
-        for (std.enums.values(Tree.Kind)) |k| {
-            s.near.get(k).deinit(gpa);
-            s.far.get(k).deinit(gpa);
-        }
+        s.free(gpa, std.math.maxInt(usize));
     }
 
     pub fn get(s: *const Shapes, kind: Tree.Kind, lod: PropMesh.Lod) Shape {
-        return switch (lod) {
-            .near => s.near.get(kind),
-            .far => s.far.get(kind),
+        return s.by_lod.get(lod).get(kind);
+    }
+
+    /// Frees the first `n` shapes, in `init`'s order.
+    fn free(s: *const Shapes, gpa: std.mem.Allocator, n: usize) void {
+        var i: usize = 0;
+        for (s.by_lod.values) |kinds| for (kinds.values) |shape| {
+            if (i == n) return;
+            shape.deinit(gpa);
+            i += 1;
         };
     }
 };
@@ -76,6 +80,7 @@ pub const Shapes = struct {
 const Builder = struct {
     corners: std.ArrayList(Vec3) = .empty,
     colors: std.ArrayList(u32) = .empty,
+    stem_from: usize = 0,
 
     fn tri(b: *Builder, gpa: std.mem.Allocator, v: [3]gran.V, colors: [3]u32) error{OutOfMemory}!void {
         for (v, colors) |p, c| {
@@ -92,10 +97,20 @@ const Builder = struct {
         }
     }
 
+    /// Appends the stem, last, and hands over the shape.
+    fn stemAndFinish(b: *Builder, gpa: std.mem.Allocator, l: gran.Layout) error{OutOfMemory}!Shape {
+        b.stem_from = b.corners.items.len / 3;
+        var m: gran.Mesh = .{};
+        defer m.deinit(gpa);
+        try gran.stem(gpa, l, &m);
+        try b.mesh(gpa, m, Bark{});
+        return b.finish(gpa);
+    }
+
     fn finish(b: *Builder, gpa: std.mem.Allocator) error{OutOfMemory}!Shape {
         const corners = try b.corners.toOwnedSlice(gpa);
         errdefer gpa.free(corners);
-        return .{ .corners = corners, .colors = try b.colors.toOwnedSlice(gpa) };
+        return .{ .corners = corners, .colors = try b.colors.toOwnedSlice(gpa), .stem_from = b.stem_from };
     }
 
     fn deinit(b: *Builder, gpa: std.mem.Allocator) void {
@@ -133,11 +148,7 @@ fn nearShape(gpa: std.mem.Allocator, p: gran.Params) error{OutOfMemory}!Shape {
         try gran.level(gpa, l, p, i, &m);
         try b.mesh(gpa, m, ByReach{ .len = l.len[i] });
     }
-    var m: gran.Mesh = .{};
-    defer m.deinit(gpa);
-    try gran.stem(gpa, l, &m);
-    try b.mesh(gpa, m, Bark{});
-    return b.finish(gpa);
+    return b.stemAndFinish(gpa, l);
 }
 
 /// Each level a closed star: a rim of 12 corners, the 6 frond tips (at
@@ -185,11 +196,7 @@ fn farShape(gpa: std.mem.Allocator, p: gran.Params) error{OutOfMemory}!Shape {
             }
         }
     }
-    var m: gran.Mesh = .{};
-    defer m.deinit(gpa);
-    try gran.stem(gpa, l, &m);
-    try b.mesh(gpa, m, Bark{});
-    return b.finish(gpa);
+    return b.stemAndFinish(gpa, l);
 }
 
 /// How far a stem's foot sinks below `Tree.sink`, as a fraction of its
@@ -223,14 +230,16 @@ pub fn build(gpa: std.mem.Allocator, shapes: *const Shapes, trees: []const Tree,
         const shape = shapes.get(t.kind, lod);
         w.prop(t.center, t.shade, null);
         const foot = baseY(t);
+        const placer = t.placer();
         for (0..shape.tris()) |i| {
             var v: [3]Vec3 = undefined;
             var c: [3]u32 = undefined;
             for (&v, &c, 0..) |*p, *col, k| {
                 const corner = shape.corners[i * 3 + k];
-                p.* = t.place(corner);
+                p.* = placer.place(corner);
                 if (corner.y == 0) p.y = foot;
-                col.* = if (shape.colors[i * 3 + k] == palette.bark) palette.bark else palette.scale(shape.colors[i * 3 + k], t.tone);
+                const color = shape.colors[i * 3 + k];
+                col.* = if (i >= shape.stem_from) color else palette.scale(color, t.tone);
             }
             w.blend(v, c);
         }

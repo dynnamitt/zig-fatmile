@@ -41,11 +41,6 @@ pub const Params = struct {
     dt: f32 = 0.01, // droop at the centre level and above (negative bends up)
     kt: f32 = 0.75, // in the top share, each level is kt of the one under it
     ts: f32 = 0.2, // the top share of the levels
-
-    pub fn check(p: Params) error{BadParams}!void {
-        if (p.n < 2 or p.n > max_levels) return error.BadParams;
-        if (!(p.w > 0) or !(p.t > 0) or !(p.kt > 0) or !(p.ts >= 0 and p.ts <= 1)) return error.BadParams;
-    }
 };
 
 pub const Preset = struct { name: []const u8, p: Params };
@@ -61,9 +56,9 @@ pub const presets = [_]Preset{
     .{ .name = "old-heavy", .p = .{ .n = 10, .w = 0.38, .t = 0.6, .d = 0.2, .dt = 0.05, .kt = 0.6, .ts = 0.3 } },
 };
 
-pub fn preset(name: []const u8) ?Params {
-    for (presets) |pr| if (std.mem.eql(u8, pr.name, name)) return pr.p;
-    return null;
+comptime {
+    // `layout` needs 2 to `max_levels` levels.
+    for (presets) |pr| std.debug.assert(pr.p.n >= 2 and pr.p.n <= max_levels);
 }
 
 /// Each level's frond length, height and droop.

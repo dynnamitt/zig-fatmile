@@ -149,8 +149,8 @@ pub fn remove(b: *Blockers, coord: Hex) void {
 /// @param head {f32} the head's height above the feet, m.
 /// @returns {[2]f32} the point's x and z, outside them.
 pub fn pushOut(b: *const Blockers, x: f32, z: f32, feet: f32, head: f32) [2]f32 {
-    const lists = b.near(x, z);
-    const tree_lists = b.nearTrees(x, z);
+    const lists = near(Shroom, &b.by_chunk, x, z);
+    const tree_lists = near(Blocker, &b.trees, x, z);
     var p: [2]f32 = .{ x, z };
     for (0..passes) |_| {
         var pushed = false;
@@ -188,32 +188,25 @@ fn pushOne(p: *[2]f32, bl: Blocker, feet: f32, head: f32) bool {
 /// @returns {?f32} the distance to the first hit, or null within `max_dist`.
 pub fn raycast(b: *const Blockers, origin: Vec3, dir: Vec3, max_dist: f32) ?f32 {
     var first: ?f32 = null;
-    for (b.near(origin.x, origin.z)) |list| for (list) |s| for (Blocker.ofShroom(s)) |bl| {
-        const t = bl.hitAlong(origin, dir) orelse continue;
-        if (t <= @min(first orelse max_dist, max_dist)) first = t;
+    for (near(Shroom, &b.by_chunk, origin.x, origin.z)) |list| for (list) |s| for (Blocker.ofShroom(s)) |bl| {
+        closer(&first, bl, origin, dir, max_dist);
     };
-    for (b.nearTrees(origin.x, origin.z)) |list| for (list) |bl| {
-        const t = bl.hitAlong(origin, dir) orelse continue;
-        if (t <= @min(first orelse max_dist, max_dist)) first = t;
-    };
+    for (near(Blocker, &b.trees, origin.x, origin.z)) |list| for (list) |bl| closer(&first, bl, origin, dir, max_dist);
     return first;
 }
 
-/// The shroom lists of the chunk holding world point `x`, `z` and the 6
-/// round it.
-fn near(b: *const Blockers, x: f32, z: f32) [7][]const Shroom {
-    const home = Hex.fromWorld(x, z, world.hex_size).toLowerRes(world.chunk_radius);
-    var lists: [7][]const Shroom = undefined;
-    for (&lists, [_]Hex{home} ++ home.neighbors()) |*l, c| l.* = b.by_chunk.get(c) orelse &.{};
-    return lists;
+/// Sets `first` to where the ray meets `bl`, if that is nearer and within `max_dist`.
+fn closer(first: *?f32, bl: Blocker, origin: Vec3, dir: Vec3, max_dist: f32) void {
+    const t = bl.hitAlong(origin, dir) orelse return;
+    if (t <= @min(first.* orelse max_dist, max_dist)) first.* = t;
 }
 
-/// The tree blocker lists of the chunk holding world point `x`, `z` and
-/// the 6 round it.
-fn nearTrees(b: *const Blockers, x: f32, z: f32) [7][]const Blocker {
+/// The lists in `map` of the chunk holding world point `x`, `z` and the 6
+/// round it.
+fn near(comptime T: type, map: *const std.AutoHashMapUnmanaged(Hex, []T), x: f32, z: f32) [7][]const T {
     const home = Hex.fromWorld(x, z, world.hex_size).toLowerRes(world.chunk_radius);
-    var lists: [7][]const Blocker = undefined;
-    for (&lists, [_]Hex{home} ++ home.neighbors()) |*l, c| l.* = b.trees.get(c) orelse &.{};
+    var lists: [7][]const T = undefined;
+    for (&lists, [_]Hex{home} ++ home.neighbors()) |*l, c| l.* = map.get(c) orelse &.{};
     return lists;
 }
 

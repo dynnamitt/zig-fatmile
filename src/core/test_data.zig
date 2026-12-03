@@ -32,6 +32,18 @@ pub const OneCell = struct {
     }
 };
 
+/// One dug cell; `height` is its height before the dig.
+pub const OneDig = struct {
+    cell: Hex,
+    height: f32,
+    pub fn edited(d: OneDig, h: Hex) bool {
+        return h.eql(d.cell);
+    }
+    pub fn original(d: OneDig, h: Hex) ?f32 {
+        return if (h.eql(d.cell)) d.height else null;
+    }
+};
+
 /// The cells in `list` edited.
 pub const EditedCells = struct {
     list: []const Hex,

@@ -85,18 +85,15 @@ pub fn kindAt(s: Settings, y: f32, u: f32) Tree.Kind {
 /// `props.forChunk`, after the shrooms.
 /// @param edits {anytype} has `fn edited(Hex) bool` and
 ///   `fn original(Hex) ?f32` (`Edits`).
-pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, stone_list: *std.ArrayListUnmanaged(Stone), shroom_list: *std.ArrayListUnmanaged(Shroom), gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Tree)) error{OutOfMemory}!void {
-    var bigs: std.ArrayListUnmanaged(Shroom) = .empty;
-    defer bigs.deinit(gpa);
-    try shrooms.big(.{}, chunk, edits, gpa, &bigs);
-
+/// @param bigs {[]const Shroom} the chunk's `shrooms.big`, with the same edits.
+pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, bigs: []const Shroom, stone_list: *std.ArrayListUnmanaged(Stone), shroom_list: *std.ArrayListUnmanaged(Shroom), gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Tree)) error{OutOfMemory}!void {
     const first = out.items.len;
     for (chunk.cells, 0..) |c, i| {
         const cell = c.hex();
         var rng = Rng.init(s.seed, cell, 0);
         const at = cell.toWorld(s.hex_size);
         if (!(rng.unit() < s.odds * s.noise.level(s.levels, at[0], at[1]))) continue;
-        const t = fit(s, chunk, i, edits, bigs.items, out.items[first..], &rng) orelse continue;
+        const t = fit(s, chunk, i, edits, bigs, out.items[first..], &rng) orelse continue;
         try out.append(gpa, t);
     }
     const placed = out.items[first..];
@@ -142,42 +139,22 @@ fn nearStem(s: Settings, placed: []const Tree, at: Vec3, reach: f32) bool {
 
 /// Own cell `i`'s tree, if one of `tries` spots fits.
 fn fit(s: Settings, chunk: Chunk, i: usize, edits: anytype, bigs: []const Shroom, placed: []const Tree, rng: *Rng) ?Tree {
-    const cell = chunk.cells[i].hex();
-    const tris = chunk.cellTris(i);
-    var parts: [Part.per_cell]Part = undefined;
-    var plans: [Part.per_cell]Part = undefined;
-    var areas: [Part.per_cell]f32 = undefined;
-    var total: f32 = 0;
-    for (&parts, &plans, &areas, 0..) |*p, *flat, *a, k| {
-        p.* = .of(tris, @intCast(k));
-        // Each corner on a dug cell back at its height as generated.
-        for (p.corners[0..p.n]) |*corner| {
-            if (edits.original(Hex.fromWorld(corner.x, corner.z, s.hex_size))) |h| corner.y = h;
-        }
-        flat.* = p.*;
-        for (flat.corners[0..flat.n]) |*corner| corner.y = 0;
-        total += flat.area();
-        a.* = total;
-    }
+    const c: shrooms.CellParts = .of(s.hex_size, chunk, i, edits);
     for (0..s.tries) |_| {
-        const pick = rng.unit() * total;
-        const k: u8 = for (areas, 0..) |a, k| {
-            if (pick < a) break @intCast(k);
-        } else Part.per_cell - 1;
-        const spot = plans[k].uniformAt(plans[k].fan(), rng.unit(), rng.unit(), rng.unit());
+        const k, const spot = c.pick(rng);
         const kind_draw = rng.unit();
         const size = rng.unit();
         const turn = rng.range(.{ 0, std.math.tau });
         const shade = rng.range(s.shade);
         const tone = rng.range(s.tone);
-        const n = parts[k].normal();
+        const n = c.parts[k].normal();
         if (n.y < s.min_up) continue;
-        const base: Vec3 = .{ .x = spot.x, .y = heightOn(&parts[k], n, spot.x, spot.z), .z = spot.z };
+        const base: Vec3 = .{ .x = spot.x, .y = shrooms.heightOn(&c.parts[k], n, spot.x, spot.z), .z = spot.z };
         const kind = kindAt(s, base.y, kind_draw);
         const look = kind.look();
         var t: Tree = .{
             .kind = kind,
-            .cell = cell,
+            .cell = c.cell,
             .part = k,
             .center = base,
             .height = std.math.lerp(look.height[0], look.height[1], size),
@@ -189,9 +166,9 @@ fn fit(s: Settings, chunk: Chunk, i: usize, edits: anytype, bigs: []const Shroom
             .tone = tone,
         };
         t.reach = Tree.baseReach(kind) * t.scale() * t.girth;
-        t.sink = t.stemRadius() * @sqrt(@max(0, 1 - n.y * n.y)) / n.y;
-        const edges = plans[k].inward(Vec3.up);
-        if (!plans[k].insideBy(&edges, spot, t.stemRadius() + s.stem_margin)) continue;
+        t.sink = t.stemRadius() * shrooms.tanOf(n);
+        const edges = c.plans[k].inward(Vec3.up);
+        if (!c.plans[k].insideBy(&edges, spot, t.stemRadius() + s.stem_margin)) continue;
         if (crowded(s, t, bigs, placed)) continue;
         return t;
     }
@@ -209,16 +186,10 @@ fn crowded(s: Settings, t: Tree, bigs: []const Shroom, placed: []const Tree) boo
     return false;
 }
 
-/// Height of `part`'s plane over world point `x`, `z`.
-/// @param n {Vec3} its `normal`.
-fn heightOn(part: *const Part, n: Vec3, x: f32, z: f32) f32 {
-    const c = part.corners[0];
-    return c.y - (n.x * (x - c.x) + n.z * (z - c.z)) / n.y;
-}
-
 const testing = std.testing;
 const test_data = @import("test_data.zig");
 const NoEdits = test_data.NoEdits;
+const OneDig = test_data.OneDig;
 
 test "groves: as common as the infant shrooms' patches, about 9 trees a chunk" {
     const s: Settings = .{};
@@ -292,7 +263,7 @@ test "the fixture's trees: the same each build, upright on flat enough parts, ap
         const part = Part.of(chunk.cellTris(chunk.cellIndex(t.cell).?), t.part);
         const n = part.normal();
         try testing.expect(n.y >= s.min_up);
-        try testing.expectApproxEqAbs(heightOn(&part, n, t.center.x, t.center.z), t.center.y, 1e-3);
+        try testing.expectApproxEqAbs(shrooms.heightOn(&part, n, t.center.x, t.center.z), t.center.y, 1e-3);
         if (t.center.y <= s.plain_height) try testing.expectEqual(.perfect_xmas, t.kind);
         if (t.center.y >= s.slim_from) try testing.expectEqual(.slim_gran, t.kind);
         for (a.trees.items[i + 1 ..]) |o| {
@@ -309,18 +280,6 @@ test "the fixture's trees: the same each build, upright on flat enough parts, ap
         }
     }
 }
-
-/// One dug cell; `height` is its height before the dig.
-const OneDig = struct {
-    cell: Hex,
-    height: f32,
-    pub fn edited(d: OneDig, h: Hex) bool {
-        return h.eql(d.cell);
-    }
-    pub fn original(d: OneDig, h: Hex) ?f32 {
-        return if (h.eql(d.cell)) d.height else null;
-    }
-};
 
 test "a dig only takes trees away: those whose parts touch it, as clearedBy names" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
