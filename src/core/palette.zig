@@ -53,6 +53,13 @@ pub const shroom_margin: u32 = 0xC9A577FF;
 /// The pores under a cap, youngest age first: cream, yellow, olive.
 pub const shroom_pores = [4]u32{ 0xF0E8CCFF, 0xEDE3C0FF, 0xD8C060FF, 0x9A9A48FF };
 
+/// Trees (`tree_mesh`, the gran): dark spruce needles by the stem, paling
+/// to a dusty sage at the frond tips, a teal-leaning green that sits with the
+/// hollows and reads dark against the sand; the stem a dusky bark.
+pub const needles: u32 = 0x1F3F34FF;
+pub const needles_tip: u32 = 0x5E7A5AFF;
+pub const bark: u32 = 0x4A3428FF;
+
 /// Ground colour at `t` = height / max height (clamped to 0..1).
 pub fn ground(t: f32) u32 {
     const last: f32 = @floatFromInt(ground_stops.len - 1);

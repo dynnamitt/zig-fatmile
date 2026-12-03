@@ -521,17 +521,19 @@ const OneDig = struct {
 const Built = struct {
     stones: std.ArrayListUnmanaged(Stone) = .empty,
     shrooms: std.ArrayListUnmanaged(Shroom) = .empty,
+    trees: std.ArrayListUnmanaged(@import("Tree.zig")) = .empty,
 
     fn of(chunk: Chunk, edits: anytype) !Built {
         var b: Built = .{};
         errdefer b.deinit();
-        try @import("props.zig").forChunk(chunk, edits, testing.allocator, &b.stones, &b.shrooms);
+        try @import("props.zig").forChunk(chunk, edits, testing.allocator, &b.stones, &b.shrooms, &b.trees);
         return b;
     }
 
     fn deinit(b: *Built) void {
         b.stones.deinit(testing.allocator);
         b.shrooms.deinit(testing.allocator);
+        b.trees.deinit(testing.allocator);
     }
 };
 

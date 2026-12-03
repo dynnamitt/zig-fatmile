@@ -150,7 +150,7 @@ fn frame() callconv(.c) void {
         .can_dig => |d| core.dig.gaps(&stream.terrain, cell.?, d.toward, &gap_buf),
         else => gap_buf[0..0],
     };
-    const draws = scene.draw(view, sky, stream.loaded.items(.piece), stream.material, stream.loaded.items(.stones), &.{ stream.loaded.items(.shrooms), stream.loaded.items(.infants) }, stream.prop_material, world, clock.alpha(), arrows);
+    const draws = scene.draw(view, sky, stream.loaded.items(.piece), stream.material, stream.loaded.items(.stones), &.{ stream.loaded.items(.shrooms), stream.loaded.items(.infants), stream.loaded.items(.trees) }, stream.prop_material, world, clock.alpha(), arrows);
 
     // CPU work = ECS steps + chunk loads + issuing draw calls, up to here.
     // Flush raylib's last draw batch first so it counts. GPU time isn't
