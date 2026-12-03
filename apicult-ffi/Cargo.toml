@@ -10,7 +10,7 @@ publish = false
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-apicult-desigual = { git = "https://github.com/dynnamitt/apicult-desigual-rs", rev = "5b3e0a104cc53bd57f37518bf764f1cb940fcc2c" }
+apicult-desigual = { git = "https://github.com/dynnamitt/apicult-desigual-rs", rev = "ee7719ea6ae9ec4c852c26284ecfff68be31a8ff" }
 glam = "0.30"
 hexx = "0.24"
 
