@@ -75,7 +75,7 @@ pub const style: core.ChunkMesh.Style = .{};
 /// `n_edits` stored edits of its own cells and entangled ring, freed with
 /// `ac_free`; null (`out_len` 0, `out_err` an `AcError` code) if apicult
 /// can't build it.
-extern fn ac_chunk(chunk_radius: u32, hex_size: f32, max_height: f32, height_seed: u32, radius_seed: u32, q: i32, r: i32, edits: ?[*]const core.Edits.Edit, n_edits: usize, out_len: *usize, out_err: *u32) ?[*]u8;
+extern fn ac_chunk(chunk_radius: u32, hex_size: f32, max_height: f32, plain_height: f32, height_seed: u32, radius_seed: u32, relief_seed: u32, relief_scale: f32, relief_octaves: u32, q: i32, r: i32, edits: ?[*]const core.Edits.Edit, n_edits: usize, out_len: *usize, out_err: *u32) ?[*]u8;
 extern fn ac_free(ptr: [*]u8, len: usize) void;
 
 gpa: std.mem.Allocator,
@@ -353,7 +353,7 @@ fn load(s: *TerrainStream, coord: core.Hex) !void {
     var len: usize = 0;
     var err: u32 = 0;
     const edits = s.edit_buf.items;
-    const ptr = ac_chunk(w.chunk_radius, w.hex_size, w.max_height, w.height_seed, w.radius_seed, coord.q, coord.r, edits.ptr, edits.len, &len, &err) orelse {
+    const ptr = ac_chunk(w.chunk_radius, w.hex_size, w.max_height, w.plain_height, w.height_seed, w.radius_seed, w.relief_seed, w.relief_scale, w.relief_octaves, coord.q, coord.r, edits.ptr, edits.len, &len, &err) orelse {
         std.log.err("apicult can't build chunk {d},{d}: error {d} (apicult-ffi's AcError)", .{ coord.q, coord.r, err });
         return error.GeneratorFailed;
     };

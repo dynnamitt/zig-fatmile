@@ -17,7 +17,8 @@
 //! in place, so it guards against a truncated or garbled buffer.
 
 use apicult_desigual::{
-    ChunkError, EntangledSeam, HGridLayout, HGridSettings, NoiseType, Override, entangled_seam_keys,
+    ChunkError, EntangledSeam, HGridLayout, HGridSettings, NoiseParams, NoiseType, Override,
+    Relief, entangled_seam_keys,
 };
 use glam::Vec3;
 use hexx::Hex;
@@ -39,10 +40,18 @@ pub struct World {
     pub chunk_radius: u32,
     /// apicult's `nominal_hex_radius`: centre-to-corner size of a full cell, in metres.
     pub hex_size: f32,
-    /// Top of the height noise, in metres.
+    /// Top of the height noise, in metres: the highest a mountain reaches.
     pub max_height: f32,
+    /// apicult's `Relief::plain_height`: the top of the height noise where
+    /// the relief noise is lowest, in metres (plains).
+    pub plain_height: f32,
     pub height_seed: u32,
     pub radius_seed: u32,
+    /// The relief noise (apicult's `Relief::noise`): mountains vs plains.
+    pub relief_seed: u32,
+    /// Its `scale`, metres per noise unit.
+    pub relief_scale: f32,
+    pub relief_octaves: u32,
 }
 
 /// zig-fatmile's world: the same values as `src/core/world.zig`, which passes
@@ -50,9 +59,13 @@ pub struct World {
 pub const WORLD: World = World {
     chunk_radius: 6,
     hex_size: 4.0,
-    max_height: 20.0,
+    max_height: 36.0,
+    plain_height: 4.0,
     height_seed: 43,
     radius_seed: 137,
+    relief_seed: 59,
+    relief_scale: 300.0,
+    relief_octaves: 1,
 };
 
 impl World {
@@ -60,6 +73,14 @@ impl World {
         let mut g = HGridSettings {
             nominal_hex_radius: self.hex_size,
             max_height: self.max_height,
+            relief: Some(Relief {
+                noise: NoiseParams {
+                    seed: self.relief_seed,
+                    octaves: self.relief_octaves as usize,
+                    scale: f64::from(self.relief_scale),
+                },
+                plain_height: self.plain_height,
+            }),
             ..HGridSettings::default()
         };
         g.height_noise.seed = self.height_seed;
@@ -212,9 +233,14 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 ///
 /// @param chunk_radius {u32} — rings of cells per chunk.
 /// @param hex_size {f32} — full cell size (centre to corner), in metres.
-/// @param max_height {f32} — top of the height noise, in metres.
+/// @param max_height {f32} — top of the height noise, in metres (mountains).
+/// @param plain_height {f32} — top of the height noise where relief is lowest
+///   (plains), in metres; `0..=max_height`.
 /// @param height_seed {u32} — height-noise seed, the same for every chunk of a world.
 /// @param radius_seed {u32} — cell-radius-noise seed, likewise.
+/// @param relief_seed {u32} — relief-noise seed (mountains vs plains), likewise.
+/// @param relief_scale {f32} — relief noise's metres per noise unit.
+/// @param relief_octaves {u32} — relief noise's octaves.
 /// @param q {i32} — the chunk's coordinate on the chunk lattice.
 /// @param r {i32} — likewise.
 /// @param edits {*const AcEdit} — `n_edits` stored edits of the chunk's own
@@ -233,8 +259,12 @@ pub unsafe extern "C" fn ac_chunk(
     chunk_radius: u32,
     hex_size: f32,
     max_height: f32,
+    plain_height: f32,
     height_seed: u32,
     radius_seed: u32,
+    relief_seed: u32,
+    relief_scale: f32,
+    relief_octaves: u32,
     q: i32,
     r: i32,
     edits: *const AcEdit,
@@ -246,8 +276,12 @@ pub unsafe extern "C" fn ac_chunk(
         chunk_radius,
         hex_size,
         max_height,
+        plain_height,
         height_seed,
         radius_seed,
+        relief_seed,
+        relief_scale,
+        relief_octaves,
     };
     let edits = if n_edits == 0 {
         &[][..]
@@ -394,8 +428,12 @@ mod tests {
                 w.chunk_radius,
                 w.hex_size,
                 w.max_height,
+                w.plain_height,
                 w.height_seed,
                 w.radius_seed,
+                w.relief_seed,
+                w.relief_scale,
+                w.relief_octaves,
                 coord.x,
                 coord.y,
                 edits,
