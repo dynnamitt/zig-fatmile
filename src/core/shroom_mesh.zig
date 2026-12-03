@@ -246,7 +246,7 @@ fn lightOf(style: ChunkMesh.Style, v: [3]Vec3) f32 {
     return style.light(v[1].sub(v[0]).cross(v[2].sub(v[0])).normalize());
 }
 
-test "shroom colours: caps darken with age, pores turn from cream to olive, stems stay pale" {
+test "shroom colours: caps darken with age, pores deepen from mint to teal, stems stay paler than the sand" {
     const sp = Species.of(.steinsopp);
     var last_cap: f32 = std.math.inf(f32);
     var last_pores: f32 = std.math.inf(f32);

@@ -51,7 +51,7 @@ pub const presets = [_]Preset{
     .{ .name = "perfect-xmas", .p = .{} },
     .{ .name = "golden-xmas", .p = .{ .n = 9, .w = 0.4, .t = 0.75, .d = 0.15, .dt = 0, .kt = 0.6, .ts = 0.3 } },
     .{ .name = "furu", .p = .{ .n = 6, .w = 0.42, .t = 0.35, .d = 0.15, .dt = 0, .kt = 0.6, .ts = 0.3 } },
-    .{ .name = "young-gran", .p = .{ .n = 4, .w = 0.45, .t = 0.7, .d = 0.08, .dt = -0.05, .kt = 0.6, .ts = 0.3 } },
+    .{ .name = "young-gran", .p = .{ .n = 7, .w = 0.45, .t = 0.7, .d = 0.08, .dt = -0.05, .kt = 0.6, .ts = 0.3 } },
     .{ .name = "slim-gran", .p = .{ .n = 8, .w = 0.3, .t = 0.7, .d = 0.12, .dt = -0.03, .kt = 0.6, .ts = 0.3 } },
     .{ .name = "old-heavy", .p = .{ .n = 10, .w = 0.38, .t = 0.6, .d = 0.2, .dt = 0.05, .kt = 0.6, .ts = 0.3 } },
 };

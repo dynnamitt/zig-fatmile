@@ -144,8 +144,20 @@ pub fn shape(s: *const Species, age: Age) *const Shape {
 /// bent towards the dark end on low ground and the light end on high, so
 /// either can grow anywhere, but dark caps fill the hollows.
 pub fn capTone(s: *const Species, height: f32, u: f32) f32 {
-    const bend = std.math.exp2(s.tone_bias * (1 - 2 * std.math.clamp(height, 0, 1)));
-    return std.math.lerp(s.tone[0], s.tone[1], std.math.pow(f32, u, bend));
+    return leanTone(s.tone, s.tone_bias, height, u);
+}
+
+/// A tone in `range` from a uniform draw `u` in `0..1`, bent by `bias`
+/// towards the dark end at `height` 0 and the light end at 1 (a fraction of
+/// the terrain's height range); 0 no lean. Cap tones and tree tones share it.
+/// @param range {[2]f32} darkest and lightest tone.
+/// @param bias {f32} how much the tone leans by height.
+/// @param height {f32} the prop's base height as a fraction, clamped to 0..1.
+/// @param u {f32} a uniform draw in 0..1.
+/// @returns {f32} the tone.
+pub fn leanTone(range: [2]f32, bias: f32, height: f32, u: f32) f32 {
+    const bend = std.math.exp2(bias * (1 - 2 * std.math.clamp(height, 0, 1)));
+    return std.math.lerp(range[0], range[1], std.math.pow(f32, u, bend));
 }
 
 /// The steinsopp: club stem, bun cap, proportions changing with age.

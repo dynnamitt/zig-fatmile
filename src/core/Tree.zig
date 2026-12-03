@@ -6,6 +6,7 @@ const std = @import("std");
 const Hex = @import("Hex.zig");
 const gran = @import("gran.zig");
 const Vec3 = @import("vec.zig").Vec3;
+const palette = @import("palette.zig");
 const Tree = @This();
 
 /// The gran's presets (`gran.presets`), in their order.
@@ -75,6 +76,8 @@ sink: f32,
 shade: f32,
 /// Its needles' colours scaled by this.
 tone: f32,
+/// Its needles' colour, before `tone` (`trees.needlesAt`).
+needles: u32 = palette.needles,
 
 /// Tree space (`gran`) to metres, up the stem.
 pub fn scale(t: Tree) f32 {

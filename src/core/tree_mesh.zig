@@ -3,13 +3,13 @@
 //! kind's, scaled, slimmed and turned (`Tree.place`).
 //!
 //! - `near`: every level the union of its 6 fronds (`gran.level`), and the
-//!   stem: 726 (young gran) to 1878 (perfect christmas) tris.
+//!   stem: 1086 (furu) to 1878 (perfect christmas) tris.
 //! - `far`: each level a closed 12-pointed star (its 6 frond tips and the
 //!   corners between them, under an apex over the stem and over one under
-//!   it), 24 tris a level, and the stem: 102 to 294.
+//!   it), 24 tris a level, and the stem: 150 to 294.
 //!
-//! Needles pale from `palette.needles` by the stem to `palette.needles_tip`
-//! at the tips, scaled by the tree's `tone`; the stem is `palette.bark`.
+//! Needles are one flat colour, as other props' faces are: the tree's own
+//! (`Tree.needles`, green or blue) scaled by its `tone`; the stem is `palette.bark`.
 //! Trees are never culled by size: they show to the fog.
 const std = @import("std");
 const Tree = @import("Tree.zig");
@@ -119,16 +119,9 @@ const Builder = struct {
     }
 };
 
-/// Needles at fraction `f` of a frond's length out from the stem.
-fn needleColor(f: f32) u32 {
-    return palette.lerp(palette.needles, palette.needles_tip, std.math.clamp(f, 0, 1));
-}
-
-/// Colours a level's corners by how far out they are.
-const ByReach = struct {
-    len: f32,
-    fn colorOf(c: ByReach, p: gran.V) u32 {
-        return needleColor(std.math.hypot(p[0], p[2]) / c.len);
+const Needles = struct {
+    fn colorOf(_: Needles, _: gran.V) u32 {
+        return palette.needles;
     }
 };
 
@@ -146,7 +139,7 @@ fn nearShape(gpa: std.mem.Allocator, p: gran.Params) error{OutOfMemory}!Shape {
         var m: gran.Mesh = .{};
         defer m.deinit(gpa);
         try gran.level(gpa, l, p, i, &m);
-        try b.mesh(gpa, m, ByReach{ .len = l.len[i] });
+        try b.mesh(gpa, m, Needles{});
     }
     return b.stemAndFinish(gpa, l);
 }
@@ -167,27 +160,22 @@ fn farShape(gpa: std.mem.Allocator, p: gran.Params) error{OutOfMemory}!Shape {
         const down: gran.V = .{ 0, -half * p.t, 0 };
         // Counter-clockwise from above, as `gran.place` turns: tip, valley, tip, …
         var rim: [12]gran.V = undefined;
-        var reach: [12]f32 = undefined;
         for (0..6) |j| {
             const yaw = std.math.degreesToRadians(@as(f32, @floatFromInt(j)) * 60);
             rim[2 * j] = gran.place(.{ len, -l.droop[i] * len, 0 }, yaw, 0);
-            reach[2 * j] = 1;
             // Halfway round to the next frond, at its side corner's reach.
             const valley = std.math.hypot(bend, half);
             rim[2 * j + 1] = gran.place(.{ valley, 0, 0 }, yaw + std.math.degreesToRadians(30.0), 0);
-            reach[2 * j + 1] = valley / len;
         }
         const turn = std.math.degreesToRadians(@as(f32, @floatFromInt(i)) * gran.zigzag_deg);
         for (0..12) |k| {
             const a = rim[k];
             const c = rim[(k + 1) % 12];
-            const ca = needleColor(reach[k]);
-            const cc = needleColor(reach[(k + 1) % 12]);
-            const ci = needleColor(0);
+            const ci = palette.needles;
             // Counter-clockwise seen from outside: from above, and from below.
             const faces = [2]struct { [3]gran.V, [3]u32 }{
-                .{ .{ up, a, c }, .{ ci, ca, cc } },
-                .{ .{ down, c, a }, .{ ci, cc, ca } },
+                .{ .{ up, a, c }, @splat(ci) },
+                .{ .{ down, c, a }, @splat(ci) },
             };
             for (faces) |f| {
                 var placed: [3]gran.V = undefined;
@@ -239,7 +227,7 @@ pub fn build(gpa: std.mem.Allocator, shapes: *const Shapes, trees: []const Tree,
                 p.* = placer.place(corner);
                 if (corner.y == 0) p.y = foot;
                 const color = shape.colors[i * 3 + k];
-                col.* = if (i >= shape.stem_from) color else palette.scale(color, t.tone);
+                col.* = if (i >= shape.stem_from) color else palette.scale(t.needles, t.tone);
             }
             w.blend(v, c);
         }
@@ -260,7 +248,7 @@ test "shapes: near as the gran's union levels and stem, far at 24 tris a level" 
     }
     // As the gran CLI counts them.
     try testing.expectEqual(1878, shapes.get(.perfect_xmas, .near).tris());
-    try testing.expectEqual(726, shapes.get(.young_gran, .near).tris());
+    try testing.expectEqual(1266, shapes.get(.young_gran, .near).tris());
 }
 
 test "far levels: closed and wound outward, so their volume adds up positive" {

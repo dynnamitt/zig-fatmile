@@ -27,12 +27,14 @@ const Hex = @import("Hex.zig");
 const Part = @import("Part.zig");
 const Rng = @import("Rng.zig");
 const Shroom = @import("Shroom.zig");
+const Species = @import("Species.zig");
 const Stone = @import("Stone.zig");
 const Terrain = @import("Terrain.zig");
 const Tree = @import("Tree.zig");
 const Vec3 = @import("vec.zig").Vec3;
 const gran = @import("gran.zig");
 const shrooms = @import("shrooms.zig");
+const palette = @import("palette.zig");
 const world = @import("world.zig");
 
 pub const Settings = struct {
@@ -67,6 +69,17 @@ pub const Settings = struct {
     /// Light on a tree, and the tone of its needles.
     shade: [2]f32 = .{ 0.85, 1 },
     tone: [2]f32 = .{ 0.8, 1.15 },
+    /// How much the tone leans dark on low ground and light on high
+    /// (`Species.leanTone`), as the shrooms' caps do: 0 none.
+    tone_bias: f32 = 1,
+    /// Where the ground turns from teal to sand (`palette.ground`): below
+    /// `blue_from` every tree is green, from `blue_to` up every tree is blue,
+    /// and between the odds of blue rise evenly, so both grow there.
+    blue_from: f32 = 14,
+    blue_to: f32 = 24,
+    /// The terrain's height range, which tones lean by.
+    min_height: f32 = world.min_height,
+    max_height: f32 = world.max_height,
 };
 
 /// The kind of tree at height `y`, from a draw `u` in `0..1`.
@@ -93,7 +106,9 @@ pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, bigs: []const Shroom,
         var rng = Rng.init(s.seed, cell, 0);
         const at = cell.toWorld(s.hex_size);
         if (!(rng.unit() < s.odds * s.noise.level(s.levels, at[0], at[1]))) continue;
-        const t = fit(s, chunk, i, edits, bigs, out.items[first..], &rng) orelse continue;
+        var t = fit(s, chunk, i, edits, bigs, out.items[first..], &rng) orelse continue;
+        // Drawn after the fit, so the colour never moves a tree.
+        t.needles = needlesAt(s, t.center.y, rng.unit());
         try out.append(gpa, t);
     }
     const placed = out.items[first..];
@@ -129,6 +144,13 @@ pub fn clearedBy(terrain: *const Terrain, cell: Hex, tree: Tree) bool {
     return terrain.partTouches(tree.cell, tree.part, cell);
 }
 
+/// A tree's needle colour at height `y`, from a draw `u` in `0..1`: green
+/// on the teal ground, blue on the sand, either in the borderland between.
+pub fn needlesAt(s: Settings, y: f32, u: f32) u32 {
+    const blue = std.math.clamp((y - s.blue_from) / (s.blue_to - s.blue_from), 0, 1);
+    return if (u < blue) palette.needles_blue else palette.needles;
+}
+
 /// Whether something at `at` reaching `reach` crowds a tree's stem.
 fn nearStem(s: Settings, placed: []const Tree, at: Vec3, reach: f32) bool {
     for (placed) |t| {
@@ -146,7 +168,7 @@ fn fit(s: Settings, chunk: Chunk, i: usize, edits: anytype, bigs: []const Shroom
         const size = rng.unit();
         const turn = rng.range(.{ 0, std.math.tau });
         const shade = rng.range(s.shade);
-        const tone = rng.range(s.tone);
+        const tone_draw = rng.unit();
         const n = c.parts[k].normal();
         if (n.y < s.min_up) continue;
         const base: Vec3 = .{ .x = spot.x, .y = shrooms.heightOn(&c.parts[k], n, spot.x, spot.z), .z = spot.z };
@@ -163,7 +185,7 @@ fn fit(s: Settings, chunk: Chunk, i: usize, edits: anytype, bigs: []const Shroom
             .reach = 0,
             .sink = 0,
             .shade = shade,
-            .tone = tone,
+            .tone = Species.leanTone(s.tone, s.tone_bias, (base.y - s.min_height) / (s.max_height - s.min_height), tone_draw),
         };
         t.reach = Tree.baseReach(kind) * t.scale() * t.girth;
         t.sink = t.stemRadius() * shrooms.tanOf(n);
@@ -228,6 +250,18 @@ test "kindAt: perfect on the plains, slim high up, a mix between" {
     for (0..100) |i| slim += @intFromBool(kindAt(s, (s.plain_height + s.slim_from) / 2, (@as(f32, @floatFromInt(i)) + 0.5) / 100) == .slim_gran);
     try testing.expectEqual(50, slim);
     try testing.expectEqual(.old_heavy, kindAt(s, s.plain_height + 0.01, 0.999));
+}
+
+test "needlesAt: green on the teal, blue on the sand, both between" {
+    const s: Settings = .{};
+    var blue: usize = 0;
+    for (0..100) |i| {
+        const u = (@as(f32, @floatFromInt(i)) + 0.5) / 100;
+        try testing.expectEqual(palette.needles, needlesAt(s, s.blue_from, u));
+        try testing.expectEqual(palette.needles_blue, needlesAt(s, s.blue_to, u));
+        blue += @intFromBool(needlesAt(s, (s.blue_from + s.blue_to) / 2, u) == palette.needles_blue);
+    }
+    try testing.expectEqual(50, blue);
 }
 
 const Built = struct {
