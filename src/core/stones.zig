@@ -56,14 +56,14 @@ pub const Settings = struct {
     /// so they sit near it.
     levels: [2]f32 = .{ 0.52, 0.72 },
     /// Most of a part's area its stones' bases cover.
-    max_cover: f32 = 0.06,
+    max_cover: f32 = 0.045,
     /// Smallest stones.
-    min_reach: f32 = 0.08,
+    min_reach: f32 = 0.12,
     /// No huge rocks.
     max_reach: f32 = 0.6,
     /// How far the size mix leans to small stones: a reach is
     /// `min_reach · (max_reach / min_reach)^(u^small_bias)`, `u` uniform in `0..1`.
-    small_bias: f32 = 2,
+    small_bias: f32 = 1.5,
     /// A stone that doesn't fit is tried once more at this fraction of its reach.
     size_step: f32 = 0.6,
     /// Most clear ground a stone keeps round it, in metres; each draws its own.

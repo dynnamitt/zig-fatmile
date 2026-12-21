@@ -22,18 +22,17 @@ keeps 3 (up to 37). The fog hides everything past `sky.fog_end` = 110 m.
 
 ## Budget snapshot
 
-The fixture chunk, measured on 2026-12-02. It is a patchy chunk, with more shrooms than
-most.
+The fixture chunk, measured on 2026-12-02; stones and infants on 2026-12-21.
 
 | what | tris per unit | units in the chunk | tris in the chunk | drawn |
 |---|---|---|---|---|
 | terrain, own tris | 14 per cell | 127 cells | 1,778 | always, to the fog |
 | terrain, seam tris | — | 118 in the ring, a drawn subset | ≤ 118 | always |
-| stones, far | 16 | 1,105 | 17,680 | sent to the fog; each shown to 250 × its reach |
-| stones, near | 28 | 1,105 | 30,940 | within 20 m (+8 m kept) |
+| stones, far | 16 | 595 | 9,520 | sent to the fog; each shown to 250 × its reach |
+| stones, near | 28 | 595 | 16,660 | within 20 m (+8 m kept) |
 | shrooms, far (youth to ancient) | 48 | 7 | 336 | always, to the fog |
 | shrooms, near | 96 | 7 | 672 | within 20 m (+8 m kept) |
-| infant shrooms | 48 | 466 | 22,368 | within 37.5 m (+8 m kept); each shown to 250 × its cap reach |
+| infant shrooms | 48 | 270 | 12,960 | within 37.5 m (+8 m kept); each shown to 250 × its cap reach |
 | dig burst chips | 4 per chip | 288 chips a burst | 1,152 a burst | 1.1 s per dig |
 | sky | 2 | 1 quad | 2 | always, full screen |
 
@@ -52,7 +51,7 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | infant draw distance | `shroom_mesh.infant_distance` = `cull_per_metre` × the largest infant cap reach | 37.5 m | how far infant meshes are built, where the size cull ends the biggest infant |
 | near/far switch | `PropMesh.near_distance` | 20 m | shared with stones |
 | near mesh kept | `PropMesh.hysteresis` | 8 m | fewer rebuilds, more memory |
-| infant density | `shrooms.Settings.max_cover` (0.015), `levels` ({0.55, 0.72}), `clump` (0.8) | 466 infants in the fixture | the biggest shroom cost |
+| infant density | `shrooms.Settings.max_cover` (0.0075), `levels` ({0.55, 0.72}), `clump` (0.8), `small_bias` (1) | 270 infants in the fixture | the biggest shroom cost |
 | big shroom odds | `Species.Shape.odds` | youth 0.65, adult 0.17, ancient 0.1 | few, cheap |
 | cap tone | `Species.tone` ({0.82, 1.15}), `tone_bias` (1) | 0 tris | a colour only |
 | props per frame | `TerrainStream.prop_loads_per_frame` | 1 chunk | CPU and upload per frame, not tris |
@@ -63,11 +62,11 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 |---|---|---|---|
 | near level | `stone_mesh.tris(.near)` | 28 tris | per stone within `near_distance` |
 | far level | `stone_mesh.tris(.far)` | 16 tris | per stone, to the fog |
-| density | `stones.Settings.max_cover`, `levels`, `clump` | 1,105 stones in the fixture | the biggest prop cost per chunk; an overhanging stone's whole base counts to its own part's cover |
+| density | `stones.Settings.max_cover` (0.045), `levels` ({0.52, 0.72}), `clump` (0.6) | 595 stones in the fixture | the biggest prop cost per chunk; an overhanging stone's whole base counts to its own part's cover |
 | overhang | `stones.Settings.inside` | 0.5 | centre at least this × reach inside its part; lower fits bigger stones, so fewer fill the cover |
-| sizes | `stones.Settings.min_reach`, `max_reach`, `small_bias` | — | smaller stones: more of them for the same cover |
+| sizes | `stones.Settings.min_reach`, `max_reach`, `small_bias` | 0.12 m, 0.6 m, 1.5 | smaller stones: more of them for the same cover |
 | draw distance | `PropMesh.far_distance` = `sky.fog_end` | 110 m | far mesh sent to the fog |
-| size cull | `PropMesh.cull_per_metre` (250), `max_size` (1 m) | stone shown to 250 × reach (min about 19.7 m, after the alpha byte's rounding); 46 of 1,105 reach the fog | 0 B a vertex (alpha byte); vertices still sent, fragments saved |
+| size cull | `PropMesh.cull_per_metre` (250), `max_size` (1 m) | stone shown to 250 × reach (min about 30 m); those of 0.44 m and up reach the fog | 0 B a vertex (alpha byte); vertices still sent, fragments saved |
 | ground blend | `stone_mesh.ground_blend` | 0.55 | 0 tris, a colour only |
 
 ## Terrain and chunk seams (`core.ChunkMesh`, `TerrainStream`)
@@ -94,6 +93,18 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | trees | — | not built yet (#1) | — | todo |
 
 ## Log
+
+### 2026-12-21: fewer small stones and infant shrooms
+
+- Stones: `stones.Settings.min_reach` 0.08 → 0.12 m, `small_bias` 2 → 1.5, `max_cover`
+  0.06 → 0.045. Fixture 1,103 → 595 stones (far 17,648 → 9,520 tris, near 30,884 →
+  16,660). Those under 0.2 m reach go from 806 to 307; the bigger ones stay (297 → 288).
+- Infants: `shrooms.Settings.max_cover` 0.015 → 0.0075, `small_bias` 1.5 → 1. Fixture 468 →
+  270 (22,464 → 12,960 tris). Youth, adults and ancients are unchanged.
+- Measured. Over 64 noise seeds on the fixture's terrain the averages go from 1,153 to 617
+  stones and from 655 to 363 infants.
+- Cover alone is a weak knob: a part in a patch gets at least one prop if one fits, so
+  halving `max_cover` alone took only about a third away.
 
 ### 2026-12-02: dig arrows (#40 appendix)
 
