@@ -12,9 +12,6 @@ const font_size = 10;
 const line_gap = 2;
 // Fits any i32 FPS and any sane ms pair; a line that doesn't fit shows "?".
 const buf_len = 64;
-/// Text outline width, in halves of a font pixel, in `palette.background`,
-/// so it reads over the sky.
-const outline_halves = 1;
 
 /// Draws FPS, `stats` (mean/max CPU ms per frame), the loaded chunk count
 /// and how many terrain meshes were drawn after culling (plus "auto-walk" while on, and the debug camera lift while above
@@ -57,7 +54,8 @@ fn drawLine(text: [:0]const u8, line: i32) void {
 /// drawn first at every offset round it.
 fn drawOutlined(text: [:0]const u8, x: i32, y: i32, px: i32) void {
     const size = font_size * px;
-    const outline = @divTrunc(outline_halves * px, 2); // at least 1: px is 2 or more
+    // Half a font pixel (px is 2 or more), so the text reads over the sky.
+    const outline = @divTrunc(px, 2);
     const dark = rl.getColor(core.palette.background);
     var dy: i32 = -outline;
     while (dy <= outline) : (dy += outline) {

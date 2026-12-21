@@ -127,12 +127,12 @@ pub fn upload(m: core.PropMesh) ?rl.Mesh {
 /// Draws the `pieces` in view from `eye`: those touching `frustum` that the
 /// fog doesn't wholly hide. A chunk with no near mesh shows all its props at
 /// the far level.
-/// @param face_tris {[]const core.dig.FaceTri} the dig arrows over these props
-///   (`arrows.set`): the stones', none for the shrooms.
+/// @param face {?core.dig.Face} the face whose dig arrows lie over these props
+///   (`arrows.set`): for the stones, null for the shrooms.
 /// @returns {usize} how many meshes were drawn.
-pub fn draw(pieces: []const Piece, frustum: core.Frustum, eye: core.Vec3, m: Material, face_tris: []const core.dig.FaceTri) usize {
+pub fn draw(pieces: []const Piece, frustum: core.Frustum, eye: core.Vec3, m: Material, face: ?core.dig.Face) usize {
     rl.setShaderValue(m.material.shader, m.view_pos, &eye, .vec3);
-    arrows.set(m.material.shader, m.arrows, eye, face_tris);
+    arrows.set(m.material.shader, m.arrows, eye, face);
     var n: usize = 0;
     for (pieces) |p| {
         if (p.far == null and p.near == null) continue;

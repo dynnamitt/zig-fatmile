@@ -78,10 +78,10 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | seams | `Chunk.SeamKey.drawn` | ≤ 118 tris a chunk | todo: measure the drawn share |
 | loaded range | `streaming.chunk_range` | load 2, keep 3 | 19 to 37 chunks of everything above |
 | fog | `sky.fog_start`, `fog_end` | 40 m, 110 m | culls whole chunks past `fog_end` |
-| aligned glow | `render/terrain.zig`: `aligned_bright` (0.25), `aligned_pulse` (0.15), `aligned_rate` (1 Hz) | 0 tris | 0 B a vertex (the colour's alpha byte, `ChunkMesh.colors`), a multiply and mix a fragment |
+| aligned glow | `render/glow.zig`: `aligned_bright` (0.25), `aligned_pulse` (0.15), `aligned_rate` (1 Hz) | 0 tris | 0 B a vertex (the colour's alpha byte, `ChunkMesh.colors`), a multiply and mix a fragment |
 | line width | `render/terrain.zig`: `line_width`, `min_line_px` | 0.05 m, 1 px | 0 tris; fragment work is the same |
 | line alpha | `render/terrain.zig`: `line_alpha` | 0.36 | one more `mix` a fragment |
-| dig arrows | `render/arrows.zig`: `pad` (0.08), `lean` (0.3), `thick` (0.16), `tip_from` (0.4), `shade` (0.4) × `ground_alpha` (0.5) / `rock_alpha` (0.7), `outline` (0.4), `rate` (0.9 Hz), `fade` (0.15), `core.dig.max_face_tris` (6) | 0 tris | one more varying in the terrain and prop shaders; while the shovel can dig, a circle test a fragment, and a loop over up to 6 face tris inside the circle round the dug cell's face |
+| dig arrows | `render/arrows.zig`: `pad` (0.08), `lean` (0.3), `thick` (0.16), `tip_from` (0.4), `shade` (0.4) × `ground_alpha` (0.5) / `rock_alpha` (0.7), `outline` (0.4), `rate` (0.9 Hz), `fade` (0.15), `core.dig.max_targets` (6) | 0 tris | one more varying in the terrain and prop shaders; while the shovel can dig, a circle test a fragment, and a loop over up to 6 targets inside the circle round the dug cell's face |
 
 ## Others
 

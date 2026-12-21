@@ -4,8 +4,8 @@
 //! lower neighbour (the highest of those below it: its targets, all of
 //! them when tied) nor below `world.min_height`. The new height of a cell
 //! dug down to its targets is their height exactly, bit for bit, so they
-//! read as level. The shovel's arrows run over the tris of its
-//! face that border the gap quads to the targets (`faceTris`).
+//! read as level. The shovel's arrows run over its face
+//! towards the targets (`face`).
 //!
 //! A cell can't be dug when it is at or below its lowest neighbour, at
 //! `world.min_height` (`floor`), when it or a neighbour isn't loaded
@@ -18,7 +18,6 @@ const Edits = @import("Edits.zig");
 const Hex = @import("Hex.zig");
 const Shroom = @import("Shroom.zig");
 const Terrain = @import("Terrain.zig");
-const Chunk = @import("Chunk.zig");
 const Vec3 = @import("vec.zig").Vec3;
 const shrooms = @import("shrooms.zig");
 const world = @import("world.zig");
@@ -64,67 +63,38 @@ pub fn verdict(h_cell: f32, neighbours: [6]?f32) Verdict {
     return .{ .can_dig = .{ .height = @max(Edits.dug(h_cell), target), .toward = toward } };
 }
 
-/// At most this many face tris: one per neighbour.
-pub const max_face_tris = 6;
+/// At most this many targets: one per neighbour.
+pub const max_targets = 6;
 
-/// One of the 6 tris a cell's flat face is cut into, for the shovel's
-/// arrows: from the face's centre to the outer edge, which borders the gap
-/// quad to one neighbour.
-pub const FaceTri = struct {
+/// A cell's flat face, a regular hexagon, and where its targets lie, for
+/// the shovel's arrows.
+pub const Face = struct {
     centre: Vec3,
-    /// The outer edge's midpoint.
-    edge: Vec3,
-    /// Half the outer edge's length.
-    half: f32,
+    /// Centre to corner; also each edge's length.
+    radius: f32,
+    /// Unit x and z from the centre straight out over the edge facing each
+    /// target; the first `n` are in use.
+    dirs: [max_targets][2]f32,
+    n: u8,
 };
 
-/// The face tris of loaded cell `cell` towards its targets `toward` (`Dig.toward`).
+/// The face of loaded cell `cell` and the directions to its targets
+/// `toward` (`Dig.toward`), in `Hex.neighbors` order.
 /// @param terrain {*const Terrain} holds `cell`.
-/// @param out {*[max_face_tris]FaceTri} where they are written.
-/// @returns {[]FaceTri} one per bit of `toward`, in `Hex.neighbors` order, a
-///   prefix of `out`; none if `cell` isn't loaded.
-pub fn faceTris(terrain: *const Terrain, cell: Hex, toward: u6, out: *[max_face_tris]FaceTri) []FaceTri {
-    const rim = terrain.faceRim(cell) orelse return out[0..0];
-    const centre = mid(.{ rim[0], rim[3] });
-    var n: usize = 0;
+/// @returns {?Face} null if `cell` isn't loaded.
+pub fn face(terrain: *const Terrain, cell: Hex, toward: u6) ?Face {
+    const rim = terrain.faceRim(cell) orelse return null;
+    const centre = rim[0].add(rim[3]).scale(0.5);
+    var f: Face = .{ .centre = centre, .radius = rim[0].planDistance(centre), .dirs = undefined, .n = 0 };
+    const from = cell.toWorld(terrain.hex_size);
     for (cell.neighbors(), 0..) |nb, i| {
         if (toward >> @intCast(i) & 1 == 0) continue;
-        const at = nb.toWorld(terrain.hex_size);
-        const target: Vec3 = .{ .x = at[0], .y = centre.y, .z = at[1] };
-        // The neighbour lies straight out over the edge nearest to it.
-        var best: FaceTri = undefined;
-        var nearest = std.math.inf(f32);
-        for (rim, 0..) |a, k| {
-            const b = rim[(k + 1) % rim.len];
-            const edge = mid(.{ a, b });
-            const d = edge.planDistance(target);
-            if (d >= nearest) continue;
-            nearest = d;
-            best = .{ .centre = centre, .edge = edge, .half = b.sub(a).length() / 2 };
-        }
-        out[n] = best;
-        n += 1;
+        const to = nb.toWorld(terrain.hex_size);
+        const out = (Vec3{ .x = to[0] - from[0], .y = 0, .z = to[1] - from[1] }).normalize();
+        f.dirs[f.n] = .{ out.x, out.z };
+        f.n += 1;
     }
-    return out[0..n];
-}
-
-/// A circle seen from above, centre `x`, `z`, round every tri: the shader
-/// skips the arrows outside it.
-pub const Bound = struct { x: f32, z: f32, radius: f32 };
-
-/// The circle round `list`, centred on the face's centre, which they share.
-/// @param list {[]const FaceTri} one cell's tris, from `faceTris`.
-/// @returns {Bound} the circle; radius 0 at the origin for none.
-pub fn bound(list: []const FaceTri) Bound {
-    if (list.len == 0) return .{ .x = 0, .z = 0, .radius = 0 };
-    const c = list[0].centre;
-    var r: f32 = 0;
-    for (list) |t| r = @max(r, std.math.hypot(t.edge.planDistance(c), t.half));
-    return .{ .x = c.x, .z = c.z, .radius = r };
-}
-
-fn mid(e: [2]Vec3) Vec3 {
-    return e[0].add(e[1]).scale(0.5);
+    return f;
 }
 
 /// The whole rule for loaded cell `cell` of `terrain`: `verdict` from its
@@ -163,6 +133,7 @@ pub fn blocks(terrain: *const Terrain, cell: Hex, shroom: Shroom) bool {
 }
 
 const testing = std.testing;
+const Chunk = @import("Chunk.zig");
 const Stone = @import("Stone.zig");
 const Species = @import("Species.zig");
 const stones = @import("stones.zig");
@@ -277,52 +248,36 @@ test "verdictAt: shroom where a placed big shroom blocks, no_cell while a holdin
     try testing.expect(blocked > 0);
 }
 
-test "faceTris: one per target, from the cell's centre to the edge facing it" {
+test "face: the cell's own hexagon, each direction straight over the edge facing its target" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
     var terrain = try fixtureTerrain(chunk);
     defer terrain.deinit();
-    var buf: [max_face_tris]FaceTri = undefined;
-    try testing.expectEqual(0, faceTris(&terrain, .{ .q = 500, .r = 0 }, 0b111111, &buf).len);
+    try testing.expectEqual(null, face(&terrain, .{ .q = 500, .r = 0 }, 0b111111));
     for (chunk.cells) |cell| {
         const h = cell.hex();
         const c = h.toWorld(world.hex_size);
-        try testing.expectEqual(0, faceTris(&terrain, h, 0, &buf).len);
-        const all = faceTris(&terrain, h, 0b111111, &buf);
-        try testing.expectEqual(6, all.len);
-        for (all, h.neighbors()) |t, nb| {
+        try testing.expectEqual(0, face(&terrain, h, 0).?.n);
+        const f = face(&terrain, h, 0b111111).?;
+        try testing.expectEqual(6, f.n);
+        try testing.expectApproxEqAbs(c[0], f.centre.x, 1e-3);
+        try testing.expectApproxEqAbs(c[1], f.centre.z, 1e-3);
+        try testing.expectApproxEqAbs(cell.height, f.centre.y, 1e-4);
+        try testing.expectApproxEqAbs(cell.radius, f.radius, 1e-3);
+        const rim = terrain.faceRim(h).?;
+        for (f.dirs, h.neighbors()) |d, nb| {
             const n = nb.toWorld(world.hex_size);
-            try testing.expectApproxEqAbs(c[0], t.centre.x, 1e-3);
-            try testing.expectApproxEqAbs(c[1], t.centre.z, 1e-3);
-            // On the cell's own flat face.
-            try testing.expectApproxEqAbs(cell.height, t.centre.y, 1e-4);
-            try testing.expectApproxEqAbs(cell.height, t.edge.y, 1e-4);
-            // A face edge is as long as its cell's radius.
-            try testing.expectApproxEqAbs(cell.radius / 2, t.half, 1e-3);
-            // The edge's midpoint lies straight towards the neighbour.
-            const axis = (Vec3{ .x = n[0] - c[0], .y = 0, .z = n[1] - c[1] }).normalize();
-            const out = t.edge.sub(t.centre);
-            try testing.expectApproxEqAbs(cell.radius * @sqrt(3.0) / 2.0, out.dot(axis), 1e-3);
-            try testing.expectApproxEqAbs(0, out.cross(axis).length(), 1e-3);
+            try testing.expect(d[0] * (n[0] - c[0]) + d[1] * (n[1] - c[1]) > 0);
+            // √3/2 radii out lies the midpoint of one of the rim's edges.
+            const out = f.radius * @sqrt(3.0) / 2.0;
+            const at: Vec3 = .{ .x = f.centre.x + d[0] * out, .y = f.centre.y, .z = f.centre.z + d[1] * out };
+            var nearest = std.math.inf(f32);
+            for (rim, 0..) |a, k| nearest = @min(nearest, a.add(rim[(k + 1) % 6]).scale(0.5).planDistance(at));
+            try testing.expectApproxEqAbs(0, nearest, 1e-3);
         }
-        // One bit: that neighbour's tri alone.
-        const third = all[2];
-        const one = faceTris(&terrain, h, 0b000100, &buf);
-        try testing.expectEqual(1, one.len);
-        try testing.expectEqual(third, one[0]);
-    }
-}
-
-test "bound: holds every tri's corners, seen from above" {
-    const chunk = try Chunk.parse(test_data.chunk_bytes);
-    var terrain = try fixtureTerrain(chunk);
-    defer terrain.deinit();
-    try testing.expectEqual(0, bound(&.{}).radius);
-    var buf: [max_face_tris]FaceTri = undefined;
-    for (chunk.cells) |cell| {
-        const rim = terrain.faceRim(cell.hex()).?;
-        const b = bound(faceTris(&terrain, cell.hex(), 0b111111, &buf));
-        const c: Vec3 = .{ .x = b.x, .y = 0, .z = b.z };
-        for (rim) |v| try testing.expectApproxEqAbs(b.radius, v.planDistance(c), 1e-3);
+        // One bit: that neighbour's direction alone.
+        const one = face(&terrain, h, 0b000100).?;
+        try testing.expectEqual(1, one.n);
+        try testing.expectEqual(f.dirs[2], one.dirs[0]);
     }
 }
 

@@ -1,10 +1,10 @@
-//! The dig arrows: on the face of the cell under the shovel, one `>` in each
-//! face tri that borders the gap quad to a target (`core.dig.faceTris`),
+//! The dig arrows: on the face of the cell under the shovel, one `>` for each
+//! target, in the face's tri that borders the gap quad to it (`core.dig.Face`),
 //! while the cell can be dug. It fades in, slides out towards the quad and
 //! fades out before it reaches the tri's edge, then starts over. Its sides
 //! run parallel to the tri's long edges, so it widens on its way, and stays
 //! whole all the way, never cut by the tri's sides. Its middle
-//! glows as aligned ground does (`terrain.alignedGlow`), in a wide outline
+//! glows as aligned ground does (`glow.aligned`), in a wide outline
 //! of the ground's own colour, darker. Drawn by the terrain
 //! shader and, stronger, over the stones (which the dig clears) by the prop
 //! shader: both splice in `fs` and call `arrows(base, local)`, `local` being the
@@ -12,8 +12,8 @@
 const std = @import("std");
 const rl = @import("raylib");
 const core = @import("core");
+const glow = @import("glow.zig");
 const glsl = @import("glsl.zig");
-const terrain = @import("terrain.zig");
 
 /// Clear ground between the arrow's sides and the tri's long edges (centre
 /// to corner), along the outer edge, as a fraction of half that edge.
@@ -42,7 +42,7 @@ const shade: f32 = 0.4;
 pub const ground_alpha: f32 = 0.5;
 pub const rock_alpha: f32 = 0.7;
 /// At most one arrow per neighbour.
-const max = core.dig.max_face_tris;
+const max = core.dig.max_targets;
 
 comptime {
     // It moves outwards, starts wholly past the centre and never leaves its tri.
@@ -57,28 +57,23 @@ const front_cos: f32 = 1 / @sqrt(1 + 3 * lean * lean);
 /// The fragment shader's part: its uniforms and `vec3 arrows(vec3 base,
 /// vec2 local)`, the colour there over `base` (`base` itself off the arrows).
 pub const fs = std.fmt.comptimePrint(
-    \\// core.dig.FaceTri, relative to the eye: centre.xz, edge.xz; half.
-    \\uniform vec4 arrowEnds[{[n]d}];
-    \\uniform float arrowHalves[{[n]d}];
+    \\// core.dig.Face, relative to the eye: centre xz, radius; its directions.
+    \\uniform vec3 arrowFace;
+    \\uniform vec2 arrowDirs[{[n]d}];
     \\uniform float arrowCount;
     \\// Its tip, 0 at the centre and 1 at the edge, and how far it's faded in.
     \\uniform vec2 arrowRun;
     \\uniform float arrowAlpha;
     \\uniform float arrowGlow;
-    \\// A circle round them all: centre xz, radius squared.
-    \\uniform vec3 arrowBound;
     \\vec3 arrows(vec3 base, vec2 local) {{
-    \\    vec2 o = local - arrowBound.xy;
-    \\    if (dot(o, o) > arrowBound.z) return base; // most fragments
+    \\    vec2 d = local - arrowFace.xy;
+    \\    float radius = arrowFace.z;
+    \\    if (arrowCount < 1.0 || dot(d, d) > radius * radius) return base; // most fragments
     \\    for (int i = 0; i < {[n]d}; i++) {{
     \\        if (float(i) >= arrowCount) break;
-    \\        vec2 a = arrowEnds[i].xy;
-    \\        vec2 ab = arrowEnds[i].zw - a;
-    \\        float len = length(ab);
-    \\        vec2 dir = ab / len;
-    \\        vec2 d = local - a;
-    \\        float u = dot(d, dir) / len; // 0 at the centre, 1 at the edge
-    \\        float x = abs(dir.x * d.y - dir.y * d.x) / arrowHalves[i]; // 0 its middle; the tri's sides are at x = u
+    \\        vec2 dir = arrowDirs[i];
+    \\        float u = dot(d, dir) / (radius * 0.8660254); // 0 at the centre, 1 at the edge
+    \\        float x = abs(dir.x * d.y - dir.y * d.x) / (radius * 0.5); // 0 its middle; the tri's sides are at x = u
     \\        float behind = arrowRun.x - {[lean]d:.3} * x - u; // its front edge
     \\        if (x > u - {[pad]d:.3} || behind < 0.0 || behind > {[thick]d:.3}) continue;
     \\        // How far inside its outline, in tri heights: from its front, its back and its sides (30 degrees off its way).
@@ -93,12 +88,11 @@ pub const fs = std.fmt.comptimePrint(
 
 /// A shader's arrow uniform locations, looked up once at load.
 pub const Locs = struct {
-    ends: i32,
-    halves: i32,
+    face: i32,
+    dirs: i32,
     count: i32,
     run: i32,
     glow: i32,
-    bound: i32,
 
     /// Looks them up in a shader with `fs`, and sets its surface's alpha.
     /// @param shader {rl.Shader} a shader whose fragment part holds `fs`.
@@ -107,12 +101,11 @@ pub const Locs = struct {
     pub fn load(shader: rl.Shader, alpha: f32) Locs {
         glsl.setFloat(shader, "arrowAlpha", alpha);
         return .{
-            .ends = rl.getShaderLocation(shader, "arrowEnds"),
-            .halves = rl.getShaderLocation(shader, "arrowHalves"),
+            .face = rl.getShaderLocation(shader, "arrowFace"),
+            .dirs = rl.getShaderLocation(shader, "arrowDirs"),
             .count = rl.getShaderLocation(shader, "arrowCount"),
             .run = rl.getShaderLocation(shader, "arrowRun"),
             .glow = rl.getShaderLocation(shader, "arrowGlow"),
-            .bound = rl.getShaderLocation(shader, "arrowBound"),
         };
     }
 };
@@ -124,32 +117,21 @@ fn run(phase: f32) [2]f32 {
     return .{ std.math.lerp(tip_from, tip_to, phase), @min(1, @min(phase, 1 - phase) / fade) };
 }
 
-/// Sets the arrows' uniforms: the face tris relative to the eye (none: no
-/// arrows, and only the count is set), the circle round them
-/// (`core.dig.bound`), where the arrow is in its run, and its glow.
+/// Sets the arrows' uniforms: the face relative to the eye, the directions
+/// to its targets, where the arrow is in its run, and its glow.
 /// @param shader {rl.Shader} a shader whose fragment part holds `fs`.
 /// @param locs {Locs} its locations (`Locs.load`).
 /// @param eye {core.Vec3} the eye, which the uniforms are relative to.
-/// @param tris {[]const core.dig.FaceTri} at most `core.dig.max_face_tris`.
-pub fn set(shader: rl.Shader, locs: Locs, eye: core.Vec3, tris: []const core.dig.FaceTri) void {
-    std.debug.assert(tris.len <= max);
-    const count: f32 = @floatFromInt(tris.len);
+/// @param face {?core.dig.Face} null: no arrows, and only the count is set.
+pub fn set(shader: rl.Shader, locs: Locs, eye: core.Vec3, face: ?core.dig.Face) void {
+    const count: f32 = if (face) |f| @floatFromInt(f.n) else 0;
     rl.setShaderValue(shader, locs.count, &count, .float);
-    if (tris.len == 0) return;
-    var ends: [max][4]f32 = undefined;
-    var halves: [max]f32 = undefined;
-    for (tris, ends[0..tris.len], halves[0..tris.len]) |t, *e, *h| {
-        e.* = .{ t.centre.x - eye.x, t.centre.z - eye.z, t.edge.x - eye.x, t.edge.z - eye.z };
-        h.* = t.half;
-    }
-    const b = core.dig.bound(tris);
-    const bound: [3]f32 = .{ b.x - eye.x, b.z - eye.z, b.radius * b.radius };
-    const n: i32 = @intCast(tris.len);
-    rl.setShaderValueV(shader, locs.ends, &ends, .vec4, n);
-    rl.setShaderValueV(shader, locs.halves, &halves, .float, n);
-    rl.setShaderValue(shader, locs.bound, &bound, .vec3);
+    const f = face orelse return;
+    const place: [3]f32 = .{ f.centre.x - eye.x, f.centre.z - eye.z, f.radius };
+    rl.setShaderValue(shader, locs.face, &place, .vec3);
+    if (f.n > 0) rl.setShaderValueV(shader, locs.dirs, &f.dirs, .vec2, f.n);
     const now = run(glsl.phase(rate));
     rl.setShaderValue(shader, locs.run, &now, .vec2);
-    const glow = terrain.alignedGlow();
-    rl.setShaderValue(shader, locs.glow, &glow, .float);
+    const factor = glow.aligned();
+    rl.setShaderValue(shader, locs.glow, &factor, .float);
 }

@@ -148,12 +148,11 @@ fn frame() callconv(.c) void {
     defer rl.endDrawing();
     rl.clearBackground(rl.getColor(core.palette.background)); // the sky covers it
     // The dig arrows: on the cell's face, towards its targets, while it can be dug.
-    var tri_buf: [core.dig.max_face_tris]core.dig.FaceTri = undefined;
-    const arrows = switch (verdict) {
-        .can_dig => |d| core.dig.faceTris(&stream.terrain, cell.?, d.toward, &tri_buf),
-        else => tri_buf[0..0],
+    const dig_face = switch (verdict) {
+        .can_dig => |d| core.dig.face(&stream.terrain, cell.?, d.toward),
+        else => null,
     };
-    const draws = scene.draw(view, sky, stream.loaded.items(.piece), stream.material, stream.loaded.items(.stones), &.{ stream.loaded.items(.shrooms), stream.loaded.items(.infants) }, stream.prop_material, world, clock.alpha(), arrows);
+    const draws = scene.draw(view, sky, stream.loaded.items(.piece), stream.material, stream.loaded.items(.stones), &.{ stream.loaded.items(.shrooms), stream.loaded.items(.infants) }, stream.prop_material, world, clock.alpha(), dig_face);
 
     // CPU work = ECS steps + chunk loads + issuing draw calls, up to here.
     // Flush raylib's last draw batch first so it counts. GPU time isn't
