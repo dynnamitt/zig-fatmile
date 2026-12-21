@@ -144,11 +144,11 @@ fn frame() callconv(.c) void {
     rl.beginDrawing();
     defer rl.endDrawing();
     rl.clearBackground(rl.getColor(core.palette.background)); // the sky covers it
-    // The dig arrows: on the gaps to the cell's targets, while it can be dug.
-    var gap_buf: [core.dig.max_gaps]core.dig.Gap = undefined;
+    // The dig arrows: on the cell's face, towards its targets, while it can be dug.
+    var tri_buf: [core.dig.max_face_tris]core.dig.FaceTri = undefined;
     const arrows = switch (verdict) {
-        .can_dig => |d| core.dig.gaps(&stream.terrain, cell.?, d.toward, &gap_buf),
-        else => gap_buf[0..0],
+        .can_dig => |d| core.dig.faceTris(&stream.terrain, cell.?, d.toward, &tri_buf),
+        else => tri_buf[0..0],
     };
     const draws = scene.draw(view, sky, stream.loaded.items(.piece), stream.material, stream.loaded.items(.stones), &.{ stream.loaded.items(.shrooms), stream.loaded.items(.infants) }, stream.prop_material, world, clock.alpha(), arrows);
 

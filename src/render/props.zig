@@ -50,7 +50,7 @@ const fs_body =
 ;
 const fs_main =
     \\void main() {
-    \\    FRAG_COLOR = vec4(mix(color.rgb * arrows(local), fogColor.rgb, fog), 1.0);
+    \\    FRAG_COLOR = vec4(mix(arrows(color.rgb, local), fogColor.rgb, fog), 1.0);
     \\}
 ;
 
@@ -127,12 +127,12 @@ pub fn upload(m: core.PropMesh) ?rl.Mesh {
 /// Draws the `pieces` in view from `eye`: those touching `frustum` that the
 /// fog doesn't wholly hide. A chunk with no near mesh shows all its props at
 /// the far level.
-/// @param gaps {[]const core.dig.Gap} the dig arrows over these props
+/// @param face_tris {[]const core.dig.FaceTri} the dig arrows over these props
 ///   (`arrows.set`): the stones', none for the shrooms.
 /// @returns {usize} how many meshes were drawn.
-pub fn draw(pieces: []const Piece, frustum: core.Frustum, eye: core.Vec3, m: Material, gaps: []const core.dig.Gap) usize {
+pub fn draw(pieces: []const Piece, frustum: core.Frustum, eye: core.Vec3, m: Material, face_tris: []const core.dig.FaceTri) usize {
     rl.setShaderValue(m.material.shader, m.view_pos, &eye, .vec3);
-    arrows.set(m.material.shader, m.arrows, eye, gaps);
+    arrows.set(m.material.shader, m.arrows, eye, face_tris);
     var n: usize = 0;
     for (pieces) |p| {
         if (p.far == null and p.near == null) continue;

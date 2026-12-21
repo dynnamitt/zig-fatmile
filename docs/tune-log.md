@@ -81,7 +81,7 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | aligned glow | `render/terrain.zig`: `aligned_bright` (0.25), `aligned_pulse` (0.15), `aligned_rate` (1 Hz) | 0 tris | 0 B a vertex (the colour's alpha byte, `ChunkMesh.colors`), a multiply and mix a fragment |
 | line width | `render/terrain.zig`: `line_width`, `min_line_px` | 0.05 m, 1 px | 0 tris; fragment work is the same |
 | line alpha | `render/terrain.zig`: `line_alpha` | 0.36 | one more `mix` a fragment |
-| dig arrows | `render/arrows.zig`: `chevrons` (3), `duty` (0.5), `lean` (0.25), `width` (0.8), `shade` (0.4) × `ground_alpha` (0.5) / `rock_alpha` (0.7), `rate` (1.5 Hz), `core.dig.max_gaps` (6) | 0 tris | one more varying in the terrain and prop shaders; while the shovel can dig, a circle test a fragment, and a loop over up to 6 gaps inside the circle round them |
+| dig arrows | `render/arrows.zig`: `pad` (0.08), `lean` (0.3), `thick` (0.16), `tip_from` (0.4), `shade` (0.4) × `ground_alpha` (0.5) / `rock_alpha` (0.7), `outline` (0.4), `rate` (0.9 Hz), `fade` (0.15), `core.dig.max_face_tris` (6) | 0 tris | one more varying in the terrain and prop shaders; while the shovel can dig, a circle test a fragment, and a loop over up to 6 face tris inside the circle round the dug cell's face |
 
 ## Others
 
@@ -93,6 +93,13 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | trees | — | not built yet (#1) | — | todo |
 
 ## Log
+
+### 2026-12-21: one slow dig arrow, on the face
+
+- The dig arrows moved from the gap quads onto the dug cell's face, in the tris bordering
+  those quads: one `>` per target instead of a belt of 3, one run every 1.1 s, faded in
+  and out, a thin middle with the aligned glow in a wide dark outline. No change in tris, vertices or draw calls. The loop's circle now holds the face
+  alone, not the quads, so it runs on fewer fragments. Estimated.
 
 ### 2026-12-21: fewer small stones and infant shrooms
 
