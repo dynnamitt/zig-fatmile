@@ -4,8 +4,8 @@
 //! lower neighbour (the highest of those below it: its targets, all of
 //! them when tied) nor below `world.min_height`. The new height of a cell
 //! dug down to its targets is their height exactly, bit for bit, so they
-//! read as level. The shovel's arrows run along the gap quads to the
-//! targets (`gaps`).
+//! read as level. The shovel's arrows run over its face
+//! towards the targets (`face`).
 //!
 //! A cell can't be dug when it is at or below its lowest neighbour, at
 //! `world.min_height` (`floor`), when it or a neighbour isn't loaded
@@ -18,7 +18,6 @@ const Edits = @import("Edits.zig");
 const Hex = @import("Hex.zig");
 const Shroom = @import("Shroom.zig");
 const Terrain = @import("Terrain.zig");
-const Chunk = @import("Chunk.zig");
 const Vec3 = @import("vec.zig").Vec3;
 const shrooms = @import("shrooms.zig");
 const world = @import("world.zig");
@@ -64,80 +63,38 @@ pub fn verdict(h_cell: f32, neighbours: [6]?f32) Verdict {
     return .{ .can_dig = .{ .height = @max(Edits.dug(h_cell), target), .toward = toward } };
 }
 
-/// At most this many gaps: one per neighbour.
-pub const max_gaps = 6;
+/// At most this many targets: one per neighbour.
+pub const max_targets = 6;
 
-/// The gap quad between a cell's face and a neighbour's, seen from above,
-/// for the shovel's arrows: from the midpoint of the cell's face edge that
-/// faces the neighbour to the neighbour's, and each edge's half length.
-pub const Gap = struct {
-    from: Vec3,
-    to: Vec3,
-    half_from: f32,
-    half_to: f32,
+/// A cell's flat face, a regular hexagon, and where its targets lie, for
+/// the shovel's arrows.
+pub const Face = struct {
+    centre: Vec3,
+    /// Centre to corner; also each edge's length.
+    radius: f32,
+    /// Unit x and z from the centre straight out over the edge facing each
+    /// target; the first `n` are in use.
+    dirs: [max_targets][2]f32,
+    n: u8,
 };
 
-/// The gaps from loaded cell `cell` to its targets `toward` (`Dig.toward`).
-/// @param terrain {*const Terrain} holds `cell` and its neighbours.
-/// @param out {*[max_gaps]Gap} where they are written.
-/// @returns {[]Gap} one per bit of `toward`, in `Hex.neighbors` order, a
-///   prefix of `out`; none where neither cell of the quad is loaded.
-pub fn gaps(terrain: *const Terrain, cell: Hex, toward: u6, out: *[max_gaps]Gap) []Gap {
-    var n: usize = 0;
+/// The face of loaded cell `cell` and the directions to its targets
+/// `toward` (`Dig.toward`), in `Hex.neighbors` order.
+/// @param terrain {*const Terrain} holds `cell`.
+/// @returns {?Face} null if `cell` isn't loaded.
+pub fn face(terrain: *const Terrain, cell: Hex, toward: u6) ?Face {
+    const rim = terrain.faceRim(cell) orelse return null;
+    const centre = rim[0].add(rim[3]).scale(0.5);
+    var f: Face = .{ .centre = centre, .radius = rim[0].planDistance(centre), .dirs = undefined, .n = 0 };
+    const from = cell.toWorld(terrain.hex_size);
     for (cell.neighbors(), 0..) |nb, i| {
         if (toward >> @intCast(i) & 1 == 0) continue;
-        out[n] = gapTo(terrain, cell, nb) orelse continue;
-        n += 1;
+        const to = nb.toWorld(terrain.hex_size);
+        const out = (Vec3{ .x = to[0] - from[0], .y = 0, .z = to[1] - from[1] }).normalize();
+        f.dirs[f.n] = .{ out.x, out.z };
+        f.n += 1;
     }
-    return out[0..n];
-}
-
-/// The gap quad between `cell` and neighbour `nb`, read from the one of
-/// them that owns it (`Chunk.quadCorners`: `d`–`a` along the owner's side,
-/// `b`–`c` along the other's).
-fn gapTo(terrain: *const Terrain, cell: Hex, nb: Hex) ?Gap {
-    for ([2][2]Hex{ .{ cell, nb }, .{ nb, cell } }, [2]bool{ false, true }) |pair, flip| {
-        const quads = (terrain.cellTris(pair[0]) orelse continue)[Chunk.face_tris..][0..Chunk.quad_tris];
-        for (0..Chunk.quad_tris / 2) |k| {
-            const a, const b, const c, const d = Chunk.quadCorners(quads[k * 2 ..][0..2].*);
-            if (!Hex.fromWorld(b.x, b.z, terrain.hex_size).eql(pair[1])) continue;
-            const own: [2]Vec3 = .{ d, a };
-            const other: [2]Vec3 = .{ b, c };
-            const from, const to = if (flip) .{ other, own } else .{ own, other };
-            return .{ .from = mid(from), .to = mid(to), .half_from = halfLength(from), .half_to = halfLength(to) };
-        }
-    }
-    return null;
-}
-
-/// A circle seen from above, centre `x`, `z`, round every gap's ends and
-/// their half widths: the shader skips the arrows outside it.
-pub const Bound = struct { x: f32, z: f32, radius: f32 };
-
-/// The circle round `list`, centred on the mean of its ends.
-/// @param list {[]const Gap} the gaps, from `gaps`.
-/// @returns {Bound} the circle; radius 0 at the origin for none.
-pub fn bound(list: []const Gap) Bound {
-    if (list.len == 0) return .{ .x = 0, .z = 0, .radius = 0 };
-    var x: f32 = 0;
-    var z: f32 = 0;
-    for (list) |g| {
-        x += g.from.x + g.to.x;
-        z += g.from.z + g.to.z;
-    }
-    const k: f32 = @floatFromInt(2 * list.len);
-    const c: Vec3 = .{ .x = x / k, .y = 0, .z = z / k };
-    var r: f32 = 0;
-    for (list) |g| r = @max(r, g.from.planDistance(c) + g.half_from, g.to.planDistance(c) + g.half_to);
-    return .{ .x = c.x, .z = c.z, .radius = r };
-}
-
-fn mid(e: [2]Vec3) Vec3 {
-    return e[0].add(e[1]).scale(0.5);
-}
-
-fn halfLength(e: [2]Vec3) f32 {
-    return e[1].sub(e[0]).length() / 2;
+    return f;
 }
 
 /// The whole rule for loaded cell `cell` of `terrain`: `verdict` from its
@@ -176,6 +133,7 @@ pub fn blocks(terrain: *const Terrain, cell: Hex, shroom: Shroom) bool {
 }
 
 const testing = std.testing;
+const Chunk = @import("Chunk.zig");
 const Stone = @import("Stone.zig");
 const Species = @import("Species.zig");
 const stones = @import("stones.zig");
@@ -290,60 +248,36 @@ test "verdictAt: shroom where a placed big shroom blocks, no_cell while a holdin
     try testing.expect(blocked > 0);
 }
 
-test "gaps: one per target, from the cell's facing edge to the neighbour's" {
+test "face: the cell's own hexagon, each direction straight over the edge facing its target" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
     var terrain = try fixtureTerrain(chunk);
     defer terrain.deinit();
-    // An inner cell: its neighbours are own cells too.
-    const cell = for (chunk.cells) |cl| {
-        for (cl.hex().neighbors()) |nb| {
-            if (chunk.cellIndex(nb) == null) break;
-        } else break cl;
-    } else unreachable;
-    const c = cell.hex().toWorld(world.hex_size);
-    var buf: [max_gaps]Gap = undefined;
-    try testing.expectEqual(0, gaps(&terrain, cell.hex(), 0, &buf).len);
-    try testing.expectEqual(0, gaps(&terrain, .{ .q = 500, .r = 0 }, 0b111111, &buf).len);
-    const all = gaps(&terrain, cell.hex(), 0b111111, &buf);
-    try testing.expectEqual(6, all.len);
-    for (all, cell.hex().neighbors()) |g, nb| {
-        const n = nb.toWorld(world.hex_size);
-        const nbr = chunk.cells[chunk.cellIndex(nb).?].radius;
-        // A face edge is as long as its cell's radius.
-        try testing.expectApproxEqAbs(cell.radius / 2, g.half_from, 1e-3);
-        try testing.expectApproxEqAbs(nbr / 2, g.half_to, 1e-3);
-        // Both midpoints lie on the line between the centres, `from` first.
-        const axis = Vec3{ .x = n[0] - c[0], .y = 0, .z = n[1] - c[1] };
-        for ([_]Vec3{ g.from, g.to }) |p| {
-            const d = Vec3{ .x = p.x - c[0], .y = 0, .z = p.z - c[1] };
-            try testing.expectApproxEqAbs(0, d.cross(axis).length() / axis.length(), 1e-3);
-        }
-        const along = Vec3{ .x = g.to.x - g.from.x, .y = 0, .z = g.to.z - g.from.z };
-        try testing.expect(along.dot(axis) > 0);
-    }
-    // One bit: that neighbour's gap alone.
-    const one = gaps(&terrain, cell.hex(), 0b000100, &buf);
-    try testing.expectEqual(1, one.len);
-    try testing.expectEqual(all[2], one[0]);
-}
-
-test "bound: holds every gap's edge corners, seen from above" {
-    const chunk = try Chunk.parse(test_data.chunk_bytes);
-    var terrain = try fixtureTerrain(chunk);
-    defer terrain.deinit();
-    try testing.expectEqual(0, bound(&.{}).radius);
-    var buf: [max_gaps]Gap = undefined;
+    try testing.expectEqual(null, face(&terrain, .{ .q = 500, .r = 0 }, 0b111111));
     for (chunk.cells) |cell| {
-        for ([_]u6{ 0b000001, 0b001010, 0b111111 }) |toward| {
-            const list = gaps(&terrain, cell.hex(), toward, &buf);
-            if (list.len == 0) continue;
-            const b = bound(list);
-            const c: Vec3 = .{ .x = b.x, .y = 0, .z = b.z };
-            // A corner lies half the edge's length either side of its midpoint.
-            for (list) |g| for ([_]Vec3{ g.from, g.to }, [_]f32{ g.half_from, g.half_to }) |m, h| {
-                try testing.expect(m.planDistance(c) + h <= b.radius + 1e-4);
-            };
+        const h = cell.hex();
+        const c = h.toWorld(world.hex_size);
+        try testing.expectEqual(0, face(&terrain, h, 0).?.n);
+        const f = face(&terrain, h, 0b111111).?;
+        try testing.expectEqual(6, f.n);
+        try testing.expectApproxEqAbs(c[0], f.centre.x, 1e-3);
+        try testing.expectApproxEqAbs(c[1], f.centre.z, 1e-3);
+        try testing.expectApproxEqAbs(cell.height, f.centre.y, 1e-4);
+        try testing.expectApproxEqAbs(cell.radius, f.radius, 1e-3);
+        const rim = terrain.faceRim(h).?;
+        for (f.dirs, h.neighbors()) |d, nb| {
+            const n = nb.toWorld(world.hex_size);
+            try testing.expect(d[0] * (n[0] - c[0]) + d[1] * (n[1] - c[1]) > 0);
+            // √3/2 radii out lies the midpoint of one of the rim's edges.
+            const out = f.radius * @sqrt(3.0) / 2.0;
+            const at: Vec3 = .{ .x = f.centre.x + d[0] * out, .y = f.centre.y, .z = f.centre.z + d[1] * out };
+            var nearest = std.math.inf(f32);
+            for (rim, 0..) |a, k| nearest = @min(nearest, a.add(rim[(k + 1) % 6]).scale(0.5).planDistance(at));
+            try testing.expectApproxEqAbs(0, nearest, 1e-3);
         }
+        // One bit: that neighbour's direction alone.
+        const one = face(&terrain, h, 0b000100).?;
+        try testing.expectEqual(1, one.n);
+        try testing.expectEqual(f.dirs[2], one.dirs[0]);
     }
 }
 

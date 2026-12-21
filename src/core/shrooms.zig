@@ -68,10 +68,10 @@ pub const Settings = struct {
     /// Noise levels, mapped to `0..1` (`Fbm.level`): no shrooms below the
     /// first, level 1 from the second. Above the stones', so patches are rarer.
     levels: [2]f32 = .{ 0.55, 0.72 },
-    /// Most of a part's area its infants' caps cover: a quarter of the stones'.
-    max_cover: f32 = 0.015,
+    /// Most of a part's area its infants' caps cover: a sixth of the stones'.
+    max_cover: f32 = 0.0075,
     /// How far an infant's size leans small: the size draw is `u^small_bias`.
-    small_bias: f32 = 1.5,
+    small_bias: f32 = 1,
     /// A shroom that doesn't fit is tried once more at this fraction of its size.
     size_step: f32 = 0.6,
     /// Most clear ground an infant keeps round it, in metres; each draws its own.

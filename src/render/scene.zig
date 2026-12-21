@@ -41,19 +41,19 @@ pub fn viewThrough(v: p.View, at: rl.Vector2) p.View {
 
 /// Draws the world: the terrain pieces in view, the stones and shrooms on them, the dig
 /// bursts' chips at their age `alpha` of the way into the current step, then
-/// the sky behind them, all through `view`; dig arrows on the `arrows` gaps,
+/// the sky behind them, all through `view`; dig arrows on `dig_face`,
 /// over the terrain and the stones.
 /// @returns {usize} how many terrain and prop meshes were drawn.
-pub fn draw(view: p.View, sky: Sky, pieces: []const terrain.Piece, material: terrain.Material, stone_pieces: []const props.Piece, shroom_pieces: []const []const props.Piece, prop_material: props.Material, world: *ecs.world_t, alpha: f32, arrows: []const core.dig.Gap) usize {
+pub fn draw(view: p.View, sky: Sky, pieces: []const terrain.Piece, material: terrain.Material, stone_pieces: []const props.Piece, shroom_pieces: []const []const props.Piece, prop_material: props.Material, world: *ecs.world_t, alpha: f32, dig_face: ?core.dig.Face) usize {
     const height = @max(0, view.eye.y);
     rl.gl.rlSetClipPlanes(@max(near, height * near_per_height), far + height); // read by beginMode3D
     rl.beginMode3D(camera(view));
     defer rl.endMode3D();
     const view_proj = glsl.viewProj();
     const frustum = terrain.frustumOf(view_proj);
-    var n = terrain.draw(pieces, frustum, view.eye, material, arrows);
-    n += props.draw(stone_pieces, frustum, view.eye, prop_material, arrows);
-    for (shroom_pieces) |kind| n += props.draw(kind, frustum, view.eye, prop_material, &.{});
+    var n = terrain.draw(pieces, frustum, view.eye, material, dig_face);
+    n += props.draw(stone_pieces, frustum, view.eye, prop_material, dig_face);
+    for (shroom_pieces) |kind| n += props.draw(kind, frustum, view.eye, prop_material, null);
     chips.draw(world, alpha, view.dir);
     sky.draw(view_proj);
     return n;

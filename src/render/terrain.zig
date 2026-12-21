@@ -6,12 +6,13 @@
 //! so they can't float above the ground, and the faces stay clean. Aligned
 //! gap quads and junctions (the colour's alpha byte, `core.ChunkMesh.colors`) glow brighter and
 //! pulse. Lines are blended over the ground by `line_alpha`. While the shovel
-//! can dig, the dig arrows (`arrows.zig`) run along the gap quads to the dug
-//! cell's targets, shading the ground's own colour. Then it
+//! can dig, the dig arrows (`arrows.zig`) run over the dug cell's face towards
+//! its targets. Then it
 //! fades everything into the horizon haze by distance (`core.sky.fog`).
 const std = @import("std");
 const rl = @import("raylib");
 const core = @import("core");
+const glow = @import("glow.zig");
 const glsl = @import("glsl.zig");
 const arrows = @import("arrows.zig");
 
@@ -28,11 +29,6 @@ const line_blend_to: f32 = 0.8;
 /// How much a line covers the ground under it: 1 paints it solid, less lets
 /// the ground's colour show through.
 const line_alpha: f32 = 0.36;
-/// Aligned tris' colour × `1 + aligned_bright + aligned_pulse * sin(tau *
-/// aligned_rate * t)`, `aligned_rate` in Hz; the lines over them stay.
-const aligned_bright: f32 = 0.25;
-const aligned_pulse: f32 = 0.15;
-const aligned_rate: f64 = 1.0;
 
 const vs_body =
     \\IN vec3 vertexPosition;
@@ -87,7 +83,7 @@ const fs_main =
     \\    float up = smoothstep(lineBlendFrom, lineBlendTo, height);
     \\    vec4 line = mix(lineColor, lineColorHigh, up);
     \\    // Alpha is the aligned flag (core.ChunkMesh.colors): 0 aligned, 1 plain.
-    \\    vec3 base = color.rgb * mix(alignedGlow, 1.0, color.a) * arrows(local);
+    \\    vec3 base = arrows(color.rgb * mix(alignedGlow, 1.0, color.a), local);
     \\    // Over the unglowing colour, so the lines over aligned tris stay.
     \\    vec3 over = mix(color.rgb, line.rgb, lineAlpha);
     \\    vec3 lit = mix(over, base, smoothstep(width - px, width, d));
@@ -173,15 +169,15 @@ pub fn frustumOf(m: rl.Matrix) core.Frustum {
 /// Draws the `pieces` in view from `eye` (vertex colours, world-space
 /// vertices) with `terrain_material`: those that touch `frustum` and that the fog
 /// doesn't wholly hide (`core.sky.hiddenByFog`).
-/// @param gaps {[]const core.dig.Gap} the gaps to draw dig arrows on
-///   (`arrows.set`); none when the shovel can't dig.
+/// @param face {?core.dig.Face} the face to draw dig arrows on
+///   (`arrows.set`); null when the shovel can't dig.
 /// @returns {usize} how many meshes were drawn.
-pub fn draw(pieces: []const Piece, frustum: core.Frustum, eye: core.Vec3, terrain_material: Material, gaps: []const core.dig.Gap) usize {
+pub fn draw(pieces: []const Piece, frustum: core.Frustum, eye: core.Vec3, terrain_material: Material, face: ?core.dig.Face) usize {
     const material = terrain_material.material;
     rl.setShaderValue(material.shader, material.shader.locs[view_pos_slot], &eye, .vec3); // for the fog
-    arrows.set(material.shader, terrain_material.arrows, eye, gaps);
-    const glow = 1 + aligned_bright + aligned_pulse * @sin(std.math.tau * glsl.phase(aligned_rate));
-    rl.setShaderValue(material.shader, material.shader.locs[glow_slot], &glow, .float);
+    arrows.set(material.shader, terrain_material.arrows, eye, face);
+    const factor = glow.aligned();
+    rl.setShaderValue(material.shader, material.shader.locs[glow_slot], &factor, .float);
     var n: usize = 0;
     for (pieces) |p| {
         if (!frustum.touches(p.bounds) or core.sky.hiddenByFog(p.bounds, eye)) continue;
