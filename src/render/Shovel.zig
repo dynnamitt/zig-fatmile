@@ -5,12 +5,9 @@
 const std = @import("std");
 const rl = @import("raylib");
 const core = @import("core");
+const pixels = @import("pixels.zig");
 const Shovel = @This();
 
-// Whole-pixel scale so the pixels stay square: one step per
-// screen_px_per_scale of window height, at least min_scale.
-const min_scale = 2;
-const screen_px_per_scale = 360;
 /// Alpha of the shovel while no cell is in reach under it (placeholder for
 /// a sprite of its own).
 const idle_alpha = 0.4;
@@ -88,7 +85,7 @@ pub fn draw(s: *Shovel, at: rl.Vector2, verdict: core.dig.Verdict) void {
         s.since = now;
     }
     const t: f32 = @floatCast(now - s.since);
-    const base: f32 = @floatFromInt(@max(min_scale, @divTrunc(rl.getScreenHeight(), screen_px_per_scale)));
+    const base: f32 = @floatFromInt(pixels.scale());
     const scale = if (s.state == .can_dig) base * ready_scale else base;
     var tip = at;
     var angle: f32 = 0;

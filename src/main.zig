@@ -1,7 +1,7 @@
 //! Entry point: owns the window and the frame loop, and wires `core`, `game`
 //! and the renderer together. Game logic belongs in `game`, drawing in
 //! `render/`, platform shims in `platform/`. Native and web run the same
-//! code; only the loop driver below differs.
+//! code; only the loop driver and the window's starting size below differ.
 const std = @import("std");
 const builtin = @import("builtin");
 const rl = @import("raylib");
@@ -9,15 +9,17 @@ const ecs = @import("zflecs");
 const core = @import("core");
 const game = @import("game");
 const config = @import("config");
+const desktop = @import("platform/desktop.zig");
 const hud = @import("render/hud.zig");
 const scene = @import("render/scene.zig");
 const Sky = @import("render/Sky.zig");
 const Shovel = @import("render/Shovel.zig");
 const TerrainStream = @import("TerrainStream.zig");
 
-// Starting size. The window is resizable on both platforms: natively you
-// drag or maximize it; on web raylib sizes the canvas to the browser
-// viewport (window.innerWidth/innerHeight) and follows its resizes.
+// The size the window is made with. Natively `desktop.fitWindow` then fits
+// it to the monitor, and you can drag or maximize it; on web raylib sizes
+// the canvas to the browser viewport (window.innerWidth/innerHeight) and
+// follows its resizes.
 const width = 800;
 const height = 450;
 // emscripten_set_main_loop args: fps 0 = requestAnimationFrame; nonzero
@@ -72,6 +74,7 @@ pub fn main() !void {
     rl.setConfigFlags(.{ .window_resizable = true });
     rl.initWindow(width, height, "zig-fatmile");
     defer rl.closeWindow();
+    if (builtin.os.tag != .emscripten) desktop.fitWindow(); // on the web the canvas fills the page
     // Mouse look by default: the cursor is locked and the shovel sits at the
     // centre (`core.Aim`). With a free mouse the shovel is the pointer.
     rl.disableCursor();
