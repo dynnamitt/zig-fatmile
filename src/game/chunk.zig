@@ -1,5 +1,5 @@
 //! A loaded chunk's props on the ECS: one parent entity per chunk, and one
-//! entity per prop (`core.Stone`, `core.Shroom`, any component) as its
+//! entity per prop (`core.Tree`, `core.Stone`, `core.Shroom`, any component) as its
 //! child (`ChildOf`), so a chunk's props go with it in one delete, and a dig
 //! deletes only the ones it clears (`despawnWhere`). No system changes them
 //! yet; rendering reads them to build meshes.
@@ -9,6 +9,7 @@ const core = @import("core");
 const flecs = @import("flecs.zig");
 
 pub fn register(world: *ecs.world_t) void {
+    ecs.COMPONENT(world, core.Tree);
     ecs.COMPONENT(world, core.Stone);
     ecs.COMPONENT(world, core.Shroom);
 }

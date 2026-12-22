@@ -1,0 +1,62 @@
+//! One tree: a shape of the `TreeLibrary`, scaled so its trunk fills its
+//! cell's hex top but for a margin, and turned by whole sixths, so the
+//! six-sided trunk stays parallel to the hex. Placed by `trees`, drawn by
+//! `tree_mesh`; a component as it is.
+const std = @import("std");
+const Blocker = @import("Blockers.zig").Blocker;
+const Hex = @import("Hex.zig");
+const Vec3 = @import("vec.zig").Vec3;
+const Tree = @This();
+
+/// Turns a tree can take, a sixth of a circle apart.
+pub const turns = 6;
+const h = @sqrt(3.0) / 2.0;
+/// Each turn's cosine and sine.
+const turn_cos_sin = [turns][2]f32{ .{ 1, 0 }, .{ 0.5, h }, .{ -0.5, h }, .{ -1, 0 }, .{ -0.5, -h }, .{ 0.5, -h } };
+
+/// The cell whose hex top the trunk stands on.
+cell: Hex,
+/// Its shape's index in the library.
+shape: u8,
+/// Sixths of a circle it is turned by, below `turns`.
+turn: u8,
+/// The trunk's foot: the middle of the hex top.
+base: Vec3,
+/// The trunk's radius at its foot (centre to corner), m; the tree's scale.
+radius: f32,
+/// How far up the trunk goes before it forks, m.
+trunk_height: f32,
+/// How much light it takes: each tree differs a little.
+shade: f32,
+
+/// A point of its shape (in trunk radii) in the world.
+pub fn toWorld(t: Tree, p: Vec3) Vec3 {
+    const c, const s = turn_cos_sin[t.turn];
+    return t.base.add((Vec3{ .x = p.x * c - p.z * s, .y = p.y, .z = p.x * s + p.z * c }).scale(t.radius));
+}
+
+/// What stops the walker and the aim ray: its trunk, up to the first fork.
+pub fn blocker(t: Tree) Blocker {
+    return .{ .x = t.base.x, .z = t.base.z, .r = t.radius, .lo = t.base.y, .hi = t.base.y + t.trunk_height };
+}
+
+/// A tree of trunk `radius` at `x`, `z` on level ground at 0, for tests.
+pub fn forTest(x: f32, z: f32, radius: f32) Tree {
+    return .{ .cell = .fromWorld(x, z, 4), .shape = 0, .turn = 0, .base = .{ .x = x, .y = 0, .z = z }, .radius = radius, .trunk_height = 3 * radius, .shade = 1 };
+}
+
+const testing = std.testing;
+
+test "toWorld scales, turns by sixths about the trunk, and moves" {
+    var t = forTest(10, -4, 2);
+    t.base.y = 3;
+    const p: Vec3 = .{ .x = 1, .y = 2, .z = 0 };
+    for (0..turns) |k| {
+        t.turn = @intCast(k);
+        const a = std.math.tau / 6.0 * @as(f32, @floatFromInt(k));
+        const w = t.toWorld(p);
+        try testing.expectApproxEqAbs(10 + 2 * @cos(a), w.x, 1e-5);
+        try testing.expectApproxEqAbs(7, w.y, 1e-5);
+        try testing.expectApproxEqAbs(-4 + 2 * @sin(a), w.z, 1e-5);
+    }
+}

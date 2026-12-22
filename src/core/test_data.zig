@@ -6,6 +6,10 @@
 const Hex = @import("Hex.zig");
 
 pub const chunk_bytes = @embedFile("chunk_0_0");
+/// The cells of chunk 0,0 and the 6 round it (`ac_cells_round`).
+pub const cells_round_bytes = @embedFile("cells_round_0_0");
+/// The game's tree library (`fl_trees`).
+pub const tree_bytes = @embedFile("trees");
 pub const chunk_coord: Hex = .zero;
 /// apicult's cases for its seam draw rule (`ENTANGLED_SEAM_DRAWN_TABLE`),
 /// copied by apicult-ffi's `drawn_table_is_current`.

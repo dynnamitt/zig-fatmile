@@ -16,9 +16,11 @@
 //! `hash` is FNV-1a 64 over every byte after the header: the format is read
 //! in place, so it guards against a truncated or garbled buffer.
 
+pub mod flora;
+
 use apicult_desigual::{
-    ChunkError, EntangledSeam, HGridLayout, HGridSettings, NoiseParams, NoiseType, Override,
-    Relief, entangled_seam_keys,
+    ChunkError, EntangledSeam, HGridLayout, HGridSettings, HexCell, NoiseParams, NoiseType,
+    Override, Relief, entangled_seam_keys,
 };
 use glam::Vec3;
 use hexx::Hex;
@@ -199,10 +201,7 @@ pub fn chunk_bytes(world: World, coord: Hex, edits: &[AcEdit]) -> Result<Vec<u8>
     }
     out.extend_from_slice(&[0; 8]); // hash, patched below
     for c in &cells {
-        out.extend_from_slice(&c.hex.x.to_le_bytes());
-        out.extend_from_slice(&c.hex.y.to_le_bytes());
-        out.extend_from_slice(&c.height.to_le_bytes());
-        out.extend_from_slice(&c.radius.to_le_bytes());
+        out.extend_from_slice(&cell_bytes(c));
     }
     put_tris(&mut out, &tris);
     for &(quads, junctions) in &ring {
@@ -307,13 +306,98 @@ pub unsafe extern "C" fn ac_chunk(
     }
 }
 
-/// Frees bytes from `ac_chunk`.
+/// The cells of chunk `coord` and of the 6 chunks round it, straight from the
+/// noise (no edits): every cell within 13 steps of the chunk's centre at a
+/// radius of 6. Scenery that reaches past its chunk is placed by these, so
+/// it doesn't depend on which chunks are loaded.
 ///
-/// @param ptr {*mut u8} — what `ac_chunk` returned.
+/// @param world {World} — the world's settings.
+/// @param coord {Hex} — the chunk's coordinate on the chunk lattice.
+/// @returns {Result<Vec<u8>, AcError>} `{i32 q, i32 r, f32 height, f32 radius}`
+///   per cell (little-endian), chunk by chunk, `coord`'s own first.
+pub fn cells_round(world: World, coord: Hex) -> Result<Vec<u8>, AcError> {
+    let settings = world.settings();
+    std::iter::once(coord)
+        .chain(coord.all_neighbors())
+        .map(|c| {
+            let layout = HGridLayout::for_chunk(&settings, c, world.chunk_radius, &[])?;
+            Ok(layout.own_cell_states())
+        })
+        .collect::<Result<Vec<_>, AcError>>()
+        .map(|chunks| chunks.iter().flatten().flat_map(cell_bytes).collect())
+}
+
+/// One cell's state as the chunk format and `cells_round` write it.
+fn cell_bytes(c: &HexCell) -> [u8; CELL_LEN] {
+    let words = [
+        c.hex.x.to_le_bytes(),
+        c.hex.y.to_le_bytes(),
+        c.height.to_le_bytes(),
+        c.radius.to_le_bytes(),
+    ];
+    std::array::from_fn(|i| words[i / 4][i % 4])
+}
+
+/// `cells_round` for chunk `(q, r)`; free the bytes with `ac_free`. The
+/// settings are `ac_chunk`'s.
+///
+/// @param out_len {*mut usize} — receives the byte count (0 on failure).
+/// @returns {*mut u8} the bytes, or null if a chunk can't be built.
+///
+/// # Safety
+/// `out_len` must be valid for a write.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)] // as `ac_chunk`
+pub unsafe extern "C" fn ac_cells_round(
+    chunk_radius: u32,
+    hex_size: f32,
+    max_height: f32,
+    plain_height: f32,
+    height_seed: u32,
+    radius_seed: u32,
+    relief_seed: u32,
+    relief_scale: f32,
+    relief_octaves: u32,
+    q: i32,
+    r: i32,
+    out_len: *mut usize,
+) -> *mut u8 {
+    let world = World {
+        chunk_radius,
+        hex_size,
+        max_height,
+        plain_height,
+        height_seed,
+        radius_seed,
+        relief_seed,
+        relief_scale,
+        relief_octaves,
+    };
+    let bytes = cells_round(world, Hex::new(q, r)).unwrap_or_default();
+    unsafe { hand_over(bytes, out_len) }
+}
+
+/// Hands `bytes` to the C side, which gives them back with `ac_free`.
+///
+/// @returns {*mut u8} the bytes, or null if there are none.
+///
+/// # Safety
+/// `out_len` must be valid for a write.
+unsafe fn hand_over(bytes: Vec<u8>, out_len: *mut usize) -> *mut u8 {
+    unsafe { *out_len = bytes.len() };
+    match bytes.is_empty() {
+        true => std::ptr::null_mut(),
+        false => Box::into_raw(bytes.into_boxed_slice()).cast(),
+    }
+}
+
+/// Frees bytes from `ac_chunk`, `ac_cells_round` or `fl_trees`.
+///
+/// @param ptr {*mut u8} — what the call returned.
 /// @param len {usize} — the byte count it wrote to `out_len`.
 ///
 /// # Safety
-/// `ptr` and `len` must come from one `ac_chunk` call, freed once.
+/// `ptr` and `len` must come from one such call, freed once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ac_free(ptr: *mut u8, len: usize) {
     drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)) });
@@ -468,6 +552,44 @@ mod tests {
         let (ptr, len, err) = call(Hex::ZERO, std::ptr::null(), 0);
         assert!(!ptr.is_null() && err == 0);
         unsafe { ac_free(ptr, len) };
+    }
+
+    #[test]
+    fn cells_round_starts_with_the_chunks_own_and_matches_the_neighbours() {
+        let coord = Hex::new(2, -1);
+        let round = cells_round(WORLD, coord).unwrap();
+        let chunk_len = 127 * CELL_LEN;
+        assert_eq!(round.len(), 7 * chunk_len);
+        std::iter::once(coord)
+            .chain(coord.all_neighbors())
+            .zip(round.chunks(chunk_len))
+            .for_each(|(c, cells)| {
+                let chunk = chunk_bytes(WORLD, c, &[]).unwrap();
+                assert!(cells == &chunk[HEADER_LEN..][..chunk_len]);
+            });
+        assert!(cells_round(WORLD, Hex::new(i32::MAX / 2, 0)).is_err());
+    }
+
+    /// The Zig tests' copy of `ac_cells_round` for chunk 0,0 of `WORLD`.
+    #[test]
+    fn cells_fixture_is_current() {
+        fixture_holds(
+            "cells_round_0_0.bin",
+            &cells_round(WORLD, Hex::ZERO).unwrap(),
+        );
+    }
+
+    /// Fails unless `src/core/testdata/<name>` holds `bytes`;
+    /// `UPDATE_FIXTURE=1` rewrites it first.
+    pub(crate) fn fixture_holds(name: &str, bytes: &[u8]) {
+        let path = format!("{}/../src/core/testdata/{name}", env!("CARGO_MANIFEST_DIR"));
+        if std::env::var_os("UPDATE_FIXTURE").is_some() {
+            std::fs::write(&path, bytes).unwrap();
+        }
+        assert!(
+            std::fs::read(&path).is_ok_and(|old| old == bytes),
+            "{name} is stale: UPDATE_FIXTURE=1 cargo test"
+        );
     }
 
     #[test]

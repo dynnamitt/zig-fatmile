@@ -51,6 +51,9 @@ pub fn build(b: *std.Build) !void {
     });
     // Test fixture: chunk 0,0 as apicult-ffi writes it (src/core/test_data.zig).
     core_mod.addAnonymousImport("chunk_0_0", .{ .root_source_file = b.path("src/core/testdata/chunk_0_0.bin") });
+    // The tree library and the cells round chunk 0,0, likewise.
+    core_mod.addAnonymousImport("trees", .{ .root_source_file = b.path("src/core/testdata/trees.bin") });
+    core_mod.addAnonymousImport("cells_round_0_0", .{ .root_source_file = b.path("src/core/testdata/cells_round_0_0.bin") });
     // apicult's seam draw table, which apicult-ffi keeps current (`drawn_table_is_current`).
     core_mod.addAnonymousImport("entangled_seam_drawn", .{ .root_source_file = b.path("src/core/testdata/entangled_seam_drawn.tsv") });
 
@@ -164,7 +167,7 @@ fn addWebBuild(
     run_step.dependOn(emrun);
 }
 
-/// Builds apicult-ffi (the Rust chunk generator, `apicult-ffi/`) with cargo
+/// Builds apicult-ffi (the Rust chunk and tree generators, `apicult-ffi/`) with cargo
 /// as a static library for the host, or, given emsdk's activation step, for
 /// wasm32-emscripten with emsdk's emcc, and returns a copy of the `.a`.
 /// cargo runs on every build in its own `apicult-ffi/target` (shared with

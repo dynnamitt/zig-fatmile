@@ -1,4 +1,5 @@
-//! What the walker can't walk through: the shrooms, youth and older
+//! What the walker can't walk through: the trees' trunks (`setTrees`; their
+//! branches hang above its head), and the shrooms, youth and older
 //! (infants are walked over, like stones), kept per chunk. The stream sets
 //! a chunk's when its props are placed or a dig clears some, and removes
 //! them when it unloads. `ground.walk` pushes each move out of them
@@ -8,6 +9,7 @@
 const std = @import("std");
 const Hex = @import("Hex.zig");
 const Shroom = @import("Shroom.zig");
+const Tree = @import("Tree.zig");
 const ground = @import("ground.zig");
 const world = @import("world.zig");
 const Vec3 = @import("vec.zig").Vec3;
@@ -29,6 +31,20 @@ pub const Blocker = struct {
     /// meets the cylinder's height.
     pub fn spans(b: Blocker, y: f32, head: f32) bool {
         return y < b.hi and y + head > b.lo;
+    }
+
+    /// Point `p` (x, z) pushed out of the cylinder, grown by
+    /// `ground.body_radius`; null if the walker doesn't meet it there.
+    fn pushedOut(b: Blocker, p: [2]f32, feet: f32, head: f32) ?[2]f32 {
+        if (!b.spans(feet, head)) return null;
+        const r = b.r + ground.body_radius;
+        const ox = p[0] - b.x;
+        const oz = p[1] - b.z;
+        const d = std.math.hypot(ox, oz);
+        if (d >= r) return null;
+        // Dead centre has no normal: any way out will do.
+        const n: [2]f32 = if (d > 1e-6) .{ ox / d, oz / d } else .{ 1, 0 };
+        return .{ b.x + n[0] * r, b.z + n[1] * r };
     }
 
     /// The stem and the cap of `s`. Circles, not hexagons: an exact
@@ -83,6 +99,8 @@ pub const Blocker = struct {
 allocator: std.mem.Allocator,
 /// Chunk coordinate → its youth and older shrooms.
 by_chunk: std.AutoHashMapUnmanaged(Hex, []Shroom) = .empty,
+/// Chunk coordinate → the trees on its cells.
+trees: std.AutoHashMapUnmanaged(Hex, []Tree) = .empty,
 
 pub fn init(allocator: std.mem.Allocator) Blockers {
     return .{ .allocator = allocator };
@@ -92,6 +110,9 @@ pub fn deinit(b: *Blockers) void {
     var it = b.by_chunk.valueIterator();
     while (it.next()) |list| b.allocator.free(list.*);
     b.by_chunk.deinit(b.allocator);
+    var tree_it = b.trees.valueIterator();
+    while (tree_it.next()) |list| b.allocator.free(list.*);
+    b.trees.deinit(b.allocator);
 }
 
 /// Sets chunk `coord`'s blockers to `shrooms`, replacing any.
@@ -110,8 +131,34 @@ pub fn set(b: *Blockers, coord: Hex, shrooms: []const Shroom) error{OutOfMemory}
     if (try b.by_chunk.fetchPut(b.allocator, coord, list)) |old| b.allocator.free(old.value);
 }
 
+/// Sets the trees on chunk `coord`'s own cells, replacing any.
+pub fn setTrees(b: *Blockers, coord: Hex, trees: []const Tree) error{OutOfMemory}!void {
+    const list = try b.allocator.dupe(Tree, trees);
+    errdefer b.allocator.free(list);
+    if (try b.trees.fetchPut(b.allocator, coord, list)) |old| b.allocator.free(old.value);
+}
+
+/// The tree on `cell`, if it has one.
+pub fn treeOn(b: *const Blockers, cell: Hex) ?Tree {
+    for (b.trees.get(cell.toLowerRes(world.chunk_radius)) orelse return null) |t| if (t.cell.eql(cell)) return t;
+    return null;
+}
+
+/// How far along a ray it first meets a trunk near its start, or null.
+/// @param origin {Vec3} where the ray starts; it is to be short of a chunk's width.
+/// @param dir {Vec3} its direction, unit length.
+pub fn trunkAlong(b: *const Blockers, origin: Vec3, dir: Vec3) ?f32 {
+    var first: ?f32 = null;
+    for (near(Tree, &b.trees, origin.x, origin.z)) |list| for (list) |t| {
+        const d = t.blocker().hitAlong(origin, dir) orelse continue;
+        first = @min(first orelse d, d);
+    };
+    return first;
+}
+
 /// Drops chunk `coord`'s blockers, if it has any.
 pub fn remove(b: *Blockers, coord: Hex) void {
+    if (b.trees.fetchRemove(coord)) |kv| b.allocator.free(kv.value);
     const kv = b.by_chunk.fetchRemove(coord) orelse return;
     b.allocator.free(kv.value);
 }
@@ -125,20 +172,17 @@ pub fn remove(b: *Blockers, coord: Hex) void {
 /// @param head {f32} the head's height above the feet, m.
 /// @returns {[2]f32} the point's x and z, outside them.
 pub fn pushOut(b: *const Blockers, x: f32, z: f32, feet: f32, head: f32) [2]f32 {
-    const lists = b.near(x, z);
+    const shrooms = near(Shroom, &b.by_chunk, x, z);
+    const trees = near(Tree, &b.trees, x, z);
     var p: [2]f32 = .{ x, z };
     for (0..passes) |_| {
         var pushed = false;
-        for (lists) |list| for (list) |s| for (Blocker.ofShroom(s)) |bl| {
-            if (!bl.spans(feet, head)) continue;
-            const r = bl.r + ground.body_radius;
-            const ox = p[0] - bl.x;
-            const oz = p[1] - bl.z;
-            const d = std.math.hypot(ox, oz);
-            if (d >= r) continue;
-            // Dead centre has no normal: any way out will do.
-            const n: [2]f32 = if (d > 1e-6) .{ ox / d, oz / d } else .{ 1, 0 };
-            p = .{ bl.x + n[0] * r, bl.z + n[1] * r };
+        for (shrooms) |list| for (list) |s| for (Blocker.ofShroom(s)) |bl| {
+            p = bl.pushedOut(p, feet, head) orelse continue;
+            pushed = true;
+        };
+        for (trees) |list| for (list) |t| {
+            p = t.blocker().pushedOut(p, feet, head) orelse continue;
             pushed = true;
         };
         if (!pushed) break;
@@ -146,12 +190,12 @@ pub fn pushOut(b: *const Blockers, x: f32, z: f32, feet: f32, head: f32) [2]f32 
     return p;
 }
 
-/// The shroom lists of the chunk holding world point `x`, `z` and the 6
-/// round it.
-fn near(b: *const Blockers, x: f32, z: f32) [7][]const Shroom {
+/// The lists in `by_chunk` of the chunk holding world point `x`, `z` and of
+/// the 6 round it.
+fn near(comptime T: type, by_chunk: *const std.AutoHashMapUnmanaged(Hex, []T), x: f32, z: f32) [7][]const T {
     const home = Hex.fromWorld(x, z, world.hex_size).toLowerRes(world.chunk_radius);
-    var lists: [7][]const Shroom = undefined;
-    for (&lists, [_]Hex{home} ++ home.neighbors()) |*l, c| l.* = b.by_chunk.get(c) orelse &.{};
+    var lists: [7][]const T = undefined;
+    for (&lists, [_]Hex{home} ++ home.neighbors()) |*l, c| l.* = by_chunk.get(c) orelse &.{};
     return lists;
 }
 
@@ -229,6 +273,22 @@ test "under an ancient's cap only the stem blocks; an adult's cap blocks a stand
     try testing.expectApproxEqAbs(-1.2 * apothem - ground.body_radius, standing.x, 1e-4);
     const crouched = walkFrom(&b, .{ .x = -3, .y = 0, .z = 20 }, .{ step, 0 }, 40, ground.crouch_head_height);
     try testing.expectApproxEqAbs(-0.5 - ground.body_radius, crouched.x, 1e-4); // on to the stem
+}
+
+test "a trunk stops the walker and the aim ray; its chunk's removal lets both through" {
+    var b: Blockers = .init(testing.allocator);
+    defer b.deinit();
+    const t: Tree = .forTest(0, 0, 1.2);
+    try b.setTrees(.zero, &.{t});
+    const from: Vec3 = .{ .x = -4, .y = 0, .z = 0 };
+    try testing.expectApproxEqAbs(-1.2 - ground.body_radius, walkFrom(&b, from, .{ step, 0 }, 100, ground.head_height).x, 1e-4);
+    const eye = from.add(.{ .x = 0, .y = ground.eye_height, .z = 0 });
+    try testing.expectApproxEqAbs(2.8, b.trunkAlong(eye, .{ .x = 1, .y = 0, .z = 0 }).?, 1e-5);
+    try testing.expectEqual(null, b.trunkAlong(eye, .{ .x = -1, .y = 0, .z = 0 }));
+    try testing.expectEqual(t, b.treeOn(.zero).?);
+    try testing.expectEqual(null, b.treeOn(.{ .q = 1, .r = 0 }));
+    b.remove(.zero);
+    try testing.expect(walkFrom(&b, from, .{ step, 0 }, 100, ground.head_height).x > 1);
 }
 
 test "a neighbour chunk's blockers count" {

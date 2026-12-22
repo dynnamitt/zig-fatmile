@@ -22,12 +22,14 @@ keeps 3 (up to 37). The fog hides everything past `sky.fog_end` = 110 m.
 
 ## Budget snapshot
 
-The fixture chunk, measured on 2026-12-02; stones and infants on 2026-12-21.
+The fixture chunk, measured on 2026-12-02; stones and infants on 2026-12-21
+(before trees, which take a few of their places), trees on 2026-12-22.
 
 | what | tris per unit | units in the chunk | tris in the chunk | drawn |
 |---|---|---|---|---|
 | terrain, own tris | 14 per cell | 127 cells | 1,778 | always, to the fog |
 | terrain, seam tris | — | 118 in the ring, a drawn subset | ≤ 118 | always |
+| trees | 1,336–3,244 (2,367 on average here) | 5 | 11,836 | always, to the fog |
 | stones, far | 16 | 595 | 9,520 | sent to the fog; each shown to 250 × its reach |
 | stones, near | 28 | 595 | 16,660 | within 20 m (+8 m kept) |
 | shrooms, far (youth to ancient) | 48 | 7 | 336 | always, to the fog |
@@ -36,10 +38,22 @@ The fixture chunk, measured on 2026-12-02; stones and infants on 2026-12-21.
 | dig burst chips | 4 per chip | 288 chips a burst | 1,152 a burst | 1.1 s per dig |
 | sky | 2 | 1 quad | 2 | always, full screen |
 
-Draw calls per chunk: terrain up to 2 (own and seams), stones up to 2 (far and near),
+Draw calls per chunk: terrain up to 2 (own and seams), trees up to 1, stones up to 2 (far and near),
 shrooms up to 3 (far, near and infants). Near meshes overlap the far ones in vertices
 sent: within 20 m both meshes run their vertex shader, and `showRange` clips one of each
 pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 after.
+
+## Trees (`core.tree_mesh`, `core.trees`, `apicult-ffi/src/flora.rs`)
+
+| knob | where | value | cost |
+|---|---|---|---|
+| tris per tree | `KINDS` in flora.rs: `form.depth` (5) | pine 1,576–3,244, broadleaf 1,336–2,980 | about two thirds is wood; one depth less is roughly a third fewer |
+| foliage | `KINDS` in flora.rs: `foliage` density, `perTip`; `widen` (7 for needles) | 4 tris a needle or leaf (a kite, both sides) | wider needles cost fragments only |
+| odds | `trees.Settings.odds` | 0.7 | × the grove level, per small enough cell |
+| groves | `trees.Settings.noise` (60 m), `levels` ({0.42, 0.6}) | | where trees grow at all |
+| spacing | `trees.Settings.spacing` | 2 steps kept clear | caps how dense a grove gets |
+| tree size | `trees.Settings.max_top` | hex tops up to 1.6 m | higher: more cells grow trees, and bigger ones |
+| level of detail | none yet | one mesh per chunk, to `PropMesh.far_distance` | a far level would save the most |
 
 ## Shrooms (`core.shroom_mesh`, `core.shrooms`, `core.Species`)
 
@@ -96,6 +110,16 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | trees | — | not built yet (#1) | — | todo |
 
 ## Log
+
+### 2026-12-22: trees
+
+- New: trees grown by flora-core, 12 shapes made at startup, baked per chunk into one mesh
+  at one level of detail. Fixture chunk: 5 trees, 11,836 tris, 1 draw call. Measured. That
+  is about what its far stones cost, and it's drawn all the way to the fog. The 19 chunks
+  round the spawn point hold 62 trees, about 147,000 tris (estimated from the fixture's
+  average).
+- Placing a chunk's trees takes about 0.6 ms of CPU natively, and all its props 2.4 to
+  3.4 ms (measured, ReleaseFast), one chunk a frame. Not measured on the web.
 
 ### 2026-12-22: a second look for the focus outline, the sticker border
 

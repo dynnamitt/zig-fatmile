@@ -11,7 +11,8 @@
 //! `world.min_height` (`floor`), when it or a neighbour isn't loaded
 //! (`no_cell`), or when a youth, adult or ancient shroom stands on a part
 //! the dig touches (`shroom`, `blocks`). Infants and stones never stop a
-//! dig; it clears them. Heights are the current ones, edits included.
+//! dig; it clears them. Nor when a tree stands on it (`tree`); beside one is
+//! fine, as its trunk keeps to its own top. Heights are the current ones, edits included.
 const std = @import("std");
 const Blockers = @import("Blockers.zig");
 const Edits = @import("Edits.zig");
@@ -31,6 +32,8 @@ pub const Verdict = union(enum) {
     /// A youth, adult or ancient shroom stands on a part the dig touches
     /// (`blocks`). Only `verdictAt` gives it.
     shroom,
+    /// A tree's trunk fills the cell's top. Only `verdictAt` gives it.
+    tree,
     /// The cell or one of its neighbours isn't loaded.
     no_cell,
 };
@@ -106,13 +109,14 @@ pub fn face(terrain: *const Terrain, cell: Hex, toward: u6) ?Face {
 /// @param holding {[]const Hex} the chunks a dig of `cell` rebuilds
 ///   (`Edits.chunksHolding`).
 /// @returns {Verdict} `no_cell` if `cell` isn't loaded or a holding chunk
-///   has no shrooms placed yet, else `shroom` or `verdict`.
+///   has no shrooms placed yet, else `tree`, `shroom` or `verdict`.
 pub fn verdictAt(terrain: *const Terrain, cell: Hex, blockers: *const Blockers, holding: []const Hex) Verdict {
     const h = (terrain.faceRim(cell) orelse return .no_cell)[0].y;
     var n: [6]?f32 = undefined;
     for (cell.neighbors(), &n) |nb, *y| y.* = if (terrain.faceRim(nb)) |rim| rim[0].y else null;
     const v = verdict(h, n);
     if (v != .can_dig) return v;
+    if (blockers.treeOn(cell) != null) return .tree;
     for (holding) |c| {
         // A chunk without its shrooms yet would place them after the dig,
         // skipping the dug parts, so a blocking shroom would never show.
@@ -220,6 +224,28 @@ test "verdictAt: the fixture's cells, by their own and their neighbours' heights
 
 const no_blockers: Blockers = .init(testing.allocator);
 
+test "verdictAt: tree on the cell a tree stands on, not beside it" {
+    const chunk = try Chunk.parse(test_data.chunk_bytes);
+    var terrain = try fixtureTerrain(chunk);
+    defer terrain.deinit();
+    var b: Blockers = .init(testing.allocator);
+    defer b.deinit();
+    try b.set(chunk.coord, &.{});
+    const holding = &.{chunk.coord};
+    var met: usize = 0;
+    for (chunk.cells) |c| {
+        const cell = c.hex();
+        if (verdictAt(&terrain, cell, &b, holding) != .can_dig) continue;
+        met += 1;
+        const at = cell.toWorld(world.hex_size);
+        try b.setTrees(chunk.coord, &.{.forTest(at[0], at[1], c.radius - 0.15)});
+        defer b.setTrees(chunk.coord, &.{}) catch unreachable;
+        try testing.expectEqual(Verdict.tree, verdictAt(&terrain, cell, &b, holding));
+        for (cell.neighbors()) |n| try testing.expect(verdictAt(&terrain, n, &b, holding) != .tree);
+    }
+    try testing.expect(met > 0);
+}
+
 test "verdictAt: shroom where a placed big shroom blocks, no_cell while a holding chunk has none placed" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
     var terrain = try fixtureTerrain(chunk);
@@ -228,7 +254,7 @@ test "verdictAt: shroom where a placed big shroom blocks, no_cell while a holdin
     defer stone_list.deinit(testing.allocator);
     var list: std.ArrayListUnmanaged(Shroom) = .empty;
     defer list.deinit(testing.allocator);
-    try @import("props.zig").forChunk(chunk, test_data.NoEdits{}, testing.allocator, &stone_list, &list);
+    try @import("props.zig").forChunk(chunk, test_data.NoEdits{}, .none, testing.allocator, &stone_list, &list);
     var b: Blockers = .init(testing.allocator);
     defer b.deinit();
     const holding = &.{chunk.coord};
@@ -289,7 +315,7 @@ test "blocks: youth, adults and ancients on a part the dig touches; never infant
     defer stone_list.deinit(testing.allocator);
     var list: std.ArrayListUnmanaged(Shroom) = .empty;
     defer list.deinit(testing.allocator);
-    try @import("props.zig").forChunk(chunk, test_data.NoEdits{}, testing.allocator, &stone_list, &list);
+    try @import("props.zig").forChunk(chunk, test_data.NoEdits{}, .none, testing.allocator, &stone_list, &list);
     var touching: usize = 0;
     var apart: usize = 0;
     for (list.items) |placed| {
