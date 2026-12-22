@@ -65,6 +65,28 @@ pub fn collect(world: *ecs.world_t, parent: ecs.entity_t, comptime T: type, gpa:
     }
 }
 
+/// A prop a ray meets, and how far along it, in metres.
+pub const Hit = struct { entity: ecs.entity_t, distance: f32 };
+
+/// The `T` under `parent` that a ray meets first (`core.pick.along`).
+/// @param origin {core.Vec3} where the ray starts.
+/// @param dir {core.Vec3} its direction, unit length.
+/// @param max_dist {f32} how far to look, m.
+/// @returns {?Hit} the prop, or null if it meets none within `max_dist`.
+pub fn nearestAlong(world: *ecs.world_t, parent: ecs.entity_t, comptime T: type, origin: core.Vec3, dir: core.Vec3, max_dist: f32) ?Hit {
+    var first: ?Hit = null;
+    const q = under(world, parent, T);
+    defer ecs.query_fini(q);
+    var it = ecs.query_iter(world, q);
+    while (ecs.query_next(&it)) {
+        for (it.entities(), ecs.field(&it, T, 0).?) |e, x| {
+            const d = core.pick.along(x, origin, dir) orelse continue;
+            if (d <= max_dist and (first == null or d < first.?.distance)) first = .{ .entity = e, .distance = d };
+        }
+    }
+    return first;
+}
+
 /// A query of the `T`s under `parent`, table by table, so each table's `T`
 /// column is read whole (`ecs.field(&it, T, 0)`); free it with
 /// `ecs.query_fini`.
@@ -157,4 +179,19 @@ test "despawnWhere deletes only the props of its type it picks" {
     try testing.expectEqual(2, mushrooms.items.len);
     for (got.items) |s| try testing.expect(s.part % 2 == 0);
     try testing.expect(ecs.is_alive(world, other));
+}
+
+test "nearestAlong: the first prop of its type the ray meets, within reach" {
+    const world = ecs.init();
+    defer _ = ecs.fini(world);
+    register(world);
+    const parent = spawnChunk(world, &.{ Stone.forTest(.{ .x = 5, .y = 0, .z = 0 }, 0.5, 0.4), Stone.forTest(.{ .x = 3, .y = 0, .z = 0 }, 0.5, 0.4) });
+    spawnAll(world, parent, core.Shroom, &.{core.Shroom.forTest(.infant, 1, 0, 0.1, 0.2, 0.3, 0.4)});
+    const from: core.Vec3 = .{ .x = 0, .y = 0.1, .z = 0 };
+    const dir: core.Vec3 = .{ .x = 1, .y = 0, .z = 0 };
+    const stone = nearestAlong(world, parent, Stone, from, dir, 7).?;
+    try testing.expectEqual(3, ecs.get(world, stone.entity, Stone).?.center.x);
+    try testing.expectApproxEqAbs(0.9, nearestAlong(world, parent, core.Shroom, from, dir, 7).?.distance, 1e-5);
+    try testing.expectEqual(null, nearestAlong(world, parent, Stone, from, dir, 2));
+    try testing.expectEqual(null, nearestAlong(world, parent, Stone, from, dir.scale(-1), 7));
 }

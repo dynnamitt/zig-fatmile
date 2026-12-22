@@ -5,9 +5,13 @@
 //! dug chunk then holds just what a fresh build with its edits would.
 const std = @import("std");
 const Chunk = @import("Chunk.zig");
+const ChunkMesh = @import("ChunkMesh.zig");
+const PropMesh = @import("PropMesh.zig");
 const Shroom = @import("Shroom.zig");
 const Stone = @import("Stone.zig");
+const shroom_mesh = @import("shroom_mesh.zig");
 const shrooms = @import("shrooms.zig");
+const stone_mesh = @import("stone_mesh.zig");
 const stones = @import("stones.zig");
 const world = @import("world.zig");
 
@@ -23,4 +27,15 @@ pub fn forChunk(chunk: Chunk, edits: anytype, gpa: std.mem.Allocator, stone_out:
     try stones.forChunk(.{}, chunk, edits, gpa, stone_out);
     try shrooms.forChunk(.{}, chunk, edits, stone_out, gpa, shroom_out);
     stones.dropNearEdits(world.hex_size, chunk, edits, stone_out);
+}
+
+/// The mesh of `prop` alone, a `Stone` or a `Shroom`, as it's drawn up
+/// close (an infant at its only level).
+/// @returns {PropMesh} free with `deinit`.
+pub fn nearMesh(gpa: std.mem.Allocator, prop: anytype, style: ChunkMesh.Style) error{OutOfMemory}!PropMesh {
+    return switch (@TypeOf(prop)) {
+        Stone => stone_mesh.build(gpa, &.{prop}, .near, style),
+        Shroom => shroom_mesh.build(gpa, &.{prop}, if (prop.age == .infant) .infants else .near, style),
+        else => @compileError("not a prop"),
+    };
 }

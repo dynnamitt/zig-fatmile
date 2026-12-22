@@ -9,6 +9,7 @@ pub const flecs = @import("flecs.zig");
 pub const player = @import("player.zig");
 pub const burst = @import("burst.zig");
 pub const chunk = @import("chunk.zig");
+pub const focus = @import("focus.zig");
 
 /// Registers every component and system on `world`. `around` is what the
 /// player walks on and round; it must outlive `world` and only change
@@ -17,6 +18,7 @@ pub fn register(world: *ecs.world_t, around: *const player.Surroundings) void {
     player.register(world, around);
     burst.register(world);
     chunk.register(world);
+    focus.register(world);
 }
 
 test {

@@ -52,6 +52,14 @@ pub fn tris(lod: PropMesh.Lod) usize {
     };
 }
 
+/// How many of them are its stem's; they come first, and the cap's follow.
+pub fn stemTris(lod: PropMesh.Lod) usize {
+    return switch (lod) {
+        .near => 4 * 12,
+        .far => 2 * 12,
+    };
+}
+
 /// How far the base ring sinks below the ground beyond `Shroom.sink`, as a
 /// fraction of the stem's reach, so no sliver of a gap shows.
 const bury = 0.03;

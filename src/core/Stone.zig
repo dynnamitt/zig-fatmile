@@ -52,6 +52,17 @@ pub fn ring(s: Stone, r: Ring) [6]Vec3 {
     return out;
 }
 
+/// A stone on level ground at `center`, its base a regular hexagon with a
+/// corner towards +x: for tests elsewhere that need one of a given shape.
+pub fn forTest(center: Vec3, reach: f32, height: f32) Stone {
+    var outline: [6]Vec3 = undefined;
+    for (&outline, 0..) |*o, i| {
+        const a = std.math.pi / 3.0 * @as(f32, @floatFromInt(i));
+        o.* = .{ .x = reach * @cos(a), .y = 0, .z = -reach * @sin(a) };
+    }
+    return .{ .cell = .zero, .part = 0, .center = center, .up = Vec3.up, .outline = outline, .reach = reach, .margin = 0, .height = height, .inset = 0.6, .shade = 1 };
+}
+
 const testing = std.testing;
 
 test "rings rise along up and shrink towards the top" {

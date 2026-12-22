@@ -14,6 +14,7 @@ const hud = @import("render/hud.zig");
 const scene = @import("render/scene.zig");
 const Sky = @import("render/Sky.zig");
 const Shovel = @import("render/Shovel.zig");
+const Outline = @import("render/outline.zig").Outline;
 const TerrainStream = @import("TerrainStream.zig");
 
 // The size the window is made with. Natively `desktop.fitWindow` then fits
@@ -34,6 +35,8 @@ const stick_deadzone = 0.15;
 /// Switches the mouse between look (cursor locked, the default) and a free
 /// pointer that the shovel follows, looking by dragging.
 const key_free_mouse: rl.KeyboardKey = .m;
+/// Switches the look of the outline round the prop in focus, to compare them.
+const key_outline: rl.KeyboardKey = .o;
 /// Gamepad button that digs, as F and right-click do.
 const pad_dig: rl.GamepadButton = .right_trigger_2;
 // Debug camera lift (E up, Q down, never below the eye): climb speed in m/s
@@ -51,6 +54,7 @@ var player: ecs.entity_t = undefined;
 var stream: TerrainStream = undefined;
 var sky: Sky = undefined;
 var shovel: Shovel = undefined;
+var outline: Outline = undefined;
 var around: game.player.Surroundings = undefined;
 var clock: core.FixedClock = .{};
 /// Walk forward without holding anything: R toggles it (web: the page's
@@ -83,6 +87,8 @@ pub fn main() !void {
     defer sky.unload();
     shovel = try .load();
     defer shovel.unload();
+    outline = try .load(std.heap.c_allocator);
+    defer outline.unload();
     world = ecs.init();
     defer _ = ecs.fini(world);
     // Before the world ends: it holds the stream's prop entities.
@@ -121,12 +127,13 @@ fn frame() callconv(.c) void {
     lift = @max(0, lift + axis(.e, .q) * (lift_base_rate + lift_gain * lift) * rl.getFrameTime());
     var view = game.player.view(world, player, clock.alpha());
     view.eye.y += lift;
-    // The dig aims within reach of the camera (the debug lift can put every
-    // cell out of reach), and not through a shroom: a ray stopped by one aims
-    // at no cell.
+    // The aim is within reach of the camera (the debug lift can put everything
+    // out of reach). A stone or shroom the ray meets first takes the focus,
+    // and the ray then aims at no cell: only bare ground can be dug.
     const ray = scene.viewThrough(view, shovel_at);
-    const reach = stream.blockers.raycast(ray.eye, ray.dir, game.player.reach) orelse game.player.reach;
-    const cell = stream.terrain.faceAlong(ray.eye, ray.dir, reach);
+    const prop = stream.propAlong(ray.eye, ray.dir, game.player.reach);
+    game.focus.set(world, prop);
+    const cell = if (prop == null) stream.terrain.faceAlong(ray.eye, ray.dir, game.player.reach) else null;
     verdict = if (cell) |c| stream.canDig(c) else .no_cell;
     // Between steps, never during one: systems read the terrain. The dig
     // goes first, so `update`'s refresh covers the chunks it rebuilds.
@@ -143,6 +150,7 @@ fn frame() callconv(.c) void {
     };
     const at = ecs.get(world, player, game.player.Position).?.at;
     stream.update(at.x, at.z, TerrainStream.loads_per_frame, TerrainStream.prop_loads_per_frame);
+    outline.update(world, TerrainStream.style);
 
     rl.beginDrawing();
     defer rl.endDrawing();
@@ -152,7 +160,7 @@ fn frame() callconv(.c) void {
         .can_dig => |d| core.dig.face(&stream.terrain, cell.?, d.toward),
         else => null,
     };
-    const draws = scene.draw(view, sky, stream.loaded.items(.piece), stream.material, stream.loaded.items(.stones), &.{ stream.loaded.items(.shrooms), stream.loaded.items(.infants) }, stream.prop_material, world, clock.alpha(), dig_face);
+    const draws = scene.draw(view, sky, stream.loaded.items(.piece), stream.material, stream.loaded.items(.stones), &.{ stream.loaded.items(.shrooms), stream.loaded.items(.infants) }, stream.prop_material, outline, world, clock.alpha(), dig_face);
 
     // CPU work = ECS steps + chunk loads + issuing draw calls, up to here.
     // Flush raylib's last draw batch first so it counts. GPU time isn't
@@ -164,7 +172,7 @@ fn frame() callconv(.c) void {
     stats.add(rl.getFrameTime(), @floatCast(rl.getTime() - work_start));
     hud.drawStats(stats, stream.loaded.len, draws, auto_walk, lift);
     hud.drawHint(aim.free);
-    shovel.draw(shovel_at, verdict);
+    shovel.draw(shovel_at, game.focus.get(world) != null, verdict);
 }
 
 /// Whether `digPressed` would dig now. The web page (web/shell.html)
@@ -191,6 +199,7 @@ fn digPressed() bool {
 /// @returns {[2]f32} where the shovel's blade tip goes, px.
 fn readInput(intent: *game.player.Intent) [2]f32 {
     if (rl.isKeyPressed(.r)) auto_walk = !auto_walk;
+    if (rl.isKeyPressed(key_outline)) outline.look = outline.look.next();
 
     // Finger 0 by its id (a lifted first finger hands index 0 to the next);
     // natively there are no touches. Else a free mouse, while its left
