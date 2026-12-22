@@ -1,7 +1,7 @@
-//! Test fixture: chunk 0,0 of the world in `world.zig`, as apicult-ffi
+//! Test fixture: chunk 0,0 of the world in `world.zig`, as gen-ffi
 //! writes it, embedded via an anonymous import that build.zig adds to
-//! `core`. Tests only. apicult-ffi's `fixture_is_current` test fails when it
-//! goes stale; `UPDATE_FIXTURE=1 cargo test` (in `apicult-ffi/`) remakes it.
+//! `core`. Tests only. gen-ffi's `fixture_is_current` test fails when it
+//! goes stale; `UPDATE_FIXTURE=1 cargo test` (in `gen-ffi/`) remakes it.
 //! Also the stand-ins for `Edits` that placement tests build chunks with.
 const Hex = @import("Hex.zig");
 
@@ -12,7 +12,7 @@ pub const cells_round_bytes = @embedFile("cells_round_0_0");
 pub const tree_bytes = @embedFile("trees");
 pub const chunk_coord: Hex = .zero;
 /// apicult's cases for its seam draw rule (`ENTANGLED_SEAM_DRAWN_TABLE`),
-/// copied by apicult-ffi's `drawn_table_is_current`.
+/// copied by gen-ffi's `drawn_table_is_current`.
 pub const seam_drawn_table = @embedFile("entangled_seam_drawn");
 
 /// No cell edited.

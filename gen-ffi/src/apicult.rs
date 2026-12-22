@@ -16,8 +16,6 @@
 //! `hash` is FNV-1a 64 over every byte after the header: the format is read
 //! in place, so it guards against a truncated or garbled buffer.
 
-pub mod flora;
-
 use apicult_desigual::{
     ChunkError, EntangledSeam, HGridLayout, HGridSettings, HexCell, NoiseParams, NoiseType,
     Override, Relief, entangled_seam_keys,
@@ -228,7 +226,7 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 }
 
 /// Builds chunk `(q, r)` with the caller's stored edits and returns its HXCK
-/// bytes; free them with `ac_free`.
+/// bytes; free them with `gen_free`.
 ///
 /// @param chunk_radius {u32} — rings of cells per chunk.
 /// @param hex_size {f32} — full cell size (centre to corner), in metres.
@@ -338,7 +336,7 @@ fn cell_bytes(c: &HexCell) -> [u8; CELL_LEN] {
     std::array::from_fn(|i| words[i / 4][i % 4])
 }
 
-/// `cells_round` for chunk `(q, r)`; free the bytes with `ac_free`. The
+/// `cells_round` for chunk `(q, r)`; free the bytes with `gen_free`. The
 /// settings are `ac_chunk`'s.
 ///
 /// @param out_len {*mut usize} — receives the byte count (0 on failure).
@@ -374,38 +372,13 @@ pub unsafe extern "C" fn ac_cells_round(
         relief_octaves,
     };
     let bytes = cells_round(world, Hex::new(q, r)).unwrap_or_default();
-    unsafe { hand_over(bytes, out_len) }
-}
-
-/// Hands `bytes` to the C side, which gives them back with `ac_free`.
-///
-/// @returns {*mut u8} the bytes, or null if there are none.
-///
-/// # Safety
-/// `out_len` must be valid for a write.
-unsafe fn hand_over(bytes: Vec<u8>, out_len: *mut usize) -> *mut u8 {
-    unsafe { *out_len = bytes.len() };
-    match bytes.is_empty() {
-        true => std::ptr::null_mut(),
-        false => Box::into_raw(bytes.into_boxed_slice()).cast(),
-    }
-}
-
-/// Frees bytes from `ac_chunk`, `ac_cells_round` or `fl_trees`.
-///
-/// @param ptr {*mut u8} — what the call returned.
-/// @param len {usize} — the byte count it wrote to `out_len`.
-///
-/// # Safety
-/// `ptr` and `len` must come from one such call, freed once.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ac_free(ptr: *mut u8, len: usize) {
-    drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)) });
+    unsafe { crate::hand_over(bytes, out_len) }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gen_free;
 
     /// The Zig tests' fixture (`src/core/test_data.zig`): chunk 0,0 of `WORLD`.
     const FIXTURE: &str = concat!(
@@ -542,7 +515,7 @@ mod tests {
         let (ptr, len, err) = call(coord, &edit, 1);
         assert!(!ptr.is_null() && err == 0);
         let bytes = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
-        unsafe { ac_free(ptr, len) };
+        unsafe { gen_free(ptr, len) };
         assert_eq!(bytes, chunk_bytes(WORLD, coord, &[edit]).unwrap());
 
         let bad = AcEdit { channel: 9, ..edit };
@@ -551,7 +524,7 @@ mod tests {
 
         let (ptr, len, err) = call(Hex::ZERO, std::ptr::null(), 0);
         assert!(!ptr.is_null() && err == 0);
-        unsafe { ac_free(ptr, len) };
+        unsafe { gen_free(ptr, len) };
     }
 
     #[test]
@@ -573,22 +546,9 @@ mod tests {
     /// The Zig tests' copy of `ac_cells_round` for chunk 0,0 of `WORLD`.
     #[test]
     fn cells_fixture_is_current() {
-        fixture_holds(
+        crate::tests::fixture_holds(
             "cells_round_0_0.bin",
             &cells_round(WORLD, Hex::ZERO).unwrap(),
-        );
-    }
-
-    /// Fails unless `src/core/testdata/<name>` holds `bytes`;
-    /// `UPDATE_FIXTURE=1` rewrites it first.
-    pub(crate) fn fixture_holds(name: &str, bytes: &[u8]) {
-        let path = format!("{}/../src/core/testdata/{name}", env!("CARGO_MANIFEST_DIR"));
-        if std::env::var_os("UPDATE_FIXTURE").is_some() {
-            std::fs::write(&path, bytes).unwrap();
-        }
-        assert!(
-            std::fs::read(&path).is_ok_and(|old| old == bytes),
-            "{name} is stale: UPDATE_FIXTURE=1 cargo test"
         );
     }
 

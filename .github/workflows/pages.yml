@@ -28,7 +28,7 @@ jobs:
         with:
           version: 0.17.1
 
-      # apicult-ffi (the Rust chunk generator) is linked into the wasm. Pinned:
+      # gen-ffi (the Rust chunk and tree generators) is linked into the wasm. Pinned:
       # how Rust's emscripten std handles exceptions changes between releases,
       # and build.zig links with -fwasm-exceptions to match.
       - uses: dtolnay/rust-toolchain@1.94.0

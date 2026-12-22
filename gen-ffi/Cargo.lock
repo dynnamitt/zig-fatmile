@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "apicult-ffi"
+name = "gen-ffi"
 version = "0.1.0"
 dependencies = [
  "apicult-desigual",

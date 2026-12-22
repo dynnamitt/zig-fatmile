@@ -1,10 +1,10 @@
 [package]
-name = "apicult-ffi"
+name = "gen-ffi"
 version = "0.1.0"
 edition = "2024"
 publish = false
 
-# C ABI over apicult-desigual's chunk functions (src/lib.rs) and flora-core's
+# C ABI over apicult-desigual's chunk functions (src/apicult.rs) and flora-core's
 # trees (src/flora.rs), linked into zig-fatmile (native and wasm32-emscripten)
 # as one library: two would each bring their own Rust std. Built by build.zig.
 [lib]

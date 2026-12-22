@@ -1,5 +1,5 @@
 //! Loads and frees terrain chunks around the player, as `core.streaming`
-//! plans: generates each with apicult-ffi's `ac_chunk` (Rust, linked into
+//! plans: generates each with gen-ffi's `ac_chunk` (Rust, linked into
 //! both the native and the web build), parses it into `terrain`, uploads its
 //! own mesh, and keeps per chunk one mesh of the seam tris `core.Chunk.SeamKey.drawn`
 //! allows, which fill the gaps towards chunks that aren't loaded. The seam
@@ -74,17 +74,17 @@ const Kind = enum {
 /// How the terrain is coloured and lit; dig bursts take their colour from it too.
 pub const style: core.ChunkMesh.Style = .{};
 
-/// apicult-ffi (`apicult-ffi/src/lib.rs`): HXCK bytes of chunk `q`, `r` with
+/// gen-ffi (`gen-ffi/src/apicult.rs`): HXCK bytes of chunk `q`, `r` with
 /// `n_edits` stored edits of its own cells and entangled ring, freed with
-/// `ac_free`; null (`out_len` 0, `out_err` an `AcError` code) if apicult
+/// `gen_free`; null (`out_len` 0, `out_err` an `AcError` code) if apicult
 /// can't build it.
 extern fn ac_chunk(chunk_radius: u32, hex_size: f32, max_height: f32, plain_height: f32, height_seed: u32, radius_seed: u32, relief_seed: u32, relief_scale: f32, relief_octaves: u32, q: i32, r: i32, edits: ?[*]const core.Edits.Edit, n_edits: usize, out_len: *usize, out_err: *u32) ?[*]u8;
 /// The cells of chunk `q`, `r` and the 6 round it as generated
-/// (`core.CellField`), freed with `ac_free`; null if one can't be built.
+/// (`core.CellField`), freed with `gen_free`; null if one can't be built.
 extern fn ac_cells_round(chunk_radius: u32, hex_size: f32, max_height: f32, plain_height: f32, height_seed: u32, radius_seed: u32, relief_seed: u32, relief_scale: f32, relief_octaves: u32, q: i32, r: i32, out_len: *usize) ?[*]u8;
-/// The game's tree library (`core.TreeLibrary`), freed with `ac_free`.
+/// The game's tree library (`core.TreeLibrary`), freed with `gen_free`.
 extern fn fl_trees(out_len: *usize) ?[*]u8;
-extern fn ac_free(ptr: [*]u8, len: usize) void;
+extern fn gen_free(ptr: [*]u8, len: usize) void;
 
 gpa: std.mem.Allocator,
 /// Holds the prop entities; must outlive the stream.
@@ -124,7 +124,7 @@ pub fn init(gpa: std.mem.Allocator, world: *ecs.world_t) !TerrainStream {
     errdefer material.unload();
     var len: usize = 0;
     const trees = (fl_trees(&len) orelse return error.NoTrees)[0..len];
-    errdefer ac_free(trees.ptr, trees.len);
+    errdefer gen_free(trees.ptr, trees.len);
     const library: core.TreeLibrary = try .parse(gpa, trees);
     errdefer library.deinit();
     return .{
@@ -150,7 +150,7 @@ pub fn deinit(s: *TerrainStream) void {
     s.edit_buf.deinit(s.gpa);
     s.tree_buf.deinit(s.gpa);
     s.library.deinit();
-    ac_free(s.library_bytes.ptr, s.library_bytes.len);
+    gen_free(s.library_bytes.ptr, s.library_bytes.len);
     s.stone_buf.deinit(s.gpa);
     s.shroom_buf.deinit(s.gpa);
     s.material.unload();
@@ -300,7 +300,7 @@ fn placeTrees(s: *TerrainStream, coord: core.Hex) error{OutOfMemory}!void {
         std.log.err("apicult can't build the chunks round {d},{d}: it has no trees", .{ coord.q, coord.r });
         return;
     };
-    defer ac_free(ptr, len);
+    defer gen_free(ptr, len);
     const field = core.CellField.init(coord, ptr[0..len]) catch {
         std.log.err("apicult's cells round chunk {d},{d} are garbled: it has no trees", .{ coord.q, coord.r });
         return;
@@ -411,11 +411,11 @@ fn load(s: *TerrainStream, coord: core.Hex) !void {
     var err: u32 = 0;
     const edits = s.edit_buf.items;
     const ptr = ac_chunk(w.chunk_radius, w.hex_size, w.max_height, w.plain_height, w.height_seed, w.radius_seed, w.relief_seed, w.relief_scale, w.relief_octaves, coord.q, coord.r, edits.ptr, edits.len, &len, &err) orelse {
-        std.log.err("apicult can't build chunk {d},{d}: error {d} (apicult-ffi's AcError)", .{ coord.q, coord.r, err });
+        std.log.err("apicult can't build chunk {d},{d}: error {d} (gen-ffi's AcError)", .{ coord.q, coord.r, err });
         return error.GeneratorFailed;
     };
     const bytes = ptr[0..len];
-    errdefer ac_free(bytes.ptr, bytes.len);
+    errdefer gen_free(bytes.ptr, bytes.len);
     const chunk = try core.Chunk.parse(bytes);
     if (!chunk.coord.eql(coord)) return error.WrongChunk;
 
@@ -523,7 +523,7 @@ fn unload(s: *TerrainStream, i: usize) void {
     if (l.piece.seams) |m| rl.unloadMesh(m);
     if (l.props) |p| game.chunk.despawn(s.world, p);
     inline for (.{ l.trees, l.stones, l.shrooms, l.infants }) |p| p.unload();
-    ac_free(l.bytes.ptr, l.bytes.len);
+    gen_free(l.bytes.ptr, l.bytes.len);
     s.loaded.swapRemove(i);
     s.stale = true;
 }

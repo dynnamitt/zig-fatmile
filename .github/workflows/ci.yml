@@ -14,7 +14,7 @@ jobs:
         with:
           version: 0.17.1
 
-      # apicult-ffi (the Rust chunk generator) is linked into the app.
+      # gen-ffi (the Rust chunk and tree generators) is linked into the app.
       - uses: dtolnay/rust-toolchain@1.94.0
         with:
           components: rustfmt
@@ -29,10 +29,10 @@ jobs:
       - name: Format check
         run: |
           zig fmt --check build.zig build.zig.zon src
-          cargo fmt --check --manifest-path apicult-ffi/Cargo.toml
+          cargo fmt --check --manifest-path gen-ffi/Cargo.toml
 
-      - name: apicult-ffi tests
-        run: cargo test --locked --manifest-path apicult-ffi/Cargo.toml
+      - name: gen-ffi tests
+        run: cargo test --locked --manifest-path gen-ffi/Cargo.toml
 
       - name: Unit tests (headless)
         run: zig build test --summary all
@@ -49,7 +49,7 @@ jobs:
         with:
           version: 0.17.1
 
-      # apicult-ffi (the Rust chunk generator) is linked into the wasm. Pinned:
+      # gen-ffi (the Rust chunk and tree generators) is linked into the wasm. Pinned:
       # how Rust's emscripten std handles exceptions changes between releases,
       # and build.zig links with -fwasm-exceptions to match.
       - uses: dtolnay/rust-toolchain@1.94.0

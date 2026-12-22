@@ -159,7 +159,7 @@ pub fn library_bytes() -> Vec<u8> {
     .concat()
 }
 
-/// `library_bytes` for the game; free them with `ac_free`.
+/// `library_bytes` for the game; free them with `gen_free`.
 ///
 /// @param out_len {*mut usize} — receives the byte count.
 /// @returns {*mut u8} the bytes, never null.

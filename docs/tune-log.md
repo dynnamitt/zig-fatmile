@@ -43,7 +43,7 @@ shrooms up to 3 (far, near and infants). Near meshes overlap the far ones in ver
 sent: within 20 m both meshes run their vertex shader, and `showRange` clips one of each
 pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 after.
 
-## Trees (`core.tree_mesh`, `core.trees`, `apicult-ffi/src/flora.rs`)
+## Trees (`core.tree_mesh`, `core.trees`, `gen-ffi/src/flora.rs`)
 
 | knob | where | value | cost |
 |---|---|---|---|

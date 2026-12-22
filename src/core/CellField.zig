@@ -1,5 +1,5 @@
 //! The cells of a chunk and of the 6 round it as generated, before any dig
-//! (apicult-ffi's `ac_cells_round`), whether those chunks are loaded or not:
+//! (gen-ffi's `ac_cells_round`), whether those chunks are loaded or not:
 //! what `trees` places by, so neighbouring chunks agree on every tree.
 const std = @import("std");
 const Chunk = @import("Chunk.zig");

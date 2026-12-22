@@ -1,6 +1,6 @@
 //! One terrain chunk's bytes, read in place: the slices point into them,
-//! nothing is copied. apicult-ffi's `ac_chunk` writes the format
-//! (`apicult-ffi/src/lib.rs`), each part a straight copy of one of apicult's
+//! nothing is copied. gen-ffi's `ac_chunk` writes the format
+//! (`gen-ffi/src/apicult.rs`), each part a straight copy of one of apicult's
 //! chunk functions; keep the two in sync.
 //!
 //! | part | layout (little-endian) |
@@ -125,7 +125,7 @@ comptime {
 }
 
 coord: Hex,
-// align(1): the bytes come from apicult-ffi's `Box<[u8]>` or @embedFile, with
+// align(1): the bytes come from gen-ffi's `Box<[u8]>` or @embedFile, with
 // no alignment promise. Every target we build for reads unaligned f32s.
 cells: []align(1) const Cell,
 tris: []align(1) const Tri,

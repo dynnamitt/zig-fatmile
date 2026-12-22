@@ -17,7 +17,7 @@ const Hex = @import("Hex.zig");
 const world = @import("world.zig");
 const Edits = @This();
 
-/// One edit as apicult-ffi's `ac_chunk` takes it (its `AcEdit`).
+/// One edit as gen-ffi's `ac_chunk` takes it (its `AcEdit`).
 pub const Edit = extern struct {
     q: i32,
     r: i32,
@@ -30,7 +30,7 @@ pub const Edit = extern struct {
         return .{ .q = e.q, .r = e.r };
     }
 };
-/// `Edit.channel` values, as apicult-ffi's `AC_HEIGHT` / `AC_SIZE`.
+/// `Edit.channel` values, as gen-ffi's `AC_HEIGHT` / `AC_SIZE`.
 pub const height: u32 = 0;
 pub const size: u32 = 1;
 

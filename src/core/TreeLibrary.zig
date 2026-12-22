@@ -1,5 +1,5 @@
 //! The trees the world is planted with: a few shapes per species, grown by
-//! flora-core once at startup (`fl_trees`, `apicult-ffi/src/flora.rs`, which
+//! flora-core once at startup (`fl_trees`, `gen-ffi/src/flora.rs`, which
 //! documents the format) and read in place. A shape is in trunk radii, its
 //! trunk's foot at the origin.
 //!
