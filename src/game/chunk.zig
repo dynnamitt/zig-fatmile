@@ -68,7 +68,7 @@ pub fn collect(world: *ecs.world_t, parent: ecs.entity_t, comptime T: type, gpa:
 /// A prop a ray meets, and how far along it, in metres.
 pub const Hit = struct { entity: ecs.entity_t, distance: f32 };
 
-/// The `T` under `parent` that a ray meets first (`core.pick.along`).
+/// The `T` under `parent` that a ray meets first (`T.hitAlong`).
 /// @param origin {core.Vec3} where the ray starts.
 /// @param dir {core.Vec3} its direction, unit length.
 /// @param max_dist {f32} how far to look, m.
@@ -80,7 +80,7 @@ pub fn nearestAlong(world: *ecs.world_t, parent: ecs.entity_t, comptime T: type,
     var it = ecs.query_iter(world, q);
     while (ecs.query_next(&it)) {
         for (it.entities(), ecs.field(&it, T, 0).?) |e, x| {
-            const d = core.pick.along(x, origin, dir) orelse continue;
+            const d = x.hitAlong(origin, dir) orelse continue;
             if (d <= max_dist and (first == null or d < first.?.distance)) first = .{ .entity = e, .distance = d };
         }
     }

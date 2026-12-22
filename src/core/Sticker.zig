@@ -4,10 +4,12 @@
 //! convex outline, and that is pushed out by one width all the way round.
 //! `render/outline.zig` fills the outlines and draws the prop over them.
 const std = @import("std");
+const ChunkMesh = @import("ChunkMesh.zig");
 const PropMesh = @import("PropMesh.zig");
 const Shroom = @import("Shroom.zig");
 const Stone = @import("Stone.zig");
 const Vec3 = @import("vec.zig").Vec3;
+const props = @import("props.zig");
 const shroom_mesh = @import("shroom_mesh.zig");
 const Sticker = @This();
 
@@ -53,18 +55,25 @@ pub const View = struct {
 /// distance along the view.
 const Seen = struct { x: f32, y: f32, depth: f32 };
 
-/// The mesh whose silhouette it borders; the caller owns it.
+/// The prop's near mesh (`props.nearMesh`), whose silhouette it borders.
 mesh: PropMesh,
 /// Its tris before this one are a piece, and the rest another, if any.
 split: usize,
 
-/// The sticker of `mesh`, which is `prop`'s near mesh (`props.nearMesh`).
-pub fn of(prop: anytype, mesh: PropMesh) Sticker {
+/// The sticker of `prop`, a `Stone` or a `Shroom`.
+/// @param style {ChunkMesh.Style} how its mesh is lit.
+/// @returns {Sticker} free with `deinit`.
+pub fn of(gpa: std.mem.Allocator, prop: anytype, style: ChunkMesh.Style) error{OutOfMemory}!Sticker {
+    const mesh = try props.nearMesh(gpa, prop, style);
     return .{ .mesh = mesh, .split = switch (@TypeOf(prop)) {
         Stone => mesh.vertexCount() / 3,
-        Shroom => shroom_mesh.stemTris(if (prop.age == .infant) .far else .near),
+        Shroom => shroom_mesh.stemTris(shroom_mesh.Which.closeUp(prop).lod()),
         else => @compileError("not a prop"),
     } };
+}
+
+pub fn deinit(s: Sticker, gpa: std.mem.Allocator) void {
+    s.mesh.deinit(gpa);
 }
 
 /// The border of piece `i` (0 or 1), filled: a convex polygon that holds
@@ -165,7 +174,6 @@ fn outwards(a: Seen, b: Seen) f32 {
 }
 
 const testing = std.testing;
-const props = @import("props.zig");
 
 const test_width = 0.01;
 
@@ -188,9 +196,9 @@ fn expectInside(corners: []const Vec3, v: View, p: Vec3) !f32 {
 /// Every vertex of each piece lies the border's width or more inside it, and
 /// each piece's border is no wider than that at the nearest.
 fn expectBorders(prop: anytype, v: View) !void {
-    const mesh = try props.nearMesh(testing.allocator, prop, .{});
-    defer mesh.deinit(testing.allocator);
-    const s: Sticker = .of(prop, mesh);
+    const s: Sticker = try .of(testing.allocator, prop, .{});
+    defer s.deinit(testing.allocator);
+    const mesh = s.mesh;
     var buf: [max_corners]Vec3 = undefined;
     for ([_]u1{ 0, 1 }, [_]usize{ 0, s.split }, [_]usize{ s.split, mesh.vertexCount() / 3 }) |i, from, to| {
         const corners = s.border(i, v, test_width, &buf);
@@ -217,9 +225,8 @@ test "the border holds the silhouette and its width all round: a stone, a shroom
 
 test "under a cap that reaches behind the eye the border stays in front; wholly behind there is none" {
     const s = Shroom.forTest(.ancient, 0, 0, 1, 4, 3, 4.5);
-    const mesh = try props.nearMesh(testing.allocator, s, .{});
-    defer mesh.deinit(testing.allocator);
-    const sticker: Sticker = .of(s, mesh);
+    const sticker: Sticker = try .of(testing.allocator, s, .{});
+    defer sticker.deinit(testing.allocator);
     var buf: [max_corners]Vec3 = undefined;
     const eye: Vec3 = .{ .x = 0, .y = 1.7, .z = 3 };
     const v: View = .along(eye, .{ .x = 0, .y = 0, .z = -1 }, 0.1);

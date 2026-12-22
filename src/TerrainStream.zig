@@ -371,14 +371,23 @@ fn load(s: *TerrainStream, coord: core.Hex) !void {
     s.stale = true;
 }
 
-/// The stone or shroom (any age) a ray meets first, before the ground.
+/// What an aim ray meets first within its reach.
+pub const Target = union(enum) {
+    /// No prop, and no ground or only a gap or junction.
+    nothing,
+    /// A stone or shroom, of any age.
+    prop: ecs.entity_t,
+    /// The flat top of this cell.
+    cell: core.Hex,
+};
+
+/// What a ray meets first: a prop hides the ground behind it.
 /// @param origin {core.Vec3} where the ray starts.
 /// @param dir {core.Vec3} its direction, unit length.
 /// @param max_dist {f32} how far to look, m.
-/// @returns {?ecs.entity_t} its entity, or null if it meets none within
-///   `max_dist`.
-pub fn propAlong(s: *const TerrainStream, origin: core.Vec3, dir: core.Vec3, max_dist: f32) ?ecs.entity_t {
-    var within = if (s.terrain.raycast(origin, dir, max_dist)) |p| p.sub(origin).length() else max_dist;
+pub fn targetAlong(s: *const TerrainStream, origin: core.Vec3, dir: core.Vec3, max_dist: f32) Target {
+    const ground = s.terrain.raycast(origin, dir, max_dist);
+    var within = if (ground) |p| p.sub(origin).length() else max_dist;
     var first: ?ecs.entity_t = null;
     for (s.loaded.items(.props), s.loaded.items(.stones), s.loaded.items(.shrooms), s.loaded.items(.infants)) |props, stones, shrooms, infants| {
         const parent = props orelse continue;
@@ -392,7 +401,9 @@ pub fn propAlong(s: *const TerrainStream, origin: core.Vec3, dir: core.Vec3, max
             }
         }
     }
-    return first;
+    if (first) |e| return .{ .prop = e };
+    const at = ground orelse return .nothing;
+    return if (s.terrain.faceAt(at.x, at.z)) |c| .{ .cell = c } else .nothing;
 }
 
 /// What a dig of `cell` would do (`core.dig.verdictAt`, over `blockers`).

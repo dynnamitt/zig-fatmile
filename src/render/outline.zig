@@ -21,9 +21,9 @@ comptime {
     std.debug.assert(game.player.reach < core.sky.fog_start);
 }
 
-/// Nearer than this, in metres along the view, the sticker is cut: just past
-/// `scene.zig`'s near plane.
-const sticker_near: f32 = 0.11;
+/// The sticker is cut this many times the near plane's distance from the
+/// eye, so the GPU doesn't clip its corners.
+const near_margin: f32 = 1.1;
 /// The outline's width, as a fraction of the distance to it, in the view's
 /// direction: about 3 px in a window 900 px high.
 const width: f32 = 0.005;
@@ -73,9 +73,8 @@ pub const Outline = struct {
     material: rl.Material,
     /// Change it freely: `update` remakes the shape.
     look: Look = .sticker,
-    /// The prop the shape was made for.
-    entity: ?ecs.entity_t = null,
-    shape: ?Shape = null,
+    /// The shape and the prop it was made for.
+    made: ?struct { entity: ecs.entity_t, shape: Shape } = null,
 
     /// Call after the window opens; free with `unload`.
     pub fn load(gpa: std.mem.Allocator) !Outline {
@@ -95,15 +94,14 @@ pub const Outline = struct {
 
     /// Frees the shape.
     fn clear(o: *Outline) void {
-        if (o.shape) |shape| switch (shape) {
-            .hull => |m| rl.unloadMesh(m),
+        if (o.made) |m| switch (m.shape) {
+            .hull => |mesh| rl.unloadMesh(mesh),
             .sticker => |s| {
                 s.piece.unload();
-                s.sticker.mesh.deinit(o.gpa);
+                s.sticker.deinit(o.gpa);
             },
         };
-        o.shape = null;
-        o.entity = null;
+        o.made = null;
     }
 
     /// Makes the shape of the prop in focus in `world`, if that or the look
@@ -112,17 +110,16 @@ pub const Outline = struct {
     /// @param style {core.ChunkMesh.Style} how the prop itself is lit.
     pub fn update(o: *Outline, world: *ecs.world_t, style: core.ChunkMesh.Style) void {
         const now = game.focus.get(world);
-        const same_look = if (o.shape) |shape| shape == o.look else true;
-        if (now == o.entity and same_look) return;
+        if (o.made) |m| if (now == m.entity and m.shape == o.look) return;
         o.clear();
         const e = now orelse return;
-        o.shape = (if (ecs.get(world, e, core.Stone)) |s|
+        const shape = (if (ecs.get(world, e, core.Stone)) |s|
             o.shapeOf(s.*, style)
         else if (ecs.get(world, e, core.Shroom)) |s|
             o.shapeOf(s.*, style)
         else
             return) catch return;
-        o.entity = e;
+        o.made = .{ .entity = e, .shape = shape };
     }
 
     fn shapeOf(o: *const Outline, prop: anytype, style: core.ChunkMesh.Style) error{OutOfMemory}!Shape {
@@ -133,10 +130,10 @@ pub const Outline = struct {
                 return .{ .hull = upload(hull) };
             },
             .sticker => {
-                const mesh = try core.props.nearMesh(o.gpa, prop, style);
+                const sticker: core.Sticker = try .of(o.gpa, prop, style);
                 return .{ .sticker = .{
-                    .sticker = .of(prop, mesh),
-                    .piece = .{ .bounds = mesh.bounds(), .near = props.upload(mesh) },
+                    .sticker = sticker,
+                    .piece = .{ .bounds = sticker.mesh.bounds(), .near = props.upload(sticker.mesh) },
                 } };
             },
         }
@@ -147,9 +144,10 @@ pub const Outline = struct {
     /// @param view {game.player.View} the camera's.
     /// @param frustum {core.Frustum} the same, for the prop's second draw.
     /// @param m {props.Material} the props'.
+    /// @param near {f32} the near plane's distance, m.
     /// @returns {usize} how many meshes were drawn.
-    pub fn draw(o: Outline, view: game.player.View, frustum: core.Frustum, m: props.Material) usize {
-        switch (o.shape orelse return 0) {
+    pub fn draw(o: Outline, view: game.player.View, frustum: core.Frustum, m: props.Material, near: f32) usize {
+        switch ((o.made orelse return 0).shape) {
             .hull => |mesh| {
                 rl.gl.rlSetCullFace(@backingInt(rl.gl.rlCullMode.rl_cull_face_front));
                 defer rl.gl.rlSetCullFace(@backingInt(rl.gl.rlCullMode.rl_cull_face_back));
@@ -157,7 +155,7 @@ pub const Outline = struct {
                 return 1;
             },
             .sticker => |s| {
-                drawBorder(s.sticker, view);
+                drawBorder(s.sticker, .along(view.eye, view.dir, near * near_margin));
                 // The same vertices through the same shader land at the same
                 // depth, so the prop covers all of the border inside its
                 // silhouette, and nothing that stands in front of it.
@@ -170,7 +168,7 @@ pub const Outline = struct {
 
 /// Fills the sticker's borders, hidden by what stands in front but leaving
 /// no depth, so the prop can be drawn over them.
-fn drawBorder(sticker: core.Sticker, view: game.player.View) void {
+fn drawBorder(sticker: core.Sticker, v: core.Sticker.View) void {
     // rlgl batches: flush what came before with its depth writes on, and
     // these with them off.
     rl.gl.rlDrawRenderBatchActive();
@@ -179,7 +177,6 @@ fn drawBorder(sticker: core.Sticker, view: game.player.View) void {
         rl.gl.rlDrawRenderBatchActive();
         rl.gl.rlEnableDepthMask();
     }
-    const v: core.Sticker.View = .along(view.eye, view.dir, sticker_near);
     const c = rl.getColor(core.palette.focus_outline);
     rl.gl.rlBegin(rl.gl.rl_triangles);
     defer rl.gl.rlEnd();

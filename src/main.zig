@@ -131,9 +131,9 @@ fn frame() callconv(.c) void {
     // out of reach). A stone or shroom the ray meets first takes the focus,
     // and the ray then aims at no cell: only bare ground can be dug.
     const ray = scene.viewThrough(view, shovel_at);
-    const prop = stream.propAlong(ray.eye, ray.dir, game.player.reach);
-    game.focus.set(world, prop);
-    const cell = if (prop == null) stream.terrain.faceAlong(ray.eye, ray.dir, game.player.reach) else null;
+    const target = stream.targetAlong(ray.eye, ray.dir, game.player.reach);
+    game.focus.set(world, if (target == .prop) target.prop else null);
+    const cell = if (target == .cell) target.cell else null;
     verdict = if (cell) |c| stream.canDig(c) else .no_cell;
     // Between steps, never during one: systems read the terrain. The dig
     // goes first, so `update`'s refresh covers the chunks it rebuilds.
@@ -172,7 +172,7 @@ fn frame() callconv(.c) void {
     stats.add(rl.getFrameTime(), @floatCast(rl.getTime() - work_start));
     hud.drawStats(stats, stream.loaded.len, draws, auto_walk, lift);
     hud.drawHint(aim.free);
-    shovel.draw(shovel_at, game.focus.get(world) != null, verdict);
+    shovel.draw(shovel_at, target == .prop, verdict);
 }
 
 /// Whether `digPressed` would dig now. The web page (web/shell.html)

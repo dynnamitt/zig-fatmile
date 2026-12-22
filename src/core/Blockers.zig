@@ -34,7 +34,7 @@ pub const Blocker = struct {
     /// The stem and the cap of `s`. Circles, not hexagons: an exact
     /// hexagon would snag the walker on corners. The stem's circle is its
     /// reach, the cap's its apothem.
-    /// @param s {Shroom} a youth or older shroom.
+    /// @param s {Shroom} any age; only youth and older block the walker (`set`).
     /// @returns {[2]Blocker} its stem, then its cap.
     pub fn ofShroom(s: Shroom) [2]Blocker {
         const under = s.undersideY();

@@ -89,7 +89,6 @@ pub fn draw(s: *Shovel, at: rl.Vector2, on_prop: bool, verdict: core.dig.Verdict
         s.state = verdict;
         s.since = now;
     }
-    if (s.state == .no_cell) return drawHex(at, idle_px, 1, rl.fade(rl.getColor(core.palette.crosshair_idle), if (on_prop) focus_alpha else 1));
     const t: f32 = @floatCast(now - s.since);
     const base: f32 = @floatFromInt(pixels.scale());
     const scale = if (s.state == .can_dig) base * ready_scale else base;
@@ -102,7 +101,7 @@ pub fn draw(s: *Shovel, at: rl.Vector2, on_prop: bool, verdict: core.dig.Verdict
             angle = ready_tilt_deg;
         },
         .floor, .shroom => angle = wiggle_deg * @sin(std.math.tau * wiggle_hz * t),
-        .no_cell => unreachable, // returned above
+        .no_cell => return drawHex(at, idle_px, 1, rl.fade(rl.getColor(core.palette.crosshair_idle), if (on_prop) focus_alpha else 1)),
     }
     const w: f32 = @floatFromInt(s.texture.width);
     const h: f32 = @floatFromInt(s.texture.height);

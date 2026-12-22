@@ -31,7 +31,6 @@ pub const Shroom = @import("Shroom.zig");
 pub const shrooms = @import("shrooms.zig");
 pub const props = @import("props.zig");
 pub const ground = @import("ground.zig");
-pub const pick = @import("pick.zig");
 pub const Hull = @import("Hull.zig");
 pub const Sticker = @import("Sticker.zig");
 pub const Blockers = @import("Blockers.zig");

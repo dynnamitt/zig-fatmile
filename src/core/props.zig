@@ -35,7 +35,7 @@ pub fn forChunk(chunk: Chunk, edits: anytype, gpa: std.mem.Allocator, stone_out:
 pub fn nearMesh(gpa: std.mem.Allocator, prop: anytype, style: ChunkMesh.Style) error{OutOfMemory}!PropMesh {
     return switch (@TypeOf(prop)) {
         Stone => stone_mesh.build(gpa, &.{prop}, .near, style),
-        Shroom => shroom_mesh.build(gpa, &.{prop}, if (prop.age == .infant) .infants else .near, style),
+        Shroom => shroom_mesh.build(gpa, &.{prop}, .closeUp(prop), style),
         else => @compileError("not a prop"),
     };
 }
