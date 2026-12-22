@@ -99,7 +99,7 @@ pub fn unload(s: Sky) void {
 }
 
 /// Fills every pixel nothing else covered with sky. Call inside
-/// `beginMode3D`, after everything else.
+/// `beginMode3D`, after everything else but the outline (`outline.zig`).
 /// @param view_proj {rl.Matrix} the camera's, from `glsl.viewProj`.
 pub fn draw(s: Sky, view_proj: rl.Matrix) void {
     rl.setShaderValueMatrix(s.shader, s.inv_view_proj, view_proj.invert());

@@ -88,11 +88,30 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | feature | knob | where | value | cost |
 |---|---|---|---|---|
 | dig burst chips | chips a burst | `DigBurst.n_chips` | 288 × 4 tris | immediate mode, rebuilt every frame while alive |
+| focus outline | sticker tris (O key) | `core.Sticker` (`max_turn` 30°) + `props.nearMesh` | border: the silhouette's corners + up to 10 a piece (a shroom has 2); redraw: stone 28, shroom 96, infant 48 | immediate mode, rebuilt every frame; one more draw for the redraw |
+| focus outline | hull tris | `core.Hull` (`stone_mesh.tris(.near)` + `floor_tris`; `shroom_mesh.tris`) | stone 32, shroom 96, infant 48 | one draw while a prop is in focus |
+| focus outline | width | `render/outline.zig`: `width` | 0.005 of the distance | fragments only |
 | dig burst chips | lifetime | `DigBurst.lifetime` | 1.1 s | how long the cost lasts |
 | sky | — | `render/Sky.zig` | 2 tris | fragment cost: every uncovered pixel |
 | trees | — | not built yet (#1) | — | todo |
 
 ## Log
+
+### 2026-12-22: a second look for the focus outline, the sticker border
+
+- O switches the outline of the prop in focus between the inverted hull (as below)
+  and a flat border round its silhouette (`core.Sticker`, the default): one filled convex polygon
+  for a stone, two for a shroom, about 15 to 25 tris each, then the prop drawn once more
+  over them (28, 48 or 96 tris). 2 draw calls while a prop is in focus, none otherwise. The
+  polygon is worked out on the CPU every frame. Tri counts of the polygons are estimated.
+
+### 2026-12-22: outline round the prop in focus
+
+- The stone or shroom the aim ray meets first, within reach, is drawn once more as an
+  inverted hull (`core.Hull`): 32 tris for a stone (28 near + a floor of 4), 96 for a youth
+  or older shroom, 48 for an infant. At most one prop, so at most 96 tris and 1 draw call a
+  frame, none with nothing in focus. Counted by the unit tests. The mesh is uploaded when
+  the focus moves, not every frame. Nothing changes on the fixture chunk's own counts.
 
 ### 2026-12-21: one slow dig arrow, on the face
 

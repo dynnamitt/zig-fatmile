@@ -1,16 +1,19 @@
 //! The crosshair: a pixel-art shovel (`shovel.png`, made from
 //! `artwork/showel.svg` by `artwork/shovel-pointer.sh`), blade down-left with
 //! its tip where the dig aims: the screen centre, or the mouse
-//! (`core.Aim`).
+//! (`core.Aim`). With no cell to dig there it is a white hexagon instead.
 const std = @import("std");
 const rl = @import("raylib");
 const core = @import("core");
 const pixels = @import("pixels.zig");
 const Shovel = @This();
 
-/// Alpha of the shovel while no cell is in reach under it (placeholder for
-/// a sprite of its own).
-const idle_alpha = 0.4;
+/// With no cell in reach under it the crosshair is a regular hexagon of the
+/// ready ring's kind, this many sprite pixels across (corner to corner).
+const idle_px = 16;
+/// Alpha of the idle hexagon over a prop in focus, so the prop
+/// shows through.
+const focus_alpha = 0.5;
 // While a cell in reach can't be dug the shovel wiggles: it rocks round the
 // blade tip, wiggle_deg either way, wiggle_hz times a second.
 const wiggle_deg = 12;
@@ -72,13 +75,15 @@ pub fn unload(s: Shovel) void {
 
 /// Draws the shovel with its blade tip at `at`: when the cell there can be
 /// dug, bigger, more upright and bobbing above a flat hex ring at `at`;
-/// when it can't, wiggling round the tip in a red outline; with no cell in reach, still and faded. Call last, over
-/// the HUD.
+/// when it can't, wiggling round the tip in a red outline. With no cell in
+/// reach, a white hexagon round `at` and no shovel. Call last, over the HUD.
 /// @param s {*Shovel} the crosshair; keeps when its state began.
 /// @param at {rl.Vector2} where the dig aims on screen, px.
+/// @param on_prop {bool} whether a prop is in focus: the hexagon turns a bit
+///   transparent. The verdict is then `no_cell`.
 /// @param verdict {core.dig.Verdict} what a dig of the cell under the tip
 ///   would do; `no_cell` when none is in reach.
-pub fn draw(s: *Shovel, at: rl.Vector2, verdict: core.dig.Verdict) void {
+pub fn draw(s: *Shovel, at: rl.Vector2, on_prop: bool, verdict: core.dig.Verdict) void {
     const now = rl.getTime();
     if (std.meta.activeTag(verdict) != s.state) {
         s.state = verdict;
@@ -89,7 +94,6 @@ pub fn draw(s: *Shovel, at: rl.Vector2, verdict: core.dig.Verdict) void {
     const scale = if (s.state == .can_dig) base * ready_scale else base;
     var tip = at;
     var angle: f32 = 0;
-    var tint: rl.Color = .white;
     switch (s.state) {
         // Whole sprite pixels, so the bob keeps the pixels on the grid.
         .can_dig => {
@@ -97,7 +101,7 @@ pub fn draw(s: *Shovel, at: rl.Vector2, verdict: core.dig.Verdict) void {
             angle = ready_tilt_deg;
         },
         .floor, .shroom => angle = wiggle_deg * @sin(std.math.tau * wiggle_hz * t),
-        .no_cell => tint = rl.fade(.white, idle_alpha),
+        .no_cell => return drawHex(at, idle_px, 1, rl.fade(rl.getColor(core.palette.crosshair_idle), if (on_prop) focus_alpha else 1)),
     }
     const w: f32 = @floatFromInt(s.texture.width);
     const h: f32 = @floatFromInt(s.texture.height);
@@ -109,19 +113,24 @@ pub fn draw(s: *Shovel, at: rl.Vector2, verdict: core.dig.Verdict) void {
         const o: rl.Rectangle = .{ .x = dst.x + off * @cos(a), .y = dst.y + off * @sin(a), .width = dst.width, .height = dst.height };
         rl.drawTexturePro(s.silhouette, src, o, s.hotspot.scale(scale), angle, rl.getColor(core.palette.shovel_blocked));
     };
-    rl.drawTexturePro(s.texture, src, dst, s.hotspot.scale(scale), angle, tint);
-    if (s.state == .can_dig) {
-        const color = rl.getColor(core.palette.crosshair);
-        const r = ring_px * base / 2;
-        for (0..6) |i| {
-            const a0 = std.math.tau * @as(f32, @floatFromInt(i)) / 6;
-            const a1 = std.math.tau * @as(f32, @floatFromInt(i + 1)) / 6;
-            rl.drawLineEx(
-                .init(at.x + r * @cos(a0), at.y + r * ring_oval * @sin(a0)),
-                .init(at.x + r * @cos(a1), at.y + r * ring_oval * @sin(a1)),
-                ring_thick * base,
-                color,
-            );
-        }
+    rl.drawTexturePro(s.texture, src, dst, s.hotspot.scale(scale), angle, .white);
+    if (s.state == .can_dig) drawHex(at, ring_px, ring_oval, rl.getColor(core.palette.crosshair));
+}
+
+/// The outline of a hexagon round `at`.
+/// @param px {f32} its size corner to corner, sprite pixels.
+/// @param oval {f32} its height, as a fraction of a regular hexagon's.
+fn drawHex(at: rl.Vector2, px: f32, oval: f32, color: rl.Color) void {
+    const base: f32 = @floatFromInt(pixels.scale());
+    const r = px * base / 2;
+    for (0..6) |i| {
+        const a0 = std.math.tau * @as(f32, @floatFromInt(i)) / 6;
+        const a1 = std.math.tau * @as(f32, @floatFromInt(i + 1)) / 6;
+        rl.drawLineEx(
+            .init(at.x + r * @cos(a0), at.y + r * oval * @sin(a0)),
+            .init(at.x + r * @cos(a1), at.y + r * oval * @sin(a1)),
+            ring_thick * base,
+            color,
+        );
     }
 }

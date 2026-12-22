@@ -34,6 +34,11 @@ pub const Which = enum {
         return (s.age == .infant) == (w == .infants);
     }
 
+    /// The mesh that draws `s` up close.
+    pub fn closeUp(s: Shroom) Which {
+        return if (s.age == .infant) .infants else .near;
+    }
+
     /// The level its shrooms are drawn at.
     pub fn lod(w: Which) PropMesh.Lod {
         return if (w == .near) .near else .far;
@@ -46,9 +51,18 @@ pub const infant_distance: f32 = PropMesh.cull_per_metre * Species.of(.steinsopp
 
 /// Tris per shroom at level `lod`.
 pub fn tris(lod: PropMesh.Lod) usize {
+    const cap: usize = switch (lod) {
+        .near => 6 + 12 + 2 * 12 + 6,
+        .far => 6 + 12 + 6,
+    };
+    return stemTris(lod) + cap;
+}
+
+/// How many of them are its stem's; they come first, and the cap's follow.
+pub fn stemTris(lod: PropMesh.Lod) usize {
     return switch (lod) {
-        .near => 4 * 12 + 6 + 12 + 2 * 12 + 6,
-        .far => 2 * 12 + 6 + 12 + 6,
+        .near => 4 * 12,
+        .far => 2 * 12,
     };
 }
 

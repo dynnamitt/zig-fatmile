@@ -8,6 +8,7 @@ const glsl = @import("glsl.zig");
 const Sky = @import("Sky.zig");
 const chips = @import("chips.zig");
 const props = @import("props.zig");
+const Outline = @import("outline.zig").Outline;
 const ecs = @import("zflecs");
 
 const p = game.player;
@@ -39,14 +40,16 @@ pub fn viewThrough(v: p.View, at: rl.Vector2) p.View {
     return .{ .eye = v.eye, .dir = .{ .x = ray.direction.x, .y = ray.direction.y, .z = ray.direction.z } };
 }
 
-/// Draws the world: the terrain pieces in view, the stones and shrooms on them, the dig
-/// bursts' chips at their age `alpha` of the way into the current step, then
-/// the sky behind them, all through `view`; dig arrows on `dig_face`,
-/// over the terrain and the stones.
+/// Draws the world: the terrain pieces in view, the stones and shrooms on
+/// them, the dig bursts' chips at their age `alpha` of the way into the
+/// current step, then the sky behind them and the `outline` round the prop
+/// in focus, all through `view`; dig arrows on `dig_face`, over the terrain
+/// and the stones.
 /// @returns {usize} how many terrain and prop meshes were drawn.
-pub fn draw(view: p.View, sky: Sky, pieces: []const terrain.Piece, material: terrain.Material, stone_pieces: []const props.Piece, shroom_pieces: []const []const props.Piece, prop_material: props.Material, world: *ecs.world_t, alpha: f32, dig_face: ?core.dig.Face) usize {
+pub fn draw(view: p.View, sky: Sky, pieces: []const terrain.Piece, material: terrain.Material, stone_pieces: []const props.Piece, shroom_pieces: []const []const props.Piece, prop_material: props.Material, outline: Outline, world: *ecs.world_t, alpha: f32, dig_face: ?core.dig.Face) usize {
     const height = @max(0, view.eye.y);
-    rl.gl.rlSetClipPlanes(@max(near, height * near_per_height), far + height); // read by beginMode3D
+    const near_plane = @max(near, height * near_per_height);
+    rl.gl.rlSetClipPlanes(near_plane, far + height); // read by beginMode3D
     rl.beginMode3D(camera(view));
     defer rl.endMode3D();
     const view_proj = glsl.viewProj();
@@ -56,5 +59,7 @@ pub fn draw(view: p.View, sky: Sky, pieces: []const terrain.Piece, material: ter
     for (shroom_pieces) |kind| n += props.draw(kind, frustum, view.eye, prop_material, null);
     chips.draw(world, alpha, view.dir);
     sky.draw(view_proj);
+    // After the sky: the outline may leave no depth, so the sky would cover it.
+    n += outline.draw(view, frustum, prop_material, near_plane);
     return n;
 }

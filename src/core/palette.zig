@@ -35,6 +35,10 @@ pub const stone_top: u32 = 0x6E5C5CFF;
 /// The shovel crosshair's ring: its handle's colour (the palest ground stop), `HANDLE` in
 /// artwork/shovel-pointer.sh.
 pub const crosshair: u32 = ground_stops[3];
+/// The crosshair's hexagon while the shovel has no cell to dig.
+pub const crosshair_idle: u32 = 0xFFFFFFFF;
+/// The outline round the prop in focus.
+pub const focus_outline: u32 = 0x000000FF;
 /// The outline of a shovel that can't dig the cell under it.
 pub const shovel_blocked: u32 = 0xD8322AFF; // signal red
 

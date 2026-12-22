@@ -2,9 +2,9 @@
 //! (infants are walked over, like stones), kept per chunk. The stream sets
 //! a chunk's when its props are placed or a dig clears some, and removes
 //! them when it unloads. `ground.walk` pushes each move out of them
-//! (`pushOut`), and the shovel's aim stops at them (`raycast`). A shroom stands on its chunk's own cells, its cap over
+//! (`pushOut`). A shroom stands on its chunk's own cells, its cap over
 //! them, so a point's chunk and the 6 round it hold every one that can
-//! reach it, or a ray far shorter than a chunk from it.
+//! reach it.
 const std = @import("std");
 const Hex = @import("Hex.zig");
 const Shroom = @import("Shroom.zig");
@@ -34,7 +34,7 @@ pub const Blocker = struct {
     /// The stem and the cap of `s`. Circles, not hexagons: an exact
     /// hexagon would snag the walker on corners. The stem's circle is its
     /// reach, the cap's its apothem.
-    /// @param s {Shroom} a youth or older shroom.
+    /// @param s {Shroom} any age; only youth and older block the walker (`set`).
     /// @returns {[2]Blocker} its stem, then its cap.
     pub fn ofShroom(s: Shroom) [2]Blocker {
         const under = s.undersideY();
@@ -144,21 +144,6 @@ pub fn pushOut(b: *const Blockers, x: f32, z: f32, feet: f32, head: f32) [2]f32 
         if (!pushed) break;
     }
     return p;
-}
-
-/// How far a ray goes before it meets a stem or cap (`Blocker.hitAlong`),
-/// so the shovel can't aim through a shroom.
-/// @param origin {Vec3} where the ray starts.
-/// @param dir {Vec3} its direction, unit length.
-/// @param max_dist {f32} how far to look, m: far shorter than a chunk.
-/// @returns {?f32} the distance to the first hit, or null within `max_dist`.
-pub fn raycast(b: *const Blockers, origin: Vec3, dir: Vec3, max_dist: f32) ?f32 {
-    var first: ?f32 = null;
-    for (b.near(origin.x, origin.z)) |list| for (list) |s| for (Blocker.ofShroom(s)) |bl| {
-        const t = bl.hitAlong(origin, dir) orelse continue;
-        if (t <= @min(first orelse max_dist, max_dist)) first = t;
-    };
-    return first;
 }
 
 /// The shroom lists of the chunk holding world point `x`, `z` and the 6
@@ -273,17 +258,4 @@ test "hitAlong: the side, the underside from below, inside, and misses" {
     try testing.expectEqual(null, cap.hitAlong(.{ .x = -5, .y = 3.5, .z = 3 }, level)); // beside it
     try testing.expectEqual(null, cap.hitAlong(.{ .x = 5, .y = 3.5, .z = 0 }, level)); // behind
     try testing.expectEqual(null, cap.hitAlong(.{ .x = 3, .y = 0, .z = 0 }, up)); // straight up, outside
-}
-
-test "raycast: the nearest stem or cap within reach" {
-    var b = try testBlockers(&.{ Shroom.forTest(.youth, 2, 0, 0.2, 0.4, 0.5, 0.8), Shroom.forTest(.ancient, 5, 0, 1, 4, 3, 4.5) });
-    defer b.deinit();
-    const eye: Vec3 = .{ .x = 0, .y = 1.7, .z = 0 };
-    const down = (Vec3{ .x = 1, .y = -0.6, .z = 0 }).normalize();
-    // Down towards the youth: its cap's top.
-    try testing.expect(b.raycast(eye, down, 7.2).? < 3);
-    // Level over the youth: the ancient's stem.
-    try testing.expectApproxEqAbs(4, b.raycast(eye, .{ .x = 1, .y = 0, .z = 0 }, 7.2).?, 1e-4);
-    try testing.expectEqual(null, b.raycast(eye, .{ .x = 1, .y = 0, .z = 0 }, 3.9));
-    try testing.expectEqual(null, b.raycast(eye, .{ .x = -1, .y = 0, .z = 0 }, 7.2));
 }

@@ -371,6 +371,41 @@ fn load(s: *TerrainStream, coord: core.Hex) !void {
     s.stale = true;
 }
 
+/// What an aim ray meets first within its reach.
+pub const Target = union(enum) {
+    /// No prop, and no ground or only a gap or junction.
+    nothing,
+    /// A stone or shroom, of any age.
+    prop: ecs.entity_t,
+    /// The flat top of this cell.
+    cell: core.Hex,
+};
+
+/// What a ray meets first: a prop hides the ground behind it.
+/// @param origin {core.Vec3} where the ray starts.
+/// @param dir {core.Vec3} its direction, unit length.
+/// @param max_dist {f32} how far to look, m.
+pub fn targetAlong(s: *const TerrainStream, origin: core.Vec3, dir: core.Vec3, max_dist: f32) Target {
+    const ground = s.terrain.raycast(origin, dir, max_dist);
+    var within = if (ground) |p| p.sub(origin).length() else max_dist;
+    var first: ?ecs.entity_t = null;
+    for (s.loaded.items(.props), s.loaded.items(.stones), s.loaded.items(.shrooms), s.loaded.items(.infants)) |props, stones, shrooms, infants| {
+        const parent = props orelse continue;
+        // An overhanging stone or a cap may reach past its chunk: the props' own bounds.
+        const box = stones.bounds.join(shrooms.bounds).join(infants.bounds);
+        if (box.isEmpty() or box.distanceXz(origin.x, origin.z) > within) continue;
+        inline for (.{ core.Stone, core.Shroom }) |T| {
+            if (game.chunk.nearestAlong(s.world, parent, T, origin, dir, within)) |hit| {
+                within = hit.distance;
+                first = hit.entity;
+            }
+        }
+    }
+    if (first) |e| return .{ .prop = e };
+    const at = ground orelse return .nothing;
+    return if (s.terrain.faceAt(at.x, at.z)) |c| .{ .cell = c } else .nothing;
+}
+
 /// What a dig of `cell` would do (`core.dig.verdictAt`, over `blockers`).
 pub fn canDig(s: *const TerrainStream, cell: core.Hex) core.dig.Verdict {
     var buf: [3]core.Hex = undefined;
