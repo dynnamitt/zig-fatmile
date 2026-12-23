@@ -20,12 +20,14 @@ const vs_body =
     \\IN vec3 vertexPosition;
     \\IN vec2 vertexTexCoord;
     \\IN vec4 vertexColor;
+    \\IN vec4 vertexTangent;
     \\uniform mat4 mvp;
     \\uniform vec3 viewPos;
     \\uniform float fogStart;
     \\uniform float fogEnd;
     \\uniform vec2 showRange;
     \\uniform float sizeCull;
+    \\uniform float hasCards;
     \\OUT vec4 color;
     \\OUT float fog;
     \\OUT vec2 local;
@@ -38,7 +40,15 @@ const vs_body =
     \\    color = vertexColor;
     \\    local = vertexPosition.xz - viewPos.xz; // for the dig arrows
     \\    fog = smoothstep(fogStart, fogEnd, length(vertexPosition.xz - viewPos.xz));
-    \\    gl_Position = show ? mvp * vec4(vertexPosition, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+    \\    // A needle's or leaf's corner, to the side of its line as the eye sees
+    \\    // it (core.PropMesh.asides); zero for all else.
+    \\    vec3 p = vertexPosition;
+    \\    float aside = hasCards * length(vertexTangent.xyz);
+    \\    if (aside > 0.0) {
+    \\        vec3 side = cross(vertexTangent.xyz, viewPos - p);
+    \\        p += side * (aside / max(length(side), 1e-6));
+    \\    }
+    \\    gl_Position = show ? mvp * vec4(p, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
     \\}
 ;
 const fs_body =
@@ -77,6 +87,7 @@ pub const Material = struct {
     material: rl.Material,
     view_pos: c_int,
     show_range: c_int,
+    has_cards: c_int,
     arrows: arrows.Locs,
 
     /// Call after the window opens.
@@ -92,6 +103,7 @@ pub const Material = struct {
             .material = material,
             .view_pos = rl.getShaderLocation(shader, "viewPos"),
             .show_range = rl.getShaderLocation(shader, "showRange"),
+            .has_cards = rl.getShaderLocation(shader, "hasCards"),
             .arrows = .load(shader, arrows.rock_alpha),
         };
     }
@@ -105,6 +117,12 @@ pub const Material = struct {
         const v: [2]f32 = .{ from, to };
         rl.setShaderValue(m.material.shader, m.show_range, &v, .vec2);
     }
+
+    /// Whether `mesh` has cards to turn to the eye (`core.PropMesh.asides`).
+    fn hasCards(m: Material, mesh: rl.Mesh) void {
+        const v: f32 = if (mesh.vboId[rl.gl.rl_default_shader_attrib_location_tangent] != 0) 1 else 0;
+        rl.setShaderValue(m.material.shader, m.has_cards, &v, .float);
+    }
 };
 
 /// Uploads `m` and returns the GPU mesh, or null if it has no vertices. The
@@ -117,10 +135,13 @@ pub fn upload(m: core.PropMesh) ?rl.Mesh {
     mesh.vertices = m.positions.ptr;
     mesh.colors = m.colors.ptr;
     mesh.texcoords = m.centers.ptr;
+    // Without any, raylib feeds the shader a made-up one: see `hasCards`.
+    if (m.asides.len > 0) mesh.tangents = m.asides.ptr;
     rl.uploadMesh(&mesh, false);
     mesh.vertices = null;
     mesh.colors = null;
     mesh.texcoords = null;
+    mesh.tangents = null;
     return mesh;
 }
 
@@ -146,6 +167,7 @@ pub fn draw(pieces: []const Piece, frustum: core.Frustum, eye: core.Vec3, m: Mat
         for (draws) |d| {
             const mesh = d[0] orelse continue;
             m.showRange(d[1], d[2]);
+            m.hasCards(mesh);
             rl.drawMesh(mesh, m.material, rl.Matrix.identity());
             n += 1;
         }

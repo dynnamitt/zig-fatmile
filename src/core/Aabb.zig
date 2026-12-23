@@ -31,6 +31,12 @@ pub fn join(a: Aabb, b: Aabb) Aabb {
     return a.include(b.min).include(b.max);
 }
 
+/// `b` with `by` more on every side; an empty one stays so.
+pub fn grown(b: Aabb, by: f32) Aabb {
+    const d: Vec3 = .{ .x = by, .y = by, .z = by };
+    return .{ .min = b.min.sub(d), .max = b.max.add(d) };
+}
+
 /// Horizontal (x, z) distance from point `x`, `z` to the box; 0 above or
 /// below it.
 pub fn distanceXz(b: Aabb, x: f32, z: f32) f32 {
@@ -50,6 +56,13 @@ pub fn ofPositions(positions: []const f32) Aabb {
 }
 
 const testing = std.testing;
+
+test "grown on every side, and empty stays empty" {
+    const b = ofPositions(&.{ 1, 2, 3 }).grown(0.5);
+    try testing.expectEqual(Vec3{ .x = 0.5, .y = 1.5, .z = 2.5 }, b.min);
+    try testing.expectEqual(Vec3{ .x = 1.5, .y = 2.5, .z = 3.5 }, b.max);
+    try testing.expect(empty.grown(2).isEmpty());
+}
 
 test "empty grows to its points" {
     try testing.expect(empty.isEmpty());

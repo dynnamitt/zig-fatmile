@@ -29,7 +29,8 @@ The fixture chunk, measured on 2026-12-02; stones and infants on 2026-12-21
 |---|---|---|---|---|
 | terrain, own tris | 14 per cell | 127 cells | 1,778 | always, to the fog |
 | terrain, seam tris | — | 118 in the ring, a drawn subset | ≤ 118 | always |
-| trees | 1,835–5,132 (3,651 on average here) | 5 | 18,255 | always, to the fog |
+| trees, far | 326–2,214 (1,655 on average here) | 5 | 8,275 | always, to the fog |
+| trees, near | 2,732 on average here | 5 | 13,662 | within 30 m (+8 m kept) |
 | stones, far | 16 | 595 | 9,520 | sent to the fog; each shown to 250 × its reach |
 | stones, near | 28 | 595 | 16,660 | within 20 m (+8 m kept) |
 | shrooms, far (youth to ancient) | 48 | 7 | 336 | always, to the fog |
@@ -38,7 +39,7 @@ The fixture chunk, measured on 2026-12-02; stones and infants on 2026-12-21
 | dig burst chips | 4 per chip | 288 chips a burst | 1,152 a burst | 1.1 s per dig |
 | sky | 2 | 1 quad | 2 | always, full screen |
 
-Draw calls per chunk: terrain up to 2 (own and seams), trees up to 1, stones up to 2 (far and near),
+Draw calls per chunk: terrain up to 2 (own and seams), trees up to 2, stones up to 2 (far and near),
 shrooms up to 3 (far, near and infants). Near meshes overlap the far ones in vertices
 sent: within 20 m both meshes run their vertex shader, and `showRange` clips one of each
 pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 after.
@@ -47,12 +48,12 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 
 | knob | where | value | cost |
 |---|---|---|---|
-| tris per tree | `KINDS` in flora.rs: each habit's `form.depth`, `kids` and above all `minR` (the thinnest twig, 0.18–0.3) | 1,835–5,132, 3,225 in the middle | flora sweeps one tube per axis, twigs with 3 sides; a thicker `minR` ends the branches sooner. Dead stubs are cut out |
+| tris per tree | `KINDS` in flora.rs: each habit's `form.depth`, `kids` and above all `minR` (the thinnest twig, 0.18–0.3) | near about 2,300 on average, far 1,302 in the middle | flora sweeps one tube per axis, twigs with 3 sides; a thicker `minR` ends the branches sooner. Dead stubs are cut out |
 | droop | `KINDS` in flora.rs: `gravity` | 0.1–0.3 | 0 tris; more droop and fewer pines fit the ground |
 | crown | `trees.max_crown` | 16 m | wider than this and the seed is dropped; the most `CellField` allows |
 | seeds a cell | `trees.max_seeds` | 24 | CPU: 3 are tried on average; 2 of 435 cells stayed bare |
 | seeds a frame | `TerrainStream.tree_seeds_per_frame` | 2 | CPU: at most 0.8 ms a seed natively |
-| foliage | `KINDS` in flora.rs: `foliage` density, `perTip`; `widen` (28 for needles, 1.5 for leaves) | 4 tris a needle or leaf (a kite, both sides) | wider needles cost fragments only |
+| foliage | `KINDS` in flora.rs: `foliage` density, `perTip`; `widen` (28 for needles, 1.5 for leaves) | 1 tri a needle, 2 a leaf, turned to the eye by the shader (`PropMesh.asides`, 16 B a vertex) | wider needles cost fragments only |
 | odds | `trees.grove_odds` | 0.7 | × the grove level, per small enough cell |
 | groves | `trees.grove_scale` (60 m), `trees.grove_levels` ({0.42, 0.6}) | | where trees grow at all |
 | spacing | `trees.tree_spacing` | 2 steps kept clear | caps how dense a grove gets |
@@ -60,7 +61,8 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | tree size | `trees.height_range`, `height_bias`, `min_trunk` | 8–28 m, half under 13 m | 0 tris: the same tree, larger; wide crowns run into `max_crown` |
 | natural look | flora.rs: `HEIGHT`, `MIN_CARDS`, `BARE`, `MAX_OFFSET`, `max_reach` | | CPU: about 45% of the seeds are refused by it |
 | trunk margin | `trees.trunk_margin` | at least 0.2 of the top's radius left bare | only the thickest trunks feel it |
-| level of detail | none yet | one mesh per chunk, to `PropMesh.far_distance` | a far level would save the most |
+| far wood | `KINDS` in flora.rs: `far_twig` | branches from 0.3 (pine) and 0.25 (broadleaf) of the trunk's radius up | 0.35 for the broadleaf saves about 300 tris a tree, but limbs in view pop at the switch |
+| level of detail | `tree_mesh.near_distance` | 30 m | nearer: fewer full trees; the far wood is short of thin branches only |
 
 ## Shrooms (`core.shroom_mesh`, `core.shrooms`, `core.Species`)
 
@@ -117,6 +119,21 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | trees | — | not built yet (#1) | — | todo |
 
 ## Log
+
+### 2026-12-23: far trees, and foliage that faces the eye
+
+- Needles and leaves are cards the shader turns to the eye: 1 tri a needle and 2 a leaf, near
+  and far, against 4. They look fuller for it, and each has a tone of its own.
+- New far level, past `tree_mesh.near_distance` (30 m): the thin branches go, every needle and
+  leaf stays. Picked on 6 trees a species, 6 sides each, shot by flora's client at 125 to 260
+  px: the outline overlaps the whole tree's by 98% or more. Keeping one card in 2 and widening
+  it saves more but overlaps by 84% only, one in 3 by 79%, so no cards are thinned.
+- Fixture chunk, 5 trees: 18,255 → 8,275 tris far, 13,662 near. The 19 chunks round the spawn
+  point, 65 trees: 217,550 → 78,007 far, and 150,677 if all were near. One more draw call for
+  a chunk near the eye. Measured. In the game, full and far trees differ in 0.25% of the
+  pixels of the view from the spawn point.
+- CPU: as before, 0.18 ms a seed and 0.9 at most. On the web, 24 s of walking in headless
+  Chromium at 60 fps: 6.6 ms in the worst frame, none missed. Measured.
 
 ### 2026-12-23: trees that look like trees
 

@@ -269,11 +269,11 @@ fn refresh(s: *TerrainStream) error{OutOfMemory}!void {
 fn updateCloseMeshes(s: *TerrainStream, x: f32, z: f32) void {
     var failed = false;
     defer {
-        if (failed and !s.near_failure_logged) std.log.err("out of memory: some near stones and shrooms show at the far level; retrying each frame", .{});
+        if (failed and !s.near_failure_logged) std.log.err("out of memory: some near props show at the far level; retrying each frame", .{});
         s.near_failure_logged = failed;
     }
     for (std.enums.values(Kind)) |kind| {
-        for (s.loaded.items(.props), kind.pieces(s)) |maybe_parent, *p| {
+        for (s.loaded.items(.coord), s.loaded.items(.props), kind.pieces(s)) |coord, maybe_parent, *p| {
             const parent = maybe_parent orelse continue;
             const near_to = p.near_to orelse continue;
             if (p.bounds.isEmpty()) continue;
@@ -284,7 +284,7 @@ fn updateCloseMeshes(s: *TerrainStream, x: f32, z: f32) void {
                 p.near = null;
                 continue;
             }
-            const cpu = s.nearMesh(parent, kind) catch {
+            const cpu = s.nearMesh(coord, parent, kind) catch {
                 failed = true;
                 continue;
             };
@@ -331,10 +331,10 @@ fn addProps(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     game.chunk.spawnAll(s.world, parent, core.Stone, s.stone_buf.items);
     game.chunk.spawnAll(s.world, parent, core.Shroom, s.shroom_buf.items);
     // The props just spawned are still in the buffers.
-    const trees = try core.tree_mesh.build(s.gpa, s.planted_buf.items[0..own], style);
+    const trees = try core.tree_mesh.build(s.gpa, s.planted_buf.items[0..own], .far, style);
     defer trees.deinit(s.gpa);
     try s.farMeshes(i);
-    s.loaded.items(.trees)[i] = .{ .bounds = trees.bounds(), .far = props_render.upload(trees), .near_to = null };
+    s.loaded.items(.trees)[i] = .{ .bounds = trees.bounds(), .far = props_render.upload(trees), .near_to = core.tree_mesh.near_distance };
     s.loaded.items(.props)[i] = parent;
 }
 
@@ -442,11 +442,16 @@ fn collect(s: *TerrainStream, parent: ecs.entity_t, comptime T: type, buf: *std.
     try game.chunk.collect(s.world, parent, T, s.gpa, buf);
 }
 
-/// The near mesh of the props of `kind` under `parent`, read from their
-/// entities (only that kind's).
-fn nearMesh(s: *TerrainStream, parent: ecs.entity_t, kind: Kind) error{OutOfMemory}!core.PropMesh {
+/// The near mesh of the props of `kind` of chunk `coord`: the trees from the
+/// forest, which has their shapes, the rest from their entities under
+/// `parent` (only that kind's).
+fn nearMesh(s: *TerrainStream, coord: core.Hex, parent: ecs.entity_t, kind: Kind) error{OutOfMemory}!core.PropMesh {
     switch (kind) {
-        .trees => unreachable, // one level only: `near_to` is null
+        .trees => {
+            s.planted_buf.clearRetainingCapacity();
+            const own = try s.forest.over(coord, s.gpa, &s.planted_buf);
+            return core.tree_mesh.build(s.gpa, s.planted_buf.items[0..own], .near, style);
+        },
         .stones => {
             try s.collect(parent, core.Stone, &s.stone_buf);
             return core.stone_mesh.build(s.gpa, s.stone_buf.items, .near, style);

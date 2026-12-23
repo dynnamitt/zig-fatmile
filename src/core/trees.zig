@@ -263,8 +263,14 @@ fn pit(h: Hex) CellField.Cell {
 /// Every vertex and tri middle of `p` but its bare trunk's.
 fn expectClear(field: *const CellField, planted: Planted, clearance: f32) !void {
     const shape = planted.shape;
-    for (shape.tris, 0..) |tri, i| {
-        const c = shape.corners(tri);
+    for (0..shape.near.tris.len + shape.cards.len) |i| {
+        // Wood, then foliage standing on edge, as low as it hangs.
+        const c = if (i < shape.near.tris.len) shape.near.corners(shape.near.tris[i]) else edge: {
+            const card = shape.cards[i - shape.near.tris.len];
+            const line = card.tip.sub(card.base).normalize();
+            const down = line.scale(line.y).sub(.up).normalize().scale(card.width / 2);
+            break :edge .{ card.base, card.tip, card.base.lerp(card.tip, card.widest()).add(down) };
+        };
         const mid = c[0].add(c[1]).add(c[2]).scale(1.0 / 3.0);
         for (c ++ [_]Vec3{mid}) |p| {
             if (i < shape.n_trunk and p.y <= shape.trunk_height) continue;
@@ -350,7 +356,7 @@ test "the fixture's trees: clear of the real ground, apart, off the spawn cell, 
         try testing.expect(p.tree.radius <= s.maxTrunk(field.get(cell).?.radius));
         try expectClear(&field, p, s.clearance);
         // Against the drawn tris too, the trunk included.
-        for (p.shape.vertices) |v| {
+        for (p.shape.near.vertices) |v| {
             const w = p.tree.toWorld(v);
             if (terrain.heightAt(w.x, w.z)) |y| try testing.expect(w.y >= y - 1e-3);
         }

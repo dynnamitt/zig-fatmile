@@ -9,10 +9,11 @@
 //!
 //! | part | layout (little-endian) |
 //! |---|---|
-//! | header (28 B) | `"FLTR"`, `u32 3`, `u32 species`, `u32 n_vertices`, `u32 n_tris`, `u32 n_trunk_tris`, `f32 bare` |
+//! | header (44 B) | `"FLTR"`, `u32 4`, `u32 species`, `f32 bare`, `u32 n_trunk_tris`, then `u32 n_vertices`, `u32 n_tris` of the near wood and of the far, `u32 n_cards`, `u32 0` |
 //! | | `bare` is how high the bare trunk goes up over its foot |
-//! | vertices | `n_vertices × 3 f32`, Y up, the trunk's foot at the origin |
-//! | tris | `n_tris × {u16 a, u16 b, u16 c, u16 part}`, counter-clockwise from outside; the trunk's first, one tube from the ground through the forks to its tip; `part` is flora's `Part` (0 wood; 2 needle, 3 leaf, 4 bud: flat kites, to be drawn from both sides) |
+//! | near wood | `n_vertices × 3 f32`, Y up, the trunk's foot at the origin; `n_tris × 3 u16`, counter-clockwise from outside; the trunk's first, one tube from the ground through the forks to its tip |
+//! | far wood | likewise, without the thin branches that foliage hides from afar (`Kind::far_twig`) |
+//! | cards | `n_cards` needles, leaves or buds, 32 B each as flora's `Card` lays them out: `3 f32 base`, `3 f32 tip`, `f32 width`, `u8 part` (2 needle, 3 leaf, 4 bud), `u8 year`, `u8 shade`, `u8 fading`. The game's shader widens each so it faces the camera |
 
 use flora_core::foliage::cards_of;
 use flora_core::growth::{Node, Tree, grow};
@@ -24,7 +25,7 @@ use std::ops::RangeInclusive;
 use std::sync::LazyLock;
 
 const MAGIC: &[u8; 4] = b"FLTR";
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 /// The even range a seed draws a field from.
 type Span = [f64; 2];
@@ -64,6 +65,10 @@ struct Kind {
     widen: f32,
     /// Farthest a crown may reach, over the tree's height.
     max_reach: f32,
+    /// The thinnest branch of the far wood, over the trunk's radius. Picked
+    /// with flora's client: from here up, at least 98% of a tree's outline is
+    /// the same without the rest.
+    far_twig: f64,
 }
 
 /// How far a branch strays, in degrees, and how much its length does.
@@ -127,6 +132,7 @@ const KINDS: [Kind; 2] = [
         ],
         widen: 28.0,
         max_reach: 0.5,
+        far_twig: 0.3,
     },
     Kind {
         form: r#"{"class":"broadleaf",
@@ -167,6 +173,7 @@ const KINDS: [Kind; 2] = [
         ],
         widen: 1.5,
         max_reach: 0.7,
+        far_twig: 0.25,
     },
 ];
 /// `KINDS`' forms as flora reads them.
@@ -190,8 +197,11 @@ const MAX_LEAN: f64 = 1.0;
 
 /// One grown tree, scaled to a trunk radius of 1.
 struct Grown {
-    mesh: Mesh,
+    /// All its wood but the stubs, and its needles or leaves.
+    near: Mesh,
     trunk_tris: usize,
+    /// Its thick wood alone.
+    far: Mesh,
     /// How high its bare trunk goes (`bare_trunk`).
     bare: f32,
 }
@@ -253,25 +263,38 @@ fn grown(species: u32, seed: u32) -> Option<Grown> {
     if !looks_natural(&tree, &cards, kind.max_reach) {
         return None;
     }
-    let bare = bare_trunk(&tree) as f32;
-    // flora sweeps a tube along every axis, and a branch that leads its
-    // parent's on starts none. So the stubs that shade left get no tube: small
-    // tris that nobody misses, and the lowest would keep a tree off a slope.
-    let stubs = tree.nodes.iter_mut().filter(|node| node.stub);
-    stubs.for_each(|stub| stub.leads = true);
+    let trunk_radius = tree.nodes[0].start_radius;
+    let scale = 1.0 / trunk_radius as f32;
+    let bare = bare_trunk(&tree) as f32 * scale;
     let bald = Resolved {
         foliage: Foliage::None,
         ..form
     };
-    let wood = of_tree(&tree, &bald);
-    let trunk_tris = first_tube(&wood.indices);
-    let scale = 1.0 / tree.nodes[0].start_radius as f32;
-    let mesh = sized(Mesh { cards, ..wood }, scale, kind.widen).with_flat_cards();
-    (mesh.positions.len() <= usize::from(u16::MAX) + 1).then_some(Grown {
-        mesh,
-        trunk_tris,
-        bare: bare * scale,
+    // The stubs that shade left are small tris that nobody misses, and the
+    // lowest would keep a tree off a slope.
+    leave_out(&mut tree, |node| node.stub);
+    let near = Mesh {
+        cards,
+        ..of_tree(&tree, &bald)
+    };
+    leave_out(&mut tree, |node| {
+        node.start_radius < kind.far_twig * trunk_radius
+    });
+    let far = of_tree(&tree, &bald);
+    (near.positions.len() <= usize::from(u16::MAX) + 1).then(|| Grown {
+        trunk_tris: first_tube(&near.indices),
+        near: sized(near, scale, kind.widen),
+        far: sized(far, scale, kind.widen),
+        bare,
     })
+}
+
+/// Lets the side branches that `goes` picks get no tube of their own: flora
+/// sweeps one along every axis, and a branch that leads its parent's on starts
+/// none. One right after a dead leader carries its parent's tube on instead.
+fn leave_out(tree: &mut Tree, goes: impl Fn(&Node) -> bool) {
+    let gone = tree.nodes.iter_mut().filter(|node| goes(node));
+    gone.for_each(|node| node.leads = true);
 }
 
 /// How high the trunk goes over its foot before a living branch leaves it, or
@@ -345,40 +368,34 @@ fn sized(mesh: Mesh, scale: f32, widen: f32) -> Mesh {
     }
 }
 
-/// The length of the format's header.
-const HEADER: usize = 28;
-
 /// One tree's bytes (format in the module docs).
 fn encode(species: u32, tree: &Grown) -> Vec<u8> {
-    let mesh = &tree.mesh;
-    let index = |i: u32| u16::try_from(i).expect("`grow` refuses more vertices");
-    let counts = [
-        VERSION,
-        species,
-        mesh.positions.len() as u32,
-        mesh.triangle_count() as u32,
-        tree.trunk_tris as u32,
-    ];
-    let size = HEADER + 12 * mesh.positions.len() + 8 * mesh.triangle_count();
-    // Written into one buffer of the right size: collecting it byte by byte
-    // took as long as growing the tree.
-    let mut out = Vec::with_capacity(size);
-    out.extend_from_slice(MAGIC);
-    counts
-        .iter()
-        .for_each(|n| out.extend_from_slice(&n.to_le_bytes()));
-    out.extend_from_slice(&tree.bare.to_le_bytes());
-    mesh.positions
-        .iter()
-        .flatten()
-        .for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
-    mesh.indices.chunks_exact(3).for_each(|t| {
-        let part = mesh.parts[t[0] as usize] as u16;
-        [index(t[0]), index(t[1]), index(t[2]), part]
-            .iter()
-            .for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
+    let (near, far) = (&tree.near, &tree.far);
+    let sizes = [near, far].map(|wood| [wood.positions.len(), wood.triangle_count()]);
+    let counts = sizes.concat().into_iter().chain([near.cards.len(), 0]);
+    let wood: usize = sizes.iter().map(|[v, t]| 12 * v + 6 * t).sum();
+    // One buffer of the right size: collecting it byte by byte took as long
+    // as growing the tree.
+    let mut out = Vec::with_capacity(44 + wood + 32 * near.cards.len());
+    let mut put = |bytes: &[u8]| out.extend_from_slice(bytes);
+    put(MAGIC);
+    put(&VERSION.to_le_bytes());
+    put(&species.to_le_bytes());
+    put(&tree.bare.to_le_bytes());
+    put(&(tree.trunk_tris as u32).to_le_bytes());
+    counts.for_each(|n| put(&(n as u32).to_le_bytes()));
+    [near, far].into_iter().for_each(|wood| {
+        let index = |i: u32| u16::try_from(i).expect("`grown` refuses more vertices");
+        let positions = wood.positions.iter().flatten();
+        positions.for_each(|v| put(&v.to_le_bytes()));
+        let indices = wood.indices.iter();
+        indices.for_each(|&i| put(&index(i).to_le_bytes()));
     });
-    debug_assert_eq!(out.len(), size);
+    near.cards.iter().for_each(|card| {
+        let line = card.base.iter().chain(&card.tip).chain([&card.width]);
+        line.for_each(|v| put(&v.to_le_bytes()));
+        put(&[card.part as u8, card.year, card.shade, card.fading.into()]);
+    });
     out
 }
 
@@ -422,7 +439,7 @@ mod tests {
     fn every_species_stands_on_a_level_hexagon() {
         species().flat_map(firsts).for_each(|t| {
             // The trunk's foot is a hexagon of radius 1, level on the ground.
-            let foot = &t.mesh.positions[..6];
+            let foot = &t.near.positions[..6];
             assert!(foot.iter().all(|p| p[1] == 0.0));
             assert!(foot.iter().all(|p| (p[0].hypot(p[2]) - 1.0).abs() < 1e-5));
             assert!((foot[0][2].abs()) < 1e-5, "a corner on +X, as the cells'");
@@ -477,31 +494,37 @@ mod tests {
                 let trees: Vec<Grown> = seeds.iter().filter_map(|&seed| grown(s, seed)).collect();
                 assert!(trees.len() * 5 > seeds.len() * 2, "{s}: {}", trees.len());
                 trees.iter().for_each(|t| {
-                    let height = t.mesh.positions.iter().map(|p| p[1]).fold(0.0, f32::max);
+                    let height = t.near.cards.iter().map(|c| c.tip[1]).fold(0.0, f32::max);
                     assert!(t.bare > 2.0 && t.bare < 0.7 * height, "{}", t.bare);
-                    assert!(t.mesh.triangle_count() < 8000, "low-poly");
+                    assert!(t.near.triangle_count() < 6000, "low-poly");
+                    // The far wood has the same trunk.
+                    assert_eq!(t.far.positions[..6], t.near.positions[..6]);
                 });
+                let wood = |of: fn(&Grown) -> &Mesh| -> usize {
+                    trees.iter().map(|t| of(t).triangle_count()).sum()
+                };
+                let (near, far) = (wood(|t| &t.near), wood(|t| &t.far));
+                assert!(far * 4 < near * 3, "{s}: {far} of {near} far tris");
             });
         });
     }
 
     #[test]
-    fn stubs_get_no_wood() {
+    fn branches_left_out_get_no_wood() {
         species().for_each(|s| {
             (1..=40).for_each(|seed| {
                 let form = drawn(s, seed);
                 let mut tree = grow(&form);
-                let whole = of_tree(&tree, &form).triangle_count();
-                let trunk = first_tube(&of_tree(&tree, &form).indices);
+                let whole = of_tree(&tree, &form);
                 let n_stubs = tree.nodes.iter().filter(|node| node.stub).count();
                 let n_axes = tree.axes().count();
-                let stubs = tree.nodes.iter_mut().filter(|node| node.stub);
-                stubs.for_each(|stub| stub.leads = true);
+                leave_out(&mut tree, |node| node.stub);
                 let wood = of_tree(&tree, &form);
                 assert_eq!(tree.axes().count(), n_axes - n_stubs);
-                assert_eq!(wood.triangle_count() < whole, n_stubs > 0);
+                assert_eq!(wood.triangle_count() < whole.triangle_count(), n_stubs > 0);
                 // The trunk is as it was, but for a stub that carries it on.
-                assert!(first_tube(&wood.indices) >= trunk);
+                assert!(first_tube(&wood.indices) >= first_tube(&whole.indices));
+                assert_eq!(wood.cards, whole.cards);
             });
         });
     }
