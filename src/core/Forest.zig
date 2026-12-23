@@ -3,38 +3,29 @@
 //! three chunks need one tree: it is grown for the first that asks, and freed
 //! with the last.
 //!
-//! `add` a chunk, `growNext` until it says there's nothing left, then read its
-//! trees with `over`. The caller spreads that over frames as it likes: which
-//! chunk goes first changes no tree.
+//! `add` a chunk, `growNext` until it's `ready`, then read its trees with
+//! `over`; `keepOnly` lets go of the chunks no longer loaded. The caller
+//! spreads the growing over frames as it likes: which chunk goes first changes
+//! no tree.
 const std = @import("std");
 const CellField = @import("CellField.zig");
 const Hex = @import("Hex.zig");
 const trees = @import("trees.zig");
+const world = @import("world.zig");
 const Forest = @This();
 
 /// What stands on a cell that keeps a tree.
 const Spot = struct {
     /// How many chunks list the cell.
     chunks: u32 = 0,
-    state: union(enum) {
-        /// How many seeds were tried so far, in vain.
-        waiting: u32,
-        /// No seed fits: it stays bare.
-        bare,
-        planted: trees.Planted,
-    } = .{ .waiting = 0 },
+    /// How many seeds were tried; it stays bare once that is `max_seeds`.
+    tried: u32 = 0,
+    planted: ?trees.Planted = null,
 };
 
-/// One chunk's cells with trees that may reach over it.
-const Plan = struct {
-    /// Its own first.
-    cells: []const Hex,
-    own: usize,
-    /// The first cells of `cells` are settled: planted or bare.
-    settled: usize,
-    /// The ground round it; null once all are settled.
-    field: ?*CellField,
-};
+/// One chunk's cells with trees that may reach over it, its own first, and
+/// the ground round it.
+const Plan = struct { cells: []const Hex, field: *CellField };
 
 gpa: std.mem.Allocator,
 settings: trees.Settings,
@@ -45,9 +36,8 @@ pub fn init(gpa: std.mem.Allocator, settings: trees.Settings) Forest {
     return .{ .gpa = gpa, .settings = settings, .spots = .empty, .plans = .empty };
 }
 
-/// @param grower {anytype} the one its trees were grown by (`trees.plant`).
-pub fn deinit(f: *Forest, grower: anytype) void {
-    while (f.plans.count() > 0) f.remove(f.plans.keys()[0], grower);
+pub fn deinit(f: *Forest) void {
+    f.keepOnly(&.{});
     f.plans.deinit(f.gpa);
     f.spots.deinit(f.gpa);
 }
@@ -64,7 +54,7 @@ pub fn add(f: *Forest, coord: Hex, field: CellField) error{OutOfMemory}!void {
     std.debug.assert(!f.has(coord));
     var cells: std.ArrayListUnmanaged(Hex) = .empty;
     errdefer cells.deinit(f.gpa);
-    const own = try trees.cellsOver(f.settings, &field, f.gpa, &cells);
+    try trees.cellsOver(f.settings, &field, f.gpa, &cells);
     try f.spots.ensureUnusedCapacity(f.gpa, cells.items.len);
     try f.plans.ensureUnusedCapacity(f.gpa, 1);
     const kept = try f.gpa.create(CellField);
@@ -76,108 +66,90 @@ pub fn add(f: *Forest, coord: Hex, field: CellField) error{OutOfMemory}!void {
         if (!spot.found_existing) spot.value_ptr.* = .{};
         spot.value_ptr.chunks += 1;
     }
-    f.plans.putAssumeCapacityNoClobber(coord, .{ .cells = list, .own = own, .settled = 0, .field = kept });
+    f.plans.putAssumeCapacityNoClobber(coord, .{ .cells = list, .field = kept });
 }
 
-/// Takes chunk `coord` out, if it's in, and frees the trees no other needs.
-pub fn remove(f: *Forest, coord: Hex, grower: anytype) void {
-    const plan = (f.plans.fetchSwapRemove(coord) orelse return).value;
-    for (plan.cells) |c| {
-        const spot = f.spots.getPtr(c).?;
-        spot.chunks -= 1;
-        if (spot.chunks > 0) continue;
-        switch (spot.state) {
-            .planted => |p| {
-                p.shape.deinit(f.gpa);
-                grower.free(p.shape.bytes);
-            },
-            .waiting, .bare => {},
+/// Takes out every chunk but `coords`, and frees the trees none of those need.
+pub fn keepOnly(f: *Forest, coords: []const Hex) void {
+    var i = f.plans.count();
+    while (i > 0) {
+        i -= 1;
+        if (Hex.indexOf(coords, f.plans.keys()[i]) != null) continue;
+        const plan = f.plans.values()[i];
+        f.plans.swapRemoveAt(i);
+        for (plan.cells) |c| {
+            const spot = f.spots.getPtr(c).?;
+            spot.chunks -= 1;
+            if (spot.chunks > 0) continue;
+            if (spot.planted) |p| p.shape.deinit(f.gpa);
+            _ = f.spots.swapRemove(c);
         }
-        _ = f.spots.swapRemove(c);
+        f.gpa.free(plan.cells);
+        f.gpa.destroy(plan.field);
     }
-    f.gpa.free(plan.cells);
-    if (plan.field) |field| f.gpa.destroy(field);
 }
 
-/// Tries the next seed for the first tree that chunk `coord` misses.
-/// @returns {bool} whether there was one to try; false once all of the
-///   chunk's are settled.
-pub fn growNext(f: *Forest, coord: Hex, grower: anytype) error{OutOfMemory}!bool {
-    const plan = f.plans.getPtr(coord).?;
-    const field = plan.field orelse return false;
-    while (plan.settled < plan.cells.len) : (plan.settled += 1) {
-        const cell = plan.cells[plan.settled];
-        const spot = f.spots.getPtr(cell).?;
-        const tried = switch (spot.state) {
-            .waiting => |n| n,
-            .bare, .planted => continue,
-        };
-        if (tried == f.settings.max_seeds) {
-            spot.state = .bare;
-            continue;
-        }
-        const planted = trees.plant(f.settings, field, cell, tried, grower, f.gpa) catch |err| switch (err) {
-            error.OutOfMemory => |e| return e,
-            // Only a generator out of step with `TreeShape` gives such bytes.
-            error.BadTree => null,
-        };
-        spot.state = if (planted) |p| .{ .planted = p } else .{ .waiting = tried + 1 };
-        return true;
-    }
-    f.gpa.destroy(field);
-    plan.field = null;
-    return false;
+/// Whether chunk `coord` is in and all of its trees are grown.
+pub fn ready(f: *const Forest, coord: Hex) bool {
+    const plan = f.plans.get(coord) orelse return false;
+    return f.nextOf(plan) == null;
 }
 
-/// Appends the trees that may reach over chunk `coord`, once all are grown
-/// (`growNext`): its own first. Their shapes stay the forest's.
+/// The first of `plan`'s cells with a seed left to try.
+fn nextOf(f: *const Forest, plan: Plan) ?Hex {
+    return for (plan.cells) |c| {
+        const spot = f.spots.get(c).?;
+        if (spot.planted == null and spot.tried < f.settings.max_seeds) break c;
+    } else null;
+}
+
+/// Tries the next seed for the first tree that chunk `coord` misses; does
+/// nothing if it's `ready`.
+/// @param grower {anytype} grows the tree (`trees.plant`).
+/// @returns {error.BadTree} if the generator's bytes make no sense; the cell
+///   then stays bare.
+pub fn growNext(f: *Forest, coord: Hex, grower: anytype) error{ BadTree, OutOfMemory }!void {
+    const plan = f.plans.get(coord).?;
+    const cell = f.nextOf(plan) orelse return;
+    const spot = f.spots.getPtr(cell).?;
+    spot.planted = trees.plant(f.settings, plan.field, cell, spot.tried, grower, f.gpa) catch |err| {
+        if (err == error.BadTree) spot.tried = f.settings.max_seeds;
+        return err;
+    };
+    spot.tried += 1;
+}
+
+/// Appends the trees that may reach over chunk `coord`, which is `ready`: its
+/// own first. Their shapes stay the forest's.
 /// @returns {usize} how many are its own.
 pub fn over(f: *const Forest, coord: Hex, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(trees.Planted)) error{OutOfMemory}!usize {
-    const plan = f.plans.get(coord).?;
-    std.debug.assert(plan.field == null);
+    std.debug.assert(f.ready(coord));
     var own: usize = 0;
-    for (plan.cells, 0..) |c, i| switch (f.spots.get(c).?.state) {
-        .planted => |p| {
-            try out.append(gpa, p);
-            own += @intFromBool(i < plan.own);
-        },
-        .bare => {},
-        .waiting => unreachable,
-    };
+    for (f.plans.get(coord).?.cells) |c| {
+        const planted = f.spots.get(c).?.planted orelse continue;
+        try out.append(gpa, planted);
+        own += @intFromBool(c.toLowerRes(world.chunk_radius).eql(coord));
+    }
     return own;
 }
 
 const testing = std.testing;
-const Chunk = @import("Chunk.zig");
 const test_data = @import("test_data.zig");
-const world = @import("world.zig");
 
-/// `test_data.Grower`, counting the trees it has out.
-const Counting = struct {
-    out: *usize,
-
-    pub fn grow(c: Counting, choice: trees.Choice) ?[]const u8 {
-        c.out.* += 1;
-        return (test_data.Grower{}).grow(choice);
-    }
-    pub fn free(c: Counting, _: []const u8) void {
-        c.out.* -= 1;
-    }
-};
-
-/// Rolling ground round chunk `coord`, the same wherever it's seen from.
-fn hills(coord: Hex) CellField {
-    var buf: [Hex.rangeCount(CellField.rings)]Hex = undefined;
-    var cells: [buf.len]Chunk.Cell = undefined;
-    for (coord.toHigherRes(world.chunk_radius).spiral(CellField.rings, &buf), &cells) |h, *c| {
-        const q: f32 = @floatFromInt(h.q);
-        const r: f32 = @floatFromInt(h.r);
-        c.* = .{ .q = h.q, .r = h.r, .height = 15 + 3 * @sin(q * 0.6) + 2 * @cos(r * 0.9), .radius = 1.2 + 0.3 * @sin(q + 2 * r) };
-    }
-    return CellField.init(coord, std.mem.sliceAsBytes(&cells)) catch unreachable;
+/// Rolling ground, the same from wherever it's seen.
+fn hills(h: Hex) CellField.Cell {
+    const q: f32 = @floatFromInt(h.q);
+    const r: f32 = @floatFromInt(h.r);
+    return .{ .height = 15 + 3 * @sin(q * 0.6) + 2 * @cos(r * 0.9), .radius = 1.2 + 0.3 * @sin(q + 2 * r) };
 }
 
 const thick: trees.Settings = .{ .levels = .{ 0, 0.01 }, .odds = 0.4 };
+
+/// Adds chunk `coord` of `hills` and grows all its trees.
+fn growAll(f: *Forest, coord: Hex) !void {
+    if (!f.has(coord)) try f.add(coord, test_data.field(coord, hills));
+    while (!f.ready(coord)) try f.growNext(coord, test_data.Grower{});
+}
 
 test "chunks in any order, and one alone, get the same trees; shared ones are grown once" {
     const a: Hex = .zero;
@@ -186,10 +158,9 @@ test "chunks in any order, and one alone, get the same trees; shared ones are gr
     defer for (&lists) |*l| l.deinit(testing.allocator);
     var forests: [3]Forest = undefined;
     for (&forests) |*f| f.* = .init(testing.allocator, thick);
-    defer for (&forests) |*f| f.deinit(test_data.Grower{});
+    defer for (&forests) |*f| f.deinit();
     for (&forests, [_][]const Hex{ &.{ a, b }, &.{ b, a }, &.{a} }, &lists) |*f, order, *list| {
-        for (order) |c| try f.add(c, hills(c));
-        for (order) |c| while (try f.growNext(c, test_data.Grower{})) {};
+        for (order) |c| try growAll(f, c);
         const own = try f.over(a, testing.allocator, list);
         try testing.expect(own > 0 and own < list.items.len);
         for (list.items, 0..) |p, i| try testing.expectEqual(i < own, p.tree.cell.toLowerRes(world.chunk_radius).eql(a));
@@ -207,34 +178,42 @@ test "chunks in any order, and one alone, get the same trees; shared ones are gr
 }
 
 test "a tree goes with the last chunk that needs it" {
-    var out: usize = 0;
-    const g: Counting = .{ .out = &out };
     var f: Forest = .init(testing.allocator, thick);
-    defer f.deinit(g);
+    defer f.deinit();
     const a: Hex = .zero;
     const b: Hex = .{ .q = 1, .r = 0 };
-    try f.add(a, hills(a));
-    while (try f.growNext(a, g)) {}
-    const alone = out;
-    try f.add(b, hills(b));
-    while (try f.growNext(b, g)) {}
-    try testing.expect(out > alone);
-    f.remove(b, g);
-    try testing.expectEqual(alone, out);
-    try testing.expect(f.has(a) and !f.has(b));
-    f.remove(a, g);
-    try testing.expectEqual(0, out);
-    f.remove(a, g); // not in: nothing happens
+    try growAll(&f, a);
+    const alone = f.spots.count();
+    try growAll(&f, b);
+    try testing.expect(f.spots.count() > alone);
+    f.keepOnly(&.{a});
+    try testing.expectEqual(alone, f.spots.count());
+    // Those it shared with `b` are still there.
+    try testing.expect(f.ready(a) and !f.has(b));
+    f.keepOnly(&.{b}); // `b` isn't in: that brings nothing back
+    try testing.expectEqual(0, f.spots.count());
 }
 
 test "a chunk taken out half grown leaves nothing behind" {
-    var out: usize = 0;
-    const g: Counting = .{ .out = &out };
     var f: Forest = .init(testing.allocator, thick);
-    defer f.deinit(g);
-    try f.add(.zero, hills(.zero));
-    try testing.expect(try f.growNext(.zero, g));
-    f.remove(.zero, g);
-    try testing.expectEqual(0, out);
+    defer f.deinit();
+    try f.add(.zero, test_data.field(.zero, hills));
+    try f.growNext(.zero, test_data.Grower{});
+    try testing.expect(!f.ready(.zero));
+    f.keepOnly(&.{});
     try testing.expectEqual(0, f.spots.count());
+}
+
+test "garbled trees are an error, once a cell, and leave it bare" {
+    const Garbled = struct {
+        pub fn grow(_: @This(), _: trees.Choice) ?[]const u8 {
+            return "FLTR?";
+        }
+        pub fn free(_: @This(), _: []const u8) void {}
+    };
+    var f: Forest = .init(testing.allocator, thick);
+    defer f.deinit();
+    try f.add(.zero, test_data.field(.zero, hills));
+    for (0..f.spots.count()) |_| try testing.expectError(error.BadTree, f.growNext(.zero, Garbled{}));
+    try testing.expect(f.ready(.zero));
 }

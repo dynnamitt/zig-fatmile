@@ -280,7 +280,8 @@ pub fn quadCorners(pair: [2]Tri) [4]Vec3 {
     return .{ pair[0].a, pair[0].b, pair[0].c, pair[1].c };
 }
 
-fn readInt(comptime T: type, bytes: []const u8, at: usize) T {
+/// The little-endian `T` at byte `at` of a generator's output.
+pub fn readInt(comptime T: type, bytes: []const u8, at: usize) T {
     return std.mem.readInt(T, bytes[at..][0..@sizeOf(T)], .little);
 }
 

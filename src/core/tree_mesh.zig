@@ -1,6 +1,6 @@
-//! Trees' tris for the GPU: their shapes (`TreeShape`), scaled,
-//! turned and moved to where each stands, lit like every prop. One level of
-//! detail, shown out to the fog.
+//! Trees' tris for the GPU: their shapes (`TreeShape`), scaled, turned and
+//! moved to where each stands, lit like every prop. One level of detail,
+//! shown out to the fog.
 const std = @import("std");
 const ChunkMesh = @import("ChunkMesh.zig");
 const PropMesh = @import("PropMesh.zig");

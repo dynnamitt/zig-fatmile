@@ -6,10 +6,10 @@
 //! A cell with a small enough top rolls against `odds` × the level; of the
 //! cells that made it within `spacing` steps of each other, only the one that
 //! drew the highest rank keeps its tree (`cellsOver`). Its tree is then grown
-//! for it alone (`plant`, one seed at a time): the first of `max_seeds` seeds of its own with a
-//! turn whose branches and foliage hang `clearance` or more over all ground
-//! under them, hillsides beside it included, and none if there is no such.
-//! `Forest` grows them one by one and keeps them.
+//! for it alone (`plant`, one seed at a time): the first of `max_seeds` seeds
+//! of its own with a turn whose branches and foliage hang `clearance` or more
+//! over all ground under them, hillsides beside it included, and none if there
+//! is no such. `Forest` grows them one by one and keeps them.
 //!
 //! All of it reads only the seed and the cells as generated (`CellField`), so
 //! every chunk works out the same trees round its edge, loaded or not, and a
@@ -40,6 +40,7 @@ pub const max_crown: f32 = 16;
 /// Seeds tried for a cell before it stays bare.
 pub const max_seeds: u32 = 24;
 /// How many times a tree forks, trunk to twig: more is fuller, and more tris.
+/// Within what `fl_tree` grows (`Choice.generations`).
 pub const generations: u32 = 5;
 /// How much light a tree takes, from the darkest to the lightest one.
 pub const shade_range: [2]f32 = .{ 0.88, 1 };
@@ -98,37 +99,37 @@ comptime {
     std.debug.assert(world.chunk_radius + outer_rings + @as(i32, @intFromFloat(@ceil(under))) <= CellField.rings);
     std.debug.assert(world.chunk_radius + outer_rings + s.spacing <= CellField.rings);
     std.debug.assert(TreeShape.trunk_lean * s.trunkRadius(1) <= s.margin);
+    std.debug.assert(s.generations >= Choice.generation_range[0] and s.generations <= Choice.generation_range[1]);
 }
 
-/// What one tree is grown from: `fl_tree`'s arguments (`gen-ffi/src/flora.rs`).
+/// What one tree is grown from: `fl_tree`'s arguments (`gen-ffi/src/flora.rs`),
+/// which stops the game on one that no tree can have.
 pub const Choice = struct {
     species: TreeShape.Species,
-    /// How many times it forks, 3 to 8.
+    /// How many times it forks, within `generation_range`.
     generations: u32,
-    /// How many times thinner than its species' own its trunk is, 1 to 4: so
-    /// many times taller and wider in trunk radii.
+    /// How many times thinner than its species' own its trunk is: so many
+    /// times taller and wider in trunk radii.
     slenderness: f32 = 1,
-    /// How many times its species' own needles or leaves it has, 0.5 to 4.
+    /// How many times its species' own needles or leaves it has.
     foliage: f32 = 1,
     seed: u32,
+
+    /// flora.rs's `GENERATIONS`.
+    pub const generation_range = [2]u32{ 3, 8 };
 };
 
-/// A tree and the shape grown for it.
+/// A tree and the shape grown for it, freed with `shape.deinit`.
 pub const Planted = struct { tree: Tree, shape: TreeShape };
 
 /// Appends the cells whose trees may reach over the middle chunk of `field`:
 /// its own first, then those up to `outer_rings` round it. Whether a tree
 /// fits there is for `plant` to find out.
-/// @returns {usize} how many are its own.
-pub fn cellsOver(s: Settings, field: *const CellField, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Hex)) error{OutOfMemory}!usize {
+pub fn cellsOver(s: Settings, field: *const CellField, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Hex)) error{OutOfMemory}!void {
     var buf: [Hex.rangeCount(world.chunk_radius + outer_rings)]Hex = undefined;
-    const cells = field.center.spiral(world.chunk_radius + outer_rings, &buf);
-    const n_own = Hex.rangeCount(world.chunk_radius);
-    const before = out.items.len;
-    for (cells[0..n_own]) |c| if (keeps(s, field, c)) try out.append(gpa, c);
-    const own = out.items.len - before;
-    for (cells[n_own..]) |c| if (keeps(s, field, c)) try out.append(gpa, c);
-    return own;
+    for (field.center.spiral(world.chunk_radius + outer_rings, &buf)) |c| {
+        if (keeps(s, field, c)) try out.append(gpa, c);
+    }
 }
 
 /// Whether `cell` wants a tree and outranks the others that do near it.
@@ -159,8 +160,7 @@ fn roll(s: Settings, field: *const CellField, cell: Hex) ?u64 {
 /// attempt that fits, of `max_seeds`.
 /// @param grower {anytype} has `fn grow(Choice) ?[]const u8`, `fl_tree`'s bytes
 ///   or null for a seed that gives no tree, and `fn free([]const u8) void`.
-/// @returns {?Planted} the caller's: free with its shape's `deinit`, then
-///   `grower.free` its bytes. Null if this seed doesn't fit.
+/// @returns {?Planted} the caller's, or null if this seed doesn't fit.
 pub fn plant(s: Settings, field: *const CellField, cell: Hex, attempt: u32, grower: anytype, gpa: std.mem.Allocator) error{ BadTree, OutOfMemory }!?Planted {
     const c = field.get(cell) orelse return null;
     const xz = cell.toWorld(world.hex_size);
@@ -173,36 +173,43 @@ pub fn plant(s: Settings, field: *const CellField, cell: Hex, attempt: u32, grow
     const first_turn = rng.index(Tree.turns);
 
     const bytes = grower.grow(.{ .species = species, .generations = s.generations, .seed = seed }) orelse return null;
-    errdefer grower.free(bytes);
-    const shape: TreeShape = try .parse(gpa, bytes);
+    defer grower.free(bytes);
+    const grown: TreeShape = try .read(bytes);
     var tree: Tree = .{
         .cell = cell,
         .turn = 0,
         .base = .{ .x = xz[0], .y = c.height, .z = xz[1] },
         .radius = s.trunkRadius(c.radius),
-        .trunk_height = shape.trunk_height * s.trunkRadius(c.radius),
+        .trunk_height = grown.trunk_height * s.trunkRadius(c.radius),
         .shade = shade,
     };
-    if (shape.reach * tree.radius <= s.max_crown) {
-        for (0..Tree.turns) |k| {
-            tree.turn = @intCast((first_turn + k) % Tree.turns);
-            if (fits(s, tree, shape, field)) return .{ .tree = tree, .shape = shape };
-        }
+    if (grown.reach * tree.radius > s.max_crown or !mayFit(s, tree, grown.lowest, field)) return null;
+    const shape = try grown.keep(gpa);
+    for (0..Tree.turns) |k| {
+        tree.turn = @intCast((first_turn + k) % Tree.turns);
+        if (clears(tree, shape.crown, field, s.clearance) and clears(tree, shape.lean, field, s.trunk_clearance)) return .{ .tree = tree, .shape = shape };
     }
     shape.deinit(gpa);
-    grower.free(bytes);
     return null;
 }
 
-/// Whether nothing of `tree` hangs too low over the ground.
-fn fits(s: Settings, tree: Tree, shape: TreeShape, field: *const CellField) bool {
-    return clears(tree, shape.crown, field, s.clearance) and clears(tree, shape.lean, field, s.trunk_clearance);
+/// Whether the corner of `tree` that hangs lowest clears the ground at any
+/// turn: nearly every misfit fails here, before its underside is worked out.
+fn mayFit(s: Settings, tree: Tree, lowest: Vec3, field: *const CellField) bool {
+    var t = tree;
+    for (0..Tree.turns) |k| {
+        t.turn = @intCast(k);
+        const p = t.toWorld(lowest);
+        // A hair looser than `clears`, whose bins round down.
+        if (p.y >= field.ceiling(p.x, p.z, 0) + s.clearance - 1e-3) return true;
+    }
+    return false;
 }
 
 /// Whether `bins` of `tree`'s underside hang `clearance` over the ground.
 fn clears(tree: Tree, bins: []const TreeShape.Bin, field: *const CellField, clearance: f32) bool {
     for (bins) |b| {
-        const p = tree.toWorld(.{ .x = b.x, .y = b.y, .z = b.z });
+        const p = tree.toWorld(b);
         // Lowest first: past the highest cell, the rest clear too.
         if (p.y >= field.highest + clearance) return true;
         if (p.y < field.ceiling(p.x, p.z, TreeShape.bin_reach * tree.radius) + clearance) return false;
@@ -232,7 +239,7 @@ pub const Grove = struct {
             const shape = planted.shape;
             if (t.base.planDistance(p) > shape.reach * t.radius + reach) continue;
             for ([_][]const TreeShape.Bin{ shape.crown, shape.lean }) |bins| for (bins) |b| {
-                const w = t.toWorld(.{ .x = b.x, .y = b.y, .z = b.z });
+                const w = t.toWorld(b);
                 if (w.y >= top) break; // lowest first
                 if (w.planDistance(p) < reach + TreeShape.bin_reach * t.radius) return true;
             };
@@ -246,24 +253,14 @@ const Chunk = @import("Chunk.zig");
 const Terrain = @import("Terrain.zig");
 const test_data = @import("test_data.zig");
 
-/// The field round chunk `coord`, `height(cell)` high, every top `radius`.
-fn testField(coord: Hex, height: fn (Hex) f32, radius: f32) CellField {
-    var buf: [Hex.rangeCount(CellField.rings)]Hex = undefined;
-    var cells: [buf.len]Chunk.Cell = undefined;
-    for (coord.toHigherRes(world.chunk_radius).spiral(CellField.rings, &buf), &cells) |h, *c| {
-        c.* = .{ .q = h.q, .r = h.r, .height = height(h), .radius = radius };
-    }
-    return CellField.init(coord, std.mem.sliceAsBytes(&cells)) catch unreachable;
+fn plain(_: Hex) CellField.Cell {
+    return .{ .height = 5, .radius = 1.3 };
 }
-
-fn plain(_: Hex) f32 {
-    return 5;
+fn slope(h: Hex) CellField.Cell {
+    return .{ .height = 15 + 1.5 * @as(f32, @floatFromInt(h.q)), .radius = 1.3 };
 }
-fn slope(h: Hex) f32 {
-    return 15 + 1.5 * @as(f32, @floatFromInt(h.q));
-}
-fn pit(h: Hex) f32 {
-    return if (h.eql(.{ .q = 3, .r = 0 })) 0 else 36;
+fn pit(h: Hex) CellField.Cell {
+    return .{ .height = if (h.eql(.{ .q = 3, .r = 0 })) 0 else 36, .radius = 1.3 };
 }
 
 /// Every vertex and tri middle of `p` but its trunk's up to the first fork.
@@ -291,24 +288,24 @@ fn plantAny(s: Settings, field: *const CellField, cell: Hex) !?Planted {
 test "plant: plain ground and steep slopes get trees that touch nothing, a pit none" {
     const s: Settings = .{};
     const cell: Hex = .{ .q = 3, .r = 0 };
-    inline for (.{ plain, slope }) |height| {
-        const f = testField(.zero, height, 1.3);
+    inline for (.{ plain, slope }) |cellAt| {
+        const f = test_data.field(.zero, cellAt);
         const p = try plantAny(s, &f, cell) orelse return error.NoTree;
         defer p.shape.deinit(testing.allocator);
         try testing.expectApproxEqAbs(1.3 * (1 - s.margin), p.tree.radius, 1e-5);
         try testing.expect(p.shape.reach * p.tree.radius <= s.max_crown);
         try expectClear(&f, p, s.clearance);
     }
-    try testing.expectEqual(null, try plantAny(s, &testField(.zero, pit, 1.3), cell));
+    try testing.expectEqual(null, try plantAny(s, &test_data.field(.zero, pit), cell));
 }
 
 test "plant: no crown past the limit" {
-    const f = testField(.zero, plain, 1.3);
+    const f = test_data.field(.zero, plain);
     try testing.expectEqual(null, try plantAny(.{ .max_crown = 1 }, &f, .{ .q = 3, .r = 0 }));
 }
 
 test "a slope turns some trees away: the fit is what keeps them clear" {
-    const f = testField(.zero, slope, 1.3);
+    const f = test_data.field(.zero, slope);
     var turned_away: usize = 0;
     var fitting: usize = 0;
     for (test_data.trees) |bytes| {
@@ -316,10 +313,12 @@ test "a slope turns some trees away: the fit is what keeps them clear" {
         defer shape.deinit(testing.allocator);
         const xz = (Hex{ .q = 3, .r = 0 }).toWorld(world.hex_size);
         var t: Tree = .forTest(xz[0], xz[1], 1.04);
-        t.base.y = slope(.{ .q = 3, .r = 0 });
+        t.base.y = slope(.{ .q = 3, .r = 0 }).height;
         for (0..Tree.turns) |k| {
             t.turn = @intCast(k);
-            if (fits(.{}, t, shape, &f)) fitting += 1 else turned_away += 1;
+            const fits = clears(t, shape.crown, &f, ground.head_height);
+            if (fits) fitting += 1 else turned_away += 1;
+            if (fits) try testing.expect(mayFit(.{}, t, shape.lowest, &f));
         }
     }
     try testing.expect(turned_away > 0 and fitting > 0);
@@ -330,13 +329,15 @@ test "the fixture's trees: clear of the real ground, apart, off the spawn cell, 
     const s: Settings = .{};
     var cells: std.ArrayListUnmanaged(Hex) = .empty;
     defer cells.deinit(testing.allocator);
-    const own = try cellsOver(s, &field, testing.allocator, &cells);
+    try cellsOver(s, &field, testing.allocator, &cells);
     var terrain: Terrain = .init(testing.allocator, world.chunk_radius, world.hex_size);
     defer terrain.deinit();
     try terrain.insert(try Chunk.parse(test_data.chunk_bytes));
+    var own: usize = 0;
     var n_planted: usize = 0;
     for (cells.items, 0..) |cell, i| {
-        try testing.expectEqual(i < own, cell.toLowerRes(world.chunk_radius).eql(.zero));
+        // Its own come first.
+        if (cell.toLowerRes(world.chunk_radius).eql(.zero)) own += 1 else try testing.expect(i >= own);
         try testing.expect(cell.distance(.zero) > s.spawn_rings);
         for (cells.items[i + 1 ..]) |o| try testing.expect(cell.distance(o) > s.spacing);
         const p = try plantAny(s, &field, cell) orelse continue;
@@ -346,7 +347,7 @@ test "the fixture's trees: clear of the real ground, apart, off the spawn cell, 
         try expectClear(&field, p, s.clearance);
         // Against the drawn tris too, the trunk included.
         for (p.shape.vertices) |v| {
-            const w = p.tree.toWorld(.{ .x = v[0], .y = v[1], .z = v[2] });
+            const w = p.tree.toWorld(v);
             if (terrain.heightAt(w.x, w.z)) |y| try testing.expect(w.y >= y - 1e-3);
         }
     }

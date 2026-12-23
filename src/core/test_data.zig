@@ -3,8 +3,12 @@
 //! `core`. Tests only. gen-ffi's `fixture_is_current` test fails when it
 //! goes stale; `UPDATE_FIXTURE=1 cargo test` (in `gen-ffi/`) remakes it.
 //! Also the stand-ins for `Edits` that placement tests build chunks with.
+const std = @import("std");
+const CellField = @import("CellField.zig");
+const Chunk = @import("Chunk.zig");
 const Hex = @import("Hex.zig");
 const Choice = @import("trees.zig").Choice;
+const world = @import("world.zig");
 
 pub const chunk_bytes = @embedFile("chunk_0_0");
 /// The cells of chunk 0,0 and the 6 round it (`ac_cells_round`).
@@ -15,7 +19,7 @@ pub const trees: [2 * trees_per_species][]const u8 = split: {
     var out: [2 * trees_per_species][]const u8 = undefined;
     var at: usize = 0;
     for (&out) |*t| {
-        const len = @import("std").mem.readInt(u32, all[at..][0..4], .little);
+        const len = Chunk.readInt(u32, all, at);
         t.* = all[at + 4 ..][0..len];
         at += 4 + len;
     }
@@ -32,6 +36,19 @@ pub const Grower = struct {
     }
     pub fn free(_: Grower, _: []const u8) void {}
 };
+
+/// The field round chunk `coord` of a made-up world.
+/// @param cellAt {fn (Hex) CellField.Cell} its cells, wherever they're seen from.
+pub fn field(coord: Hex, cellAt: fn (Hex) CellField.Cell) CellField {
+    var buf: [Hex.rangeCount(CellField.rings)]Hex = undefined;
+    var cells: [buf.len]Chunk.Cell = undefined;
+    for (coord.toHigherRes(world.chunk_radius).spiral(CellField.rings, &buf), &cells) |h, *c| {
+        const cell = cellAt(h);
+        c.* = .{ .q = h.q, .r = h.r, .height = cell.height, .radius = cell.radius };
+    }
+    return CellField.init(coord, std.mem.sliceAsBytes(&cells)) catch unreachable;
+}
+
 pub const chunk_coord: Hex = .zero;
 /// apicult's cases for its seam draw rule (`ENTANGLED_SEAM_DRAWN_TABLE`),
 /// copied by gen-ffi's `drawn_table_is_current`.

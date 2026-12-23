@@ -51,7 +51,7 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | droop | `KINDS` in flora.rs: `world.gravity` | pine 0.2, broadleaf 0.3 | 0 tris; more droop and fewer pines fit the ground |
 | crown | `trees.max_crown` | 16 m | wider than this and the seed is dropped; the most `CellField` allows |
 | seeds a cell | `trees.max_seeds` | 24 | CPU: about 1 in 20 cells tries them all and stays bare |
-| seeds a frame | `TerrainStream.tree_seeds_per_frame` | 2 | CPU: at most 0.8 ms a seed natively |
+| seeds a frame | `TerrainStream.tree_seeds_per_frame` | 2 | CPU: at most 0.6 ms a seed natively |
 | foliage | `KINDS` in flora.rs: `foliage` density, `perTip`; `widen` (7 for needles) | 4 tris a needle or leaf (a kite, both sides) | wider needles cost fragments only |
 | odds | `trees.grove_odds` | 0.7 | × the grove level, per small enough cell |
 | groves | `trees.grove_scale` (60 m), `trees.grove_levels` ({0.42, 0.6}) | | where trees grow at all |
@@ -124,9 +124,9 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
   Trees are up to about 21 m tall now, and some are fuller.
 - Fixture chunk: still 5 trees, 6,526 → 7,802 tris. The 19 chunks round the spawn point:
   62 trees, 83,871 → 99,298 tris. Still one mesh and one draw call a chunk. Measured.
-- CPU: 0.41 ms a seed natively, ground fit included, 0.8 ms at most; most cells take 1 or 2
-  seeds. On the web, 36 s of walking in headless Chromium at 60 fps: 0.1 ms a frame in the
-  middle, 7.3 ms in the worst one, no frame missed. Measured.
+- CPU: 0.18 ms a seed natively, ground fit included, 0.6 ms at most; most cells take 1 or 2
+  seeds. On the web, 24 s of walking in headless Chromium at 60 fps: 0.1 ms a frame in the
+  middle, 6 ms in the worst one, no frame missed. Measured.
 
 ### 2026-12-23: flora-core's leaner wood
 

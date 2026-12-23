@@ -1,7 +1,7 @@
 //! A chunk's props as one placement, on ground its trees (`trees`) already
-//! stand on: its stones (`stones`), then its
-//! shrooms (`shrooms`, which take some stones' places, and drop those at a trunk), then the stones a
-//! stored dig clears (`stones.dropNearEdits`), last so the infants were
+//! stand on: its stones (`stones`), then its shrooms (`shrooms`, which take
+//! some stones' places, and drop those at a trunk), then the stones a stored
+//! dig clears (`stones.dropNearEdits`), last so the infants were
 //! placed against the stones as placed. Call this, not the parts alone: a
 //! dug chunk then holds just what a fresh build with its edits would.
 const std = @import("std");
@@ -53,9 +53,9 @@ test "among trees: no stone or shroom meets a trunk, branch or leaf" {
     const field: CellField = try .init(.zero, test_data.cells_round_bytes);
     // A thick grove of thick trunks, so both stones and shrooms meet some.
     var forest: Forest = .init(testing.allocator, .{ .margin = 0.1, .levels = .{ 0, 0.01 }, .odds = 1 });
-    defer forest.deinit(test_data.Grower{});
+    defer forest.deinit();
     try forest.add(.zero, field);
-    while (try forest.growNext(.zero, test_data.Grower{})) {}
+    while (!forest.ready(.zero)) try forest.growNext(.zero, test_data.Grower{});
     var list: std.ArrayListUnmanaged(trees.Planted) = .empty;
     defer list.deinit(testing.allocator);
     _ = try forest.over(.zero, testing.allocator, &list);

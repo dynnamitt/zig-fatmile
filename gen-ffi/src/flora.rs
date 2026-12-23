@@ -16,8 +16,10 @@
 
 use flora_core::growth::grow;
 use flora_core::mesh::{Mesh, card::Card, tree::of_tree};
+use flora_core::species::fields::{SparseForm, SparseLeaves, SparseNeedles};
 use flora_core::species::{Foliage, Resolved, load};
 use std::ops::RangeInclusive;
+use std::sync::LazyLock;
 
 const MAGIC: &[u8; 4] = b"FLTR";
 const VERSION: u32 = 3;
@@ -53,11 +55,15 @@ const KINDS: [Kind; 2] = [
         widen: 1.0,
     },
 ];
-/// What a tree may ask for (`Choice`); past these flora's own hard ranges or
-/// our `u16` indices would give out.
+/// `KINDS`' forms as flora reads them.
+static FORMS: LazyLock<Vec<Resolved>> = LazyLock::new(|| {
+    let read = |kind: &Kind| load(kind.form).unwrap_or_else(|e| panic!("a game species: {e}"));
+    KINDS.iter().map(read).collect()
+});
+/// How many generations a tree may have (`core.trees.Choice` repeats it):
+/// past it a full one may outgrow our `u16` indices. The other choices have
+/// flora's own hard ranges.
 const GENERATIONS: RangeInclusive<u32> = 3..=8;
-const SLENDERNESS: RangeInclusive<f32> = 1.0..=4.0;
-const FOLIAGE: RangeInclusive<f32> = 0.5..=4.0;
 /// Fewest tris of a tree with a crown: some seeds lose their branches
 /// early and leave a bare stump.
 const MIN_TRIS: usize = 350;
@@ -86,40 +92,49 @@ struct Grown {
 }
 
 impl Choice {
-    /// The species as flora grows it, or `None` for a choice out of range.
-    fn resolved(&self) -> Option<Resolved> {
-        let kind = KINDS.get(self.species as usize)?;
-        let in_range = GENERATIONS.contains(&self.generations)
-            && SLENDERNESS.contains(&self.slenderness)
-            && FOLIAGE.contains(&self.foliage);
-        let base = in_range
-            .then(|| load(kind.form).unwrap_or_else(|e| panic!("the game's own species: {e}")))?;
-        let mut form = base.form;
-        form.depth = self.generations;
-        form.base_r /= f64::from(self.slenderness);
+    /// The species as flora grows it. Panics on a choice no tree can have: the
+    /// game's settings are wrong then, and no other seed would help.
+    fn resolved(&self) -> Resolved {
+        assert!(GENERATIONS.contains(&self.generations), "{self:?}");
+        let base = FORMS[self.species as usize].clone();
+        let refused = |errors: Vec<String>| -> ! { panic!("{self:?}: {}", errors.join(" ")) };
+        let form = base
+            .form
+            .with(&SparseForm {
+                depth: Some(self.generations.into()),
+                base_r: Some(base.form.base_r / f64::from(self.slenderness)),
+                ..Default::default()
+            })
+            .unwrap_or_else(|e| refused(e));
+        let times = f64::from(self.foliage);
         let foliage = match base.foliage {
-            Foliage::Needles(mut needles) => {
-                needles.density *= f64::from(self.foliage);
-                Foliage::Needles(needles)
-            }
-            Foliage::Leaves(mut leaves) => {
-                leaves.per_tip = (leaves.per_tip as f32 * self.foliage).round() as u32;
-                Foliage::Leaves(leaves)
-            }
-            other => other,
-        };
-        Some(Resolved {
+            Foliage::Needles(needles) => needles
+                .with(&SparseNeedles {
+                    density: Some(needles.density * times),
+                    ..Default::default()
+                })
+                .map(Foliage::Needles),
+            Foliage::Leaves(leaves) => leaves
+                .with(&SparseLeaves {
+                    per_tip: Some((f64::from(leaves.per_tip) * times).round()),
+                    ..Default::default()
+                })
+                .map(Foliage::Leaves),
+            other => Ok(other),
+        }
+        .unwrap_or_else(|e| refused(e));
+        Resolved {
             seed: self.seed,
             form,
             foliage,
             ..base
-        })
+        }
     }
 
-    /// The tree, or `None` for a choice out of range, or a seed that leaves a
-    /// bare stump or more vertices than an index holds.
+    /// The tree, or `None` for a seed that leaves a bare stump or more
+    /// vertices than an index holds.
     fn grow(&self) -> Option<Grown> {
-        let species = self.resolved()?;
+        let species = self.resolved();
         let tree = grow(&species);
         let widen = KINDS[self.species as usize].widen;
         let mesh = wider(of_tree(&tree, &species), widen).with_flat_cards();
@@ -203,13 +218,13 @@ fn encode(species: u32, tree: &Grown) -> Vec<u8> {
 /// `gen_free`.
 ///
 /// @param species {u32} — its place in `KINDS`.
-/// @param generations {u32} — how many times it forks, 3 to 8.
-/// @param slenderness {f32} — how many times thinner its trunk is, 1 to 4.
-/// @param foliage {f32} — how many times the needles or leaves, 0.5 to 4.
+/// @param generations {u32} — how many times it forks (`GENERATIONS`).
+/// @param slenderness {f32} — how many times thinner its trunk is.
+/// @param foliage {f32} — how many times the needles or leaves.
 /// @param seed {u32} — which tree of these.
 /// @param out_len {*mut usize} — receives the byte count, 0 with null.
-/// @returns {*mut u8} the bytes, or null if a choice is out of range or this
-///   seed's tree is a bare stump or too big: try another seed.
+/// @returns {*mut u8} the bytes, or null if this seed's tree is a bare stump
+///   or too big: try another. A choice no tree can have stops the game.
 ///
 /// # Safety
 /// `out_len` must be valid for a write.
@@ -311,8 +326,8 @@ mod tests {
         species().for_each(|s| {
             let most = |seed| Choice {
                 generations: *GENERATIONS.end(),
-                slenderness: *SLENDERNESS.end(),
-                foliage: 3.0,
+                slenderness: 4.0,
+                foliage: 2.0,
                 ..choice(s, seed)
             };
             assert!((1..=40).any(|seed| most(seed).grow().is_some()));
@@ -320,8 +335,8 @@ mod tests {
     }
 
     #[test]
-    fn choices_out_of_range_grow_nothing() {
-        let good = choice(0, 3);
+    fn a_choice_no_tree_can_have_panics() {
+        let good = choice(1, 3);
         [
             Choice { species: 2, ..good },
             Choice {
@@ -332,13 +347,14 @@ mod tests {
                 slenderness: f32::NAN,
                 ..good
             },
+            // 21 leaves a tip; flora allows 16.
             Choice {
-                foliage: 9.0,
+                foliage: 3.0,
                 ..good
             },
         ]
-        .iter()
-        .for_each(|c| assert!(c.grow().is_none(), "{c:?}"));
+        .into_iter()
+        .for_each(|c| assert!(std::panic::catch_unwind(|| c.resolved()).is_err(), "{c:?}"));
     }
 
     /// The fixture is each species' firsts, each tree's byte count (`u32`)
