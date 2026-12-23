@@ -53,12 +53,9 @@ pub const Settings = struct {
 /// Steps past a chunk's own cells whose trees may reach over them: a crown
 /// reaches `max_reach` from its trunk, and a hex `hex_size` from its centre.
 pub const outer_rings: u32 = 2;
-/// The longest crown the library may hold, in trunk radii (flora.rs's `MAX_REACH`).
-pub const max_reach: f32 = 6.5;
-
 comptime {
     const s: Settings = .{};
-    const crown = max_reach * (s.max_top - s.margin);
+    const crown = TreeLibrary.max_reach * (s.max_top - s.margin);
     // Centres `k` steps apart are at least `1.5·k` hex sizes apart.
     std.debug.assert(crown + world.hex_size < 1.5 * world.hex_size * (outer_rings + 1));
     // `CellField` holds the ground under the outermost trees' crowns, and
@@ -69,19 +66,18 @@ comptime {
     std.debug.assert(TreeLibrary.trunk_lean * (s.max_top - s.margin) <= s.margin);
 }
 
-/// Appends the trees that reach over chunk `coord`: its own (`isOwn`) and
-/// those up to `outer_rings` round it.
-/// @param field {*const CellField} the cells round `coord`.
-pub fn forChunk(s: Settings, library: *const TreeLibrary, field: *const CellField, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Tree)) error{OutOfMemory}!void {
+/// Appends the trees that reach over the middle chunk of `field`: its own
+/// first, then those up to `outer_rings` round it.
+/// @returns {usize} how many are its own.
+pub fn forChunk(s: Settings, library: *const TreeLibrary, field: *const CellField, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Tree)) error{OutOfMemory}!usize {
     var buf: [Hex.rangeCount(world.chunk_radius + outer_rings)]Hex = undefined;
-    for (field.center.spiral(world.chunk_radius + outer_rings, &buf)) |cell| {
-        if (at(s, library, field, cell)) |t| try out.append(gpa, t);
-    }
-}
-
-/// Whether tree `t` stands on a cell of chunk `coord`.
-pub fn isOwn(t: Tree, coord: Hex) bool {
-    return t.cell.toLowerRes(world.chunk_radius).eql(coord);
+    const cells = field.center.spiral(world.chunk_radius + outer_rings, &buf);
+    const n_own = Hex.rangeCount(world.chunk_radius);
+    const before = out.items.len;
+    for (cells[0..n_own]) |c| if (at(s, library, field, c)) |t| try out.append(gpa, t);
+    const own = out.items.len - before;
+    for (cells[n_own..]) |c| if (at(s, library, field, c)) |t| try out.append(gpa, t);
+    return own;
 }
 
 /// The tree on `cell`, if it grows one.
@@ -101,7 +97,9 @@ fn roll(s: Settings, field: *const CellField, cell: Hex) ?u64 {
     if (c.radius > s.max_top or c.radius <= s.margin or cell.distance(.zero) <= s.spawn_rings) return null;
     const xz = cell.toWorld(world.hex_size);
     var rng: Rng = .init(s.seed, cell, 0);
-    if (rng.unit() >= s.odds * s.noise.level(s.levels, xz[0], xz[1])) return null;
+    const u = rng.unit();
+    // Most often the draw alone decides, without the noise.
+    if (u >= s.odds or u >= s.odds * s.noise.level(s.levels, xz[0], xz[1])) return null;
     return rng.inner.next();
 }
 
@@ -139,8 +137,8 @@ fn fit(s: Settings, library: *const TreeLibrary, field: *const CellField, cell: 
 fn clears(tree: Tree, bins: []const TreeLibrary.Bin, field: *const CellField, clearance: f32) bool {
     for (bins) |b| {
         const p = tree.toWorld(.{ .x = b.x, .y = b.y, .z = b.z });
-        // Lowest first: past the world's top, the rest clear too.
-        if (p.y >= world.max_height + clearance) return true;
+        // Lowest first: past the highest cell, the rest clear too.
+        if (p.y >= field.highest + clearance) return true;
         if (p.y < field.ceiling(p.x, p.z, TreeLibrary.bin_reach * tree.radius) + clearance) return false;
     }
     return true;
@@ -182,15 +180,14 @@ const Chunk = @import("Chunk.zig");
 const Terrain = @import("Terrain.zig");
 const test_data = @import("test_data.zig");
 
-/// Every cell of the field, `height(cell)` high, its top `radius`.
-fn testField(height: fn (Hex) f32, radius: f32) CellField {
-    var f: CellField = .{ .center = .zero, .cells = @splat(null) };
+/// The field round chunk `coord`, `height(cell)` high, every top `radius`.
+fn testField(coord: Hex, height: fn (Hex) f32, radius: f32) CellField {
     var buf: [Hex.rangeCount(CellField.rings)]Hex = undefined;
-    const side = 2 * CellField.rings + 1;
-    for (Hex.spiral(.zero, CellField.rings, &buf)) |h| {
-        f.cells[@intCast((h.q + CellField.rings) * side + h.r + CellField.rings)] = .{ .height = height(h), .radius = radius };
+    var cells: [buf.len]Chunk.Cell = undefined;
+    for (coord.toHigherRes(world.chunk_radius).spiral(CellField.rings, &buf), &cells) |h, *c| {
+        c.* = .{ .q = h.q, .r = h.r, .height = height(h), .radius = radius };
     }
-    return f;
+    return CellField.init(coord, std.mem.sliceAsBytes(&cells)) catch unreachable;
 }
 
 fn plain(_: Hex) f32 {
@@ -222,18 +219,18 @@ test "fit: plain ground and steep slopes get trees that touch nothing, a pit non
     const s: Settings = .{};
     const cell: Hex = .{ .q = 3, .r = 0 };
     inline for (.{ plain, slope }) |height| {
-        const f = testField(height, 1.3);
+        const f = testField(.zero, height, 1.3);
         const t = fit(s, &library, &f, cell) orelse return error.NoTree;
         try testing.expectApproxEqAbs(1.15, t.radius, 1e-5);
         try expectClear(&library, &f, t, s.clearance);
     }
-    try testing.expectEqual(null, fit(s, &library, &testField(pit, 1.3), cell));
+    try testing.expectEqual(null, fit(s, &library, &testField(.zero, pit, 1.3), cell));
 }
 
 test "a slope turns some trees away: the fit is what keeps them clear" {
     const library = try TreeLibrary.parse(testing.allocator, test_data.tree_bytes);
     defer library.deinit();
-    const f = testField(slope, 1.3);
+    const f = testField(.zero, slope, 1.3);
     var t = fit(.{}, &library, &f, .{ .q = 3, .r = 0 }).?;
     var turned_away: usize = 0;
     var fits: usize = 0;
@@ -252,13 +249,12 @@ test "the fixture's trees: clear of the real ground, apart, off the spawn cell, 
     const s: Settings = .{};
     var list: std.ArrayListUnmanaged(Tree) = .empty;
     defer list.deinit(testing.allocator);
-    try forChunk(s, &library, &field, testing.allocator, &list);
+    const own = try forChunk(s, &library, &field, testing.allocator, &list);
     var terrain: Terrain = .init(testing.allocator, world.chunk_radius, world.hex_size);
     defer terrain.deinit();
     try terrain.insert(try Chunk.parse(test_data.chunk_bytes));
-    var own: usize = 0;
     for (list.items, 0..) |t, i| {
-        own += @intFromBool(isOwn(t, .zero));
+        try testing.expectEqual(i < own, t.cell.toLowerRes(world.chunk_radius).eql(.zero));
         try testing.expect(t.cell.distance(.zero) > s.spawn_rings);
         try testing.expect(t.radius <= s.max_top - s.margin);
         for (list.items[i + 1 ..]) |o| try testing.expect(t.cell.distance(o.cell) > s.spacing);
@@ -279,18 +275,12 @@ test "neighbouring chunks work out the same trees where they overlap" {
     // The same generated cells seen from two chunks' fields: a slope, whose
     // cells are known everywhere.
     const s: Settings = .{ .levels = .{ 0, 0.01 }, .odds = 0.3 };
-    const a = testField(slope, 1.3);
-    var b = a;
-    b.center = Hex.toHigherRes(.{ .q = 1, .r = 0 }, world.chunk_radius);
-    const side = 2 * CellField.rings + 1;
-    var buf: [Hex.rangeCount(CellField.rings)]Hex = undefined;
-    for (b.center.spiral(CellField.rings, &buf)) |h| {
-        b.cells[@intCast((h.q - b.center.q + CellField.rings) * side + h.r - b.center.r + CellField.rings)] = .{ .height = slope(h), .radius = 1.3 };
-    }
+    const a = testField(.zero, slope, 1.3);
+    const b = testField(.{ .q = 1, .r = 0 }, slope, 1.3);
     var lists: [2]std.ArrayListUnmanaged(Tree) = @splat(.empty);
     defer for (&lists) |*l| l.deinit(testing.allocator);
-    try forChunk(s, &library, &a, testing.allocator, &lists[0]);
-    try forChunk(s, &library, &b, testing.allocator, &lists[1]);
+    _ = try forChunk(s, &library, &a, testing.allocator, &lists[0]);
+    _ = try forChunk(s, &library, &b, testing.allocator, &lists[1]);
     var shared: usize = 0;
     for (lists[0].items) |t| {
         if (t.cell.distance(b.center) > world.chunk_radius + outer_rings) continue;

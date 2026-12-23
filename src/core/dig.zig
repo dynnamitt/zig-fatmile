@@ -9,10 +9,11 @@
 //!
 //! A cell can't be dug when it is at or below its lowest neighbour, at
 //! `world.min_height` (`floor`), when it or a neighbour isn't loaded
-//! (`no_cell`), or when a youth, adult or ancient shroom stands on a part
-//! the dig touches (`shroom`, `blocks`). Infants and stones never stop a
-//! dig; it clears them. Nor when a tree stands on it (`tree`); beside one is
-//! fine, as its trunk keeps to its own top. Heights are the current ones, edits included.
+//! (`no_cell`), or when something a dig can't clear stands there (`blocked`):
+//! a tree on the cell (beside one is fine, as its trunk keeps to its own
+//! top), or a youth, adult or ancient shroom on a part the dig touches
+//! (`blocks`). Infants and stones never stop a dig; it clears them. Heights
+//! are the current ones, edits included.
 const std = @import("std");
 const Blockers = @import("Blockers.zig");
 const Edits = @import("Edits.zig");
@@ -29,11 +30,9 @@ pub const Verdict = union(enum) {
     can_dig: Dig,
     /// At or below its lowest neighbour, or at `world.min_height`.
     floor,
-    /// A youth, adult or ancient shroom stands on a part the dig touches
-    /// (`blocks`). Only `verdictAt` gives it.
-    shroom,
-    /// A tree's trunk fills the cell's top. Only `verdictAt` gives it.
-    tree,
+    /// A tree stands on it, or a youth, adult or ancient shroom on a part the
+    /// dig touches (`blocks`). Only `verdictAt` gives it.
+    blocked,
     /// The cell or one of its neighbours isn't loaded.
     no_cell,
 };
@@ -102,26 +101,27 @@ pub fn face(terrain: *const Terrain, cell: Hex, toward: u6) ?Face {
 
 /// The whole rule for loaded cell `cell` of `terrain`: `verdict` from its
 /// own and its 6 neighbours' face heights (`Terrain.faceRim`), and for a
-/// `can_dig` cell `shroom` if a shroom in a chunk holding it `blocks` it.
+/// `can_dig` cell `blocked` if a tree stands on it, or a shroom in a chunk
+/// holding it `blocks` it.
 /// @param terrain {*const Terrain} the loaded chunks, edits included.
 /// @param cell {Hex} the cell to dig.
 /// @param blockers {*const Blockers} the chunks' placed shrooms.
 /// @param holding {[]const Hex} the chunks a dig of `cell` rebuilds
 ///   (`Edits.chunksHolding`).
 /// @returns {Verdict} `no_cell` if `cell` isn't loaded or a holding chunk
-///   has no shrooms placed yet, else `tree`, `shroom` or `verdict`.
+///   has no shrooms placed yet, else `blocked` or `verdict`.
 pub fn verdictAt(terrain: *const Terrain, cell: Hex, blockers: *const Blockers, holding: []const Hex) Verdict {
     const h = (terrain.faceRim(cell) orelse return .no_cell)[0].y;
     var n: [6]?f32 = undefined;
     for (cell.neighbors(), &n) |nb, *y| y.* = if (terrain.faceRim(nb)) |rim| rim[0].y else null;
     const v = verdict(h, n);
     if (v != .can_dig) return v;
-    if (blockers.treeOn(cell) != null) return .tree;
     for (holding) |c| {
         // A chunk without its shrooms yet would place them after the dig,
         // skipping the dug parts, so a blocking shroom would never show.
-        const list = blockers.by_chunk.get(c) orelse return .no_cell;
-        for (list) |s| if (blocks(terrain, cell, s)) return .shroom;
+        const standing = blockers.by_chunk.get(c) orelse return .no_cell;
+        for (standing.trees) |t| if (t.cell.eql(cell)) return .blocked;
+        for (standing.shrooms) |s| if (blocks(terrain, cell, s)) return .blocked;
     }
     return v;
 }
@@ -218,35 +218,34 @@ test "verdictAt: the fixture's cells, by their own and their neighbours' heights
     try testing.expect(counts.get(.no_cell) > 0);
     try testing.expect(counts.get(.can_dig) > 0);
     try testing.expect(counts.get(.floor) > 0);
-    try testing.expectEqual(0, counts.get(.shroom));
+    try testing.expectEqual(0, counts.get(.blocked));
     try testing.expectEqual(Verdict.no_cell, verdictAt(&terrain, .{ .q = 500, .r = 0 }, &no_blockers, &.{}));
 }
 
 const no_blockers: Blockers = .init(testing.allocator);
 
-test "verdictAt: tree on the cell a tree stands on, not beside it" {
+test "verdictAt: blocked on the cell a tree stands on, not beside it" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
     var terrain = try fixtureTerrain(chunk);
     defer terrain.deinit();
     var b: Blockers = .init(testing.allocator);
     defer b.deinit();
-    try b.set(chunk.coord, &.{});
     const holding = &.{chunk.coord};
     var met: usize = 0;
     for (chunk.cells) |c| {
         const cell = c.hex();
+        try b.set(chunk.coord, &.{}, &.{});
         if (verdictAt(&terrain, cell, &b, holding) != .can_dig) continue;
         met += 1;
         const at = cell.toWorld(world.hex_size);
-        try b.setTrees(chunk.coord, &.{.forTest(at[0], at[1], c.radius - 0.15)});
-        defer b.setTrees(chunk.coord, &.{}) catch unreachable;
-        try testing.expectEqual(Verdict.tree, verdictAt(&terrain, cell, &b, holding));
-        for (cell.neighbors()) |n| try testing.expect(verdictAt(&terrain, n, &b, holding) != .tree);
+        try b.set(chunk.coord, &.{.forTest(at[0], at[1], c.radius - 0.15)}, &.{});
+        try testing.expectEqual(Verdict.blocked, verdictAt(&terrain, cell, &b, holding));
+        for (cell.neighbors()) |n| try testing.expect(verdictAt(&terrain, n, &b, holding) != .blocked);
     }
     try testing.expect(met > 0);
 }
 
-test "verdictAt: shroom where a placed big shroom blocks, no_cell while a holding chunk has none placed" {
+test "verdictAt: blocked where a placed big shroom blocks, no_cell while a holding chunk has none placed" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
     var terrain = try fixtureTerrain(chunk);
     defer terrain.deinit();
@@ -263,12 +262,12 @@ test "verdictAt: shroom where a placed big shroom blocks, no_cell while a holdin
         const plain = verdictAt(&terrain, c.hex(), &no_blockers, &.{});
         if (plain != .can_dig) continue;
         try testing.expectEqual(Verdict.no_cell, verdictAt(&terrain, c.hex(), &b, holding));
-        try b.set(chunk.coord, list.items);
+        try b.set(chunk.coord, &.{}, list.items);
         defer b.remove(chunk.coord);
         var any = false;
         for (list.items) |s| any = any or blocks(&terrain, c.hex(), s);
         const v = verdictAt(&terrain, c.hex(), &b, holding);
-        try testing.expectEqual(if (any) Verdict.shroom else plain, v);
+        try testing.expectEqual(if (any) Verdict.blocked else plain, v);
         blocked += @intFromBool(any);
     }
     try testing.expect(blocked > 0);

@@ -62,8 +62,8 @@ pub const Piece = struct {
     far: ?rl.Mesh = null,
     /// Its props at the near level, while the eye is within `near_to` of it.
     near: ?rl.Mesh = null,
-    /// How far from the eye the near mesh shows.
-    near_to: f32 = core.PropMesh.near_distance,
+    /// How far from the eye the near mesh shows; null for props with one level.
+    near_to: ?f32 = core.PropMesh.near_distance,
 
     /// Frees its meshes.
     pub fn unload(p: Piece) void {
@@ -137,9 +137,10 @@ pub fn draw(pieces: []const Piece, frustum: core.Frustum, eye: core.Vec3, m: Mat
     for (pieces) |p| {
         if (p.far == null and p.near == null) continue;
         if (!frustum.touches(p.bounds) or core.sky.hiddenByFog(p.bounds, eye)) continue;
-        const split: f32 = if (p.near != null) p.near_to else 0;
+        const near_to = p.near_to orelse 0;
+        const split: f32 = if (p.near != null) near_to else 0;
         const draws = [_]struct { ?rl.Mesh, f32, f32 }{
-            .{ p.near, 0, p.near_to },
+            .{ p.near, 0, near_to },
             .{ p.far, split, core.PropMesh.far_distance },
         };
         for (draws) |d| {

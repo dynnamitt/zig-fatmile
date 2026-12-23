@@ -122,7 +122,7 @@ pub fn bigRng(s: Settings, cell: Hex) Rng {
 }
 
 /// Appends chunk `chunk`'s shrooms to `out`, and removes from `stone_list`
-/// the stones under a big one and those hanging over onto an infant. Part
+/// the stones at a trunk, under a big one or hanging over onto an infant. Part
 /// of `props.forChunk`, which then drops the stones a dig clears.
 /// @param edits {anytype} has `fn edited(Hex) bool` and
 ///   `fn original(Hex) ?f32` (`Edits`): parts touching an edited cell grow
@@ -138,6 +138,7 @@ pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, grove: Grove, stone_l
 
     var kept: usize = 0;
     for (stone_list.items) |st| {
+        if (grove.atTrunk(st.center, st.reach)) continue;
         if (blocked(s, bigs.items, st.center, st.reach, st.center.add(st.up.scale(st.height)).y)) continue;
         stone_list.items[kept] = st;
         kept += 1;

@@ -10,7 +10,7 @@ const Tree = @This();
 
 /// Turns a tree can take, a sixth of a circle apart.
 pub const turns = 6;
-const h = @sqrt(3.0) / 2.0;
+const h = Hex.half_sqrt_3;
 /// Each turn's cosine and sine.
 const turn_cos_sin = [turns][2]f32{ .{ 1, 0 }, .{ 0.5, h }, .{ -0.5, h }, .{ -1, 0 }, .{ -0.5, -h }, .{ 0.5, -h } };
 
@@ -40,6 +40,13 @@ pub fn blocker(t: Tree) Blocker {
     return .{ .x = t.base.x, .z = t.base.z, .r = t.radius, .lo = t.base.y, .hi = t.base.y + t.trunk_height };
 }
 
+/// How far along a ray its trunk is first met, or null.
+/// @param origin {Vec3} where the ray starts.
+/// @param dir {Vec3} its direction, unit length.
+pub fn hitAlong(t: Tree, origin: Vec3, dir: Vec3) ?f32 {
+    return t.blocker().hitAlong(origin, dir);
+}
+
 /// A tree of trunk `radius` at `x`, `z` on level ground at 0, for tests.
 pub fn forTest(x: f32, z: f32, radius: f32) Tree {
     return .{ .cell = .fromWorld(x, z, 4), .shape = 0, .turn = 0, .base = .{ .x = x, .y = 0, .z = z }, .radius = radius, .trunk_height = 3 * radius, .shade = 1 };
@@ -59,4 +66,12 @@ test "toWorld scales, turns by sixths about the trunk, and moves" {
         try testing.expectApproxEqAbs(7, w.y, 1e-5);
         try testing.expectApproxEqAbs(-4 + 2 * @sin(a), w.z, 1e-5);
     }
+}
+
+test "hitAlong: the trunk, not the air beside or above it" {
+    const t = forTest(0, 0, 1.2);
+    const level: Vec3 = .{ .x = 1, .y = 0, .z = 0 };
+    try testing.expectApproxEqAbs(2.8, t.hitAlong(.{ .x = -4, .y = 1.7, .z = 0 }, level).?, 1e-5);
+    try testing.expectEqual(null, t.hitAlong(.{ .x = -4, .y = 1.7, .z = 1.3 }, level));
+    try testing.expectEqual(null, t.hitAlong(.{ .x = -4, .y = 3.7, .z = 0 }, level));
 }

@@ -1,6 +1,6 @@
 //! A chunk's props as one placement, on ground its trees (`trees`) already
-//! stand on: its stones (`stones`) but for those at a trunk, then its
-//! shrooms (`shrooms`, which take some stones' places), then the stones a
+//! stand on: its stones (`stones`), then its
+//! shrooms (`shrooms`, which take some stones' places, and drop those at a trunk), then the stones a
 //! stored dig clears (`stones.dropNearEdits`), last so the infants were
 //! placed against the stones as placed. Call this, not the parts alone: a
 //! dug chunk then holds just what a fresh build with its edits would.
@@ -28,13 +28,6 @@ const world = @import("world.zig");
 /// @param shroom_out {*std.ArrayListUnmanaged(Shroom)} gets the shrooms.
 pub fn forChunk(chunk: Chunk, edits: anytype, grove: trees.Grove, gpa: std.mem.Allocator, stone_out: *std.ArrayListUnmanaged(Stone), shroom_out: *std.ArrayListUnmanaged(Shroom)) error{OutOfMemory}!void {
     try stones.forChunk(.{}, chunk, edits, gpa, stone_out);
-    var kept: usize = 0;
-    for (stone_out.items) |st| {
-        if (grove.atTrunk(st.center, st.reach)) continue;
-        stone_out.items[kept] = st;
-        kept += 1;
-    }
-    stone_out.shrinkRetainingCapacity(kept);
     try shrooms.forChunk(.{}, chunk, edits, grove, stone_out, gpa, shroom_out);
     stones.dropNearEdits(world.hex_size, chunk, edits, stone_out);
 }
@@ -64,7 +57,7 @@ test "among trees: no stone or shroom meets a trunk, branch or leaf" {
     var list: std.ArrayListUnmanaged(Tree) = .empty;
     defer list.deinit(testing.allocator);
     // A thick grove, so many of them meet.
-    try trees.forChunk(.{ .levels = .{ 0, 0.01 }, .odds = 1 }, &library, &field, testing.allocator, &list);
+    _ = try trees.forChunk(.{ .levels = .{ 0, 0.01 }, .odds = 1 }, &library, &field, testing.allocator, &list);
     try testing.expect(list.items.len >= 5);
     const grove: trees.Grove = .{ .library = &library, .trees = list.items };
     var with: [2]usize = undefined;

@@ -17,14 +17,18 @@ pub const Cell = struct { height: f32, radius: f32 };
 
 center: Hex,
 cells: [side * side]?Cell,
+/// The highest cell's height.
+highest: f32,
 
 /// @param coord {Hex} the middle chunk.
 /// @param bytes {[]const u8} its `ac_cells_round`.
 pub fn init(coord: Hex, bytes: []const u8) error{BadCells}!CellField {
     if (bytes.len % @sizeOf(Chunk.Cell) != 0) return error.BadCells;
-    var f: CellField = .{ .center = coord.toHigherRes(world.chunk_radius), .cells = @splat(null) };
+    var f: CellField = .{ .center = coord.toHigherRes(world.chunk_radius), .cells = @splat(null), .highest = -std.math.inf(f32) };
     for (std.mem.bytesAsSlice(Chunk.Cell, bytes)) |c| {
-        if (f.index(c.hex())) |i| f.cells[i] = .{ .height = c.height, .radius = c.radius };
+        const i = f.index(c.hex()) orelse continue;
+        f.cells[i] = .{ .height = c.height, .radius = c.radius };
+        f.highest = @max(f.highest, c.height);
     }
     return f;
 }
@@ -73,7 +77,7 @@ fn climb(f: *const CellField, h: Hex, x: f32, z: f32, pad: f32) f32 {
     const inf = std.math.inf(f32);
     const cell = f.get(h) orelse return inf;
     const c = h.toWorld(world.hex_size);
-    const apart = @sqrt(3.0) * world.hex_size;
+    const apart = Hex.sqrt_3 * world.hex_size;
     var sum = cell.height;
     var highest = cell.height;
     for (h.neighbors()) |nb| {
@@ -90,7 +94,7 @@ fn climb(f: *const CellField, h: Hex, x: f32, z: f32, pad: f32) f32 {
     return @min(sum, highest);
 }
 
-const apothem = @sqrt(3.0) / 2.0;
+const apothem = Hex.half_sqrt_3;
 
 const testing = std.testing;
 const Terrain = @import("Terrain.zig");

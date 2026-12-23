@@ -15,13 +15,13 @@
 //! | tris | `n_tris × {u16 a, u16 b, u16 c, u16 part}`, counter-clockwise from outside; the trunk's first; `part` is flora's `Part` (0 wood; 2 needle, 3 leaf, 4 bud: flat kites, to be drawn from both sides) |
 
 use flora_core::growth::grow;
-use flora_core::mesh::{Mesh, card::Card, tree::of_tree};
-use flora_core::species::load;
+use flora_core::mesh::{Mesh, card::Card, shapes::SIDES, tree::of_tree};
+use flora_core::species::{Resolved, load};
 
 const MAGIC: &[u8; 4] = b"FLTR";
 const VERSION: u32 = 1;
-/// flora sweeps every branch as a six-sided tube: 12 tris a step.
-const TRIS_PER_STEP: usize = 12;
+/// flora sweeps every branch as a tube: 2 tris a side for each step.
+const TRIS_PER_STEP: usize = 2 * SIDES;
 
 /// A species the game grows, and which of its seeds make the library.
 struct Kind {
@@ -61,7 +61,8 @@ const PER_KIND: usize = 6;
 /// Seeds tried per species before giving up.
 const SEEDS: u32 = 500;
 /// A crown's farthest reach from the trunk's axis, in trunk radii.
-/// `core.trees` counts on it to know which cells a tree may stand over.
+/// `core.TreeLibrary` refuses a longer one: which cells a tree may stand over
+/// is worked out from it.
 const MAX_REACH: f32 = 6.5;
 /// Fewest tris of a tree with a crown: some seeds lose their branches
 /// early and leave a bare stump.
@@ -74,10 +75,9 @@ struct Grown {
 }
 
 impl Kind {
-    /// Its tree of one seed, or `None` if that doesn't suit the game.
-    fn tree(&self, seed: u32) -> Option<Grown> {
-        let json = self.form.replacen('{', &format!(r#"{{"seed":{seed},"#), 1);
-        let species = load(&json).unwrap_or_else(|e| panic!("the game's own species: {e}"));
+    /// The tree of `species`, this kind's with one seed, or `None` if it
+    /// doesn't suit the game.
+    fn tree(&self, species: Resolved) -> Option<Grown> {
         let tree = grow(&species);
         let mesh = wider(of_tree(&tree, &species), self.widen).with_flat_cards();
         let scale = 1.0 / species.form.base_r as f32;
@@ -100,8 +100,14 @@ impl Kind {
 
     /// Its first `PER_KIND` seeds' trees that suit the game.
     fn trees(&self) -> impl Iterator<Item = Grown> + '_ {
+        let form = load(self.form).unwrap_or_else(|e| panic!("the game's own species: {e}"));
         (1..=SEEDS)
-            .filter_map(|seed| self.tree(seed))
+            .filter_map(move |seed| {
+                self.tree(Resolved {
+                    seed,
+                    ..form.clone()
+                })
+            })
             .take(PER_KIND)
     }
 }

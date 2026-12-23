@@ -8,6 +8,7 @@
 //! against the ground to find a shape and turn whose branches touch nothing,
 //! and shrooms keep under it.
 const std = @import("std");
+const Hex = @import("Hex.zig");
 const Tree = @import("Tree.zig");
 const Vec3 = @import("vec.zig").Vec3;
 const TreeLibrary = @This();
@@ -15,21 +16,18 @@ const TreeLibrary = @This();
 /// The species, in the library's order.
 pub const Species = enum(u8) { pine, broadleaf };
 
-/// What a tri belongs to: flora's `Part`.
-pub const Part = enum(u16) {
-    wood,
-    head,
-    needle,
-    leaf,
-    bud,
+pub const Tri = extern struct {
+    a: u16,
+    b: u16,
+    c: u16,
+    /// flora's `Part`: 0 is wood, the rest kinds of foliage.
+    part: u16,
 
-    /// Whether it's half of a flat kite, seen from both sides.
-    pub fn isFoliage(p: Part) bool {
-        return p != .wood;
+    /// Whether it's half of a flat kite (a needle or leaf), seen from both sides.
+    pub fn isFoliage(t: Tri) bool {
+        return t.part != 0;
     }
 };
-
-pub const Tri = extern struct { a: u16, b: u16, c: u16, part: u16 };
 
 /// The lowest point of what hangs over one bin, which is centred on `x`, `z`.
 pub const Bin = struct { x: f32, z: f32, y: f32 };
@@ -41,7 +39,11 @@ pub const bin_reach: f32 = bin_size * std.math.sqrt1_2;
 /// The trunk may lean out over its hexagon by this fraction and still be
 /// over its own hex top (`trees.Settings.margin` is at least that wide).
 pub const trunk_lean: f32 = 0.09;
-const apothem = @sqrt(3.0) / 2.0;
+const apothem = Hex.half_sqrt_3;
+
+/// The longest crown a shape may have, in trunk radii: `trees` works out
+/// from it which cells a tree may stand over. flora.rs picks seeds within it.
+pub const max_reach: f32 = 6.5;
 
 pub const Shape = struct {
     species: Species,
@@ -143,15 +145,14 @@ fn measure(s: *Shape, gpa: std.mem.Allocator, arena: std.mem.Allocator) error{ B
         s.reach = @max(s.reach, std.math.hypot(v[0], v[2]));
         s.height = @max(s.height, v[1]);
     }
-    if (!std.math.isFinite(s.reach) or !std.math.isFinite(s.height) or s.reach > 100) return error.BadTrees;
+    if (!(s.reach <= max_reach + 1e-3) or !std.math.isFinite(s.height)) return error.BadTrees;
     var crown: Bins = .empty;
     defer crown.deinit(gpa);
     var lean: Bins = .empty;
     defer lean.deinit(gpa);
     for (s.tris, 0..) |t, i| {
         if (@max(t.a, t.b, t.c) >= s.vertices.len) return error.BadTrees;
-        const part = std.enums.fromInt(Part, t.part) orelse return error.BadTrees;
-        s.n_foliage += @intFromBool(part.isFoliage());
+        s.n_foliage += @intFromBool(t.isFoliage());
         const c = s.corners(t);
         const poly: Polygon = .of(c);
         if (i >= s.n_trunk) {

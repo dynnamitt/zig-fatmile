@@ -30,7 +30,7 @@ pub fn build(gpa: std.mem.Allocator, library: *const TreeLibrary, trees: []const
         for (shape.tris, 0..) |tri, i| {
             var v = shape.corners(tri);
             for (&v) |*p| p.* = t.toWorld(p.*);
-            if (tri.part == @backingInt(TreeLibrary.Part.wood)) {
+            if (!tri.isFoliage()) {
                 w.tri(v, palette.tree_bark[kind]);
                 continue;
             }
