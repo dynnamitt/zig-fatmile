@@ -3,7 +3,7 @@
 //! terrain (`ChunkMesh.Style`). Each vertex also carries its prop's centre,
 //! so a shader can show each prop whole at exactly one level by its own
 //! distance: `near` within `near_distance`, `far` from there out to
-//! `far_distance`. A small prop also stops showing at `cull_per_metre` × its
+//! `far_distance`, dissolving over the last `dissolve_distance`. A small prop also stops showing at `cull_per_metre` × its
 //! size, carried in its vertices' alpha byte (`Writer.prop`). `Writer`
 //! fills one.
 const std = @import("std");
@@ -22,6 +22,10 @@ pub const Lod = enum { near, far };
 pub const near_distance: f32 = 20;
 /// Past this no prop is drawn: the fog has wholly covered it.
 pub const far_distance: f32 = sky.fog_end;
+/// Over the last metres before that a prop dissolves, dot by dot: a tall tree
+/// stands over the horizon, where the sky is darker than the fog, so cut off
+/// at once it would pop.
+pub const dissolve_distance: f32 = 15;
 /// A chunk keeps a mesh it needs only within some distance until it is this
 /// much farther, so walking along the boundary doesn't rebuild it every frame.
 pub const hysteresis: f32 = 8;
@@ -44,6 +48,10 @@ positions: []f32,
 colors: []u8,
 /// 2 floats per vertex (a GPU texcoord): its prop's centre, x and z.
 centers: []f32,
+/// 4 floats per vertex (a GPU tangent), or none if it has no cards
+/// (`Writer.card`): the way along its card, as long as the vertex lies to the
+/// side of it, so a shader can turn the card to the eye. Zero for the rest.
+asides: []f32,
 
 pub fn vertexCount(m: PropMesh) usize {
     return m.positions.len / 3;
@@ -51,7 +59,10 @@ pub fn vertexCount(m: PropMesh) usize {
 
 /// The box round every vertex, for culling.
 pub fn bounds(m: PropMesh) Aabb {
-    return .ofPositions(m.positions);
+    var widest: f32 = 0;
+    var i: usize = 0;
+    while (i < m.asides.len) : (i += 4) widest = @max(widest, (Vec3{ .x = m.asides[i], .y = m.asides[i + 1], .z = m.asides[i + 2] }).length());
+    return Aabb.ofPositions(m.positions).grown(widest);
 }
 
 /// Tri `t`'s corners.
@@ -64,6 +75,7 @@ pub fn deinit(m: PropMesh, gpa: std.mem.Allocator) void {
     gpa.free(m.positions);
     gpa.free(m.colors);
     gpa.free(m.centers);
+    gpa.free(m.asides);
 }
 
 /// Writes tris into a mesh of a known size, each lit by its own normal.
@@ -78,15 +90,28 @@ pub const Writer = struct {
     /// Tris written.
     n: usize = 0,
 
-    /// A writer for exactly `tris` tris; `finish` checks they all came.
+    /// A writer for exactly `tris` tris, none of them cards'; `finish` checks
+    /// they all came.
     pub fn init(gpa: std.mem.Allocator, tris: usize, style: ChunkMesh.Style) error{OutOfMemory}!Writer {
+        return sized(gpa, tris, 0, style);
+    }
+
+    /// Likewise, some of them cards'.
+    pub fn initCards(gpa: std.mem.Allocator, tris: usize, style: ChunkMesh.Style) error{OutOfMemory}!Writer {
+        return sized(gpa, tris, 4 * 3 * tris, style);
+    }
+
+    fn sized(gpa: std.mem.Allocator, tris: usize, n_asides: usize, style: ChunkMesh.Style) error{OutOfMemory}!Writer {
         const n = tris * 3;
         const positions = try gpa.alloc(f32, n * 3);
         errdefer gpa.free(positions);
         const colors = try gpa.alloc(u8, n * 4);
         errdefer gpa.free(colors);
         const centers = try gpa.alloc(f32, n * 2);
-        return .{ .mesh = .{ .positions = positions, .colors = colors, .centers = centers }, .style = style };
+        errdefer gpa.free(centers);
+        const asides = try gpa.alloc(f32, n_asides);
+        @memset(asides, 0);
+        return .{ .mesh = .{ .positions = positions, .colors = colors, .centers = centers, .asides = asides }, .style = style };
     }
 
     /// The mesh, once every tri is written; free with `deinit`.
@@ -138,7 +163,40 @@ pub const Writer = struct {
     /// One tri, each vertex's colour lit by the tri's normal; the GPU
     /// blends them across it.
     pub fn blend(w: *Writer, v: [3]Vec3, colors: [3]u32) void {
-        const normal = v[1].sub(v[0]).cross(v[2].sub(v[0])).normalize();
+        w.lit(v, colors, v[1].sub(v[0]).cross(v[2].sub(v[0])).normalize());
+    }
+
+    /// Tris `card` takes for one widest at `widest` along it.
+    pub fn cardTris(widest: f32) usize {
+        return if (widest > 0) 2 else 1;
+    }
+
+    /// A flat kite round the line from `base` to `tip`, turned to the eye by
+    /// the shader, `width` wide where it's `widest` (`0..1` along the line; at
+    /// 0 it is one tri). Lit as if it faced the sky, as far as its line lets
+    /// it. Only in a mesh of `initCards`.
+    pub fn card(w: *Writer, base: Vec3, tip: Vec3, width: f32, widest: f32, color: u32) void {
+        const along = tip.sub(base).normalize();
+        const normal = Vec3.up.sub(along.scale(along.y));
+        const lit_by = if (normal.length() > 1e-3) normal.normalize() else Vec3{ .x = 1, .y = 0, .z = 0 };
+        const middle = base.lerp(tip, widest);
+        const right = along.scale(width / 2);
+        const left = right.scale(-1);
+        // Counter-clockwise as the eye sees them.
+        w.aside(.{ left, right, .zero });
+        w.lit(.{ middle, middle, tip }, @splat(color), lit_by);
+        if (cardTris(widest) == 1) return;
+        w.aside(.{ left, .zero, right });
+        w.lit(.{ middle, base, middle }, @splat(color), lit_by);
+    }
+
+    /// Sets how far aside the next tri's corners lie (`asides`).
+    fn aside(w: *Writer, by: [3]Vec3) void {
+        for (by, 0..) |a, k| w.mesh.asides[(w.n * 3 + k) * 4 ..][0..4].* = .{ a.x, a.y, a.z, 0 };
+    }
+
+    /// One tri, each vertex's colour lit by `normal`.
+    fn lit(w: *Writer, v: [3]Vec3, colors: [3]u32, normal: Vec3) void {
         const light = w.style.light(normal) * w.shade;
         for (v, colors, 0..) |p, color, k| {
             const i = w.n * 3 + k;
@@ -184,6 +242,38 @@ test "a writer lights each tri, tags it with its prop, and fills the mesh exactl
     }
     const style: ChunkMesh.Style = .{};
     try testing.expectEqual(palette.shade(palette.sand, style.light(Vec3.up) * 0.5), std.mem.readInt(u32, m.colors[0..4], .big));
+}
+
+test "a card: its line, its corners aside, and room for them in the bounds" {
+    const n = Writer.cardTris(0) + Writer.cardTris(0.4);
+    try testing.expectEqual(3, n);
+    var w: Writer = try .initCards(testing.allocator, n + 1, .{});
+    w.prop(.zero, 1, null);
+    w.card(.zero, .{ .x = 0, .y = 2, .z = 0 }, 0.5, 0, palette.sand);
+    w.card(.zero, .{ .x = 0, .y = 2, .z = 0 }, 1, 0.4, palette.sand);
+    w.tri(.{ .zero, .up, .{ .x = 0, .y = 0, .z = 1 } }, palette.sand);
+    const m = w.finish();
+    defer m.deinit(testing.allocator);
+    // As the shader turns them: every tri faces an eye anywhere round it.
+    for ([_]Vec3{ .{ .x = 9, .y = 1, .z = 0 }, .{ .x = -3, .y = 5, .z = 7 } }) |eye| {
+        var area: f32 = 0;
+        for (0..n) |t| {
+            var v = m.triangle(t);
+            for (&v, 0..) |*p, k| {
+                const a = m.asides[(t * 3 + k) * 4 ..][0..3];
+                const along: Vec3 = .{ .x = a[0], .y = a[1], .z = a[2] };
+                if (along.length() > 0) p.* = p.add(along.cross(eye.sub(p.*)).normalize().scale(along.length()));
+            }
+            const normal = v[1].sub(v[0]).cross(v[2].sub(v[0]));
+            try testing.expect(normal.dot(eye.sub(v[0])) > 0);
+            area += normal.length() / 2;
+        }
+        try testing.expectApproxEqAbs(0.5 * 2 / 2.0 + 1 * 2 / 2.0, area, 1e-3);
+    }
+    for (m.asides[n * 12 ..]) |a| try testing.expectEqual(0, a);
+    const b = m.bounds();
+    try testing.expectApproxEqAbs(-0.5, b.min.x, 1e-6);
+    try testing.expectApproxEqAbs(2.5, b.max.y, 1e-6);
 }
 
 test "a prop's size rides in the alpha byte, clamped below 0xFF, which null takes" {

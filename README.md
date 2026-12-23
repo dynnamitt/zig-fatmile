@@ -23,7 +23,7 @@ Today you can walk the hex terrain: move the mouse to look (the cursor is locked
 
 ## Terrain
 
-Each chunk is generated while you play, by [apicult-desigual-rs](https://github.com/dynnamitt/apicult-desigual-rs) through `apicult-ffi/`, a small Rust crate with a C ABI that `zig build` compiles with cargo and links into both the native and the web build. The world has no edge you could walk to. Its seeds and chunk size are in `src/core/world.zig`; the apicult version is the `rev` in `apicult-ffi/Cargo.toml`.
+Each chunk is generated while you play, by [apicult-desigual-rs](https://github.com/dynnamitt/apicult-desigual-rs) through `gen-ffi/`, a small Rust crate with a C ABI that `zig build` compiles with cargo and links into both the native and the web build. The world has no edge you could walk to. Its seeds and chunk size are in `src/core/world.zig`; the apicult version is the `rev` in `gen-ffi/Cargo.toml`.
 
 Building needs Rust (cargo), and for web also its target: `rustup target add wasm32-unknown-emscripten`.
 
@@ -32,8 +32,8 @@ Building needs Rust (cargo), and for web also its target: `rustup target add was
 ```sh
 zig fetch --save git+https://github.com/raylib-zig/raylib-zig#<commit>
 zig fetch --save git+https://github.com/zig-gamedev/zflecs#<commit>
-# apicult: change `rev` in apicult-ffi/Cargo.toml, then
-cargo update --manifest-path apicult-ffi/Cargo.toml -p apicult-desigual
+# apicult: change `rev` in gen-ffi/Cargo.toml, then
+cargo update --manifest-path gen-ffi/Cargo.toml -p apicult-desigual
 ```
 
 Live demo, redeployed from `main` on every push: https://dynnamitt.github.io/zig-fatmile/

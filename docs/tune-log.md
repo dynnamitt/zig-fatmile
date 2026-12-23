@@ -22,12 +22,15 @@ keeps 3 (up to 37). The fog hides everything past `sky.fog_end` = 110 m.
 
 ## Budget snapshot
 
-The fixture chunk, measured on 2026-12-02; stones and infants on 2026-12-21.
+The fixture chunk, measured on 2026-12-02; stones and infants on 2026-12-21
+(before trees, which take a few of their places), trees on 2026-12-23.
 
 | what | tris per unit | units in the chunk | tris in the chunk | drawn |
 |---|---|---|---|---|
 | terrain, own tris | 14 per cell | 127 cells | 1,778 | always, to the fog |
 | terrain, seam tris | — | 118 in the ring, a drawn subset | ≤ 118 | always |
+| trees, far | 315–2,268 (916 on average here) | 3 | 2,749 | always, to the fog |
+| trees, near | 2,101 on average here | 3 | 6,302 | within 30 m (+8 m kept) |
 | stones, far | 16 | 595 | 9,520 | sent to the fog; each shown to 250 × its reach |
 | stones, near | 28 | 595 | 16,660 | within 20 m (+8 m kept) |
 | shrooms, far (youth to ancient) | 48 | 7 | 336 | always, to the fog |
@@ -36,10 +39,34 @@ The fixture chunk, measured on 2026-12-02; stones and infants on 2026-12-21.
 | dig burst chips | 4 per chip | 288 chips a burst | 1,152 a burst | 1.1 s per dig |
 | sky | 2 | 1 quad | 2 | always, full screen |
 
-Draw calls per chunk: terrain up to 2 (own and seams), stones up to 2 (far and near),
+Draw calls per chunk: terrain up to 2 (own and seams), trees up to 2, stones up to 2 (far and near),
 shrooms up to 3 (far, near and infants). Near meshes overlap the far ones in vertices
 sent: within 20 m both meshes run their vertex shader, and `showRange` clips one of each
 pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 after.
+
+## Trees (`core.tree_mesh`, `core.trees`, `gen-ffi/src/flora.rs`)
+
+| knob | where | value | cost |
+|---|---|---|---|
+| tris per tree | `KINDS` in flora.rs: each habit's `form.depth`, `kids` and above all `minR` (the thinnest twig, 0.18–0.3) | near about 2,400 on average, far 1,524 in the middle | flora sweeps one tube per axis, twigs with 3 sides; a thicker `minR` ends the branches sooner. Dead stubs are cut out |
+| droop | `KINDS` in flora.rs: `gravity` | 0.1–0.3 | 0 tris; more droop and fewer pines fit the ground |
+| crown | `trees.max_crown` | 16 m | wider than this and the seed is dropped; the most `CellField` allows |
+| seeds a cell | `trees.max_seeds` | 24 | CPU: 2.5 are tried on average; 1 of 503 cells stayed bare |
+| seeds a frame | `TerrainStream.tree_seeds_per_frame` | 2 | CPU: at most 0.9 ms a seed natively. In the thickest woods a chunk waits up to 47 frames for its trees, still past the fog |
+| foliage | `KINDS` in flora.rs: `foliage` density, `perTip`; `widen` (28 for needles, 1.5 for leaves) | 1 tri a needle, 2 a leaf, turned to the eye by the shader (`PropMesh.asides`, 16 B a vertex) | wider needles cost fragments only |
+| odds | `trees.wood_odds` | 0.55 | per cell in the thick of a wood; the main knob for how dense woods get |
+| woods | `trees.wood_scale` (220 m), `trees.wood_levels` ({0.49, 0.6}) | | a lower first level: less open ground, more trees everywhere |
+| clumps | `trees.clump_scale` (25 m), `trees.clump_levels` ({0.45, 0.6}), `trees.between_clumps` (0.06) | | more between the clumps: fuller woods |
+| lone trees | `trees.lone_odds` | 0.004 | per cell anywhere, fewer on wide tops: about 1 in 3 chunks |
+| spacing | `trees.tree_spacing` | 2 steps kept clear between species | one species stands side by side, so this caps mixed woods only |
+| which hexes | `trees.hex_tops` ({1, 2.6} m), `trees.wide_top_odds` (0.2) | full odds on small tops, a fifth on wide ones | higher: more cells grow trees |
+| species | `trees.pine_odds` ({0.25, 0.92}) between `trees.pine_heights` ({2, 24} m) | | pines take over with height |
+| tree size | `trees.height_range`, `height_bias`, `min_trunk` | 8–28 m, half under 14 m | 0 tris: the same tree, larger; wide crowns run into `max_crown`. On wide tops `min_trunk` often sets the height (`docs/trees-plan.md`, side note) |
+| natural look | flora.rs: `HEIGHT`, `MIN_CARDS`, `BARE`, `MAX_OFFSET`, `max_reach` | | CPU: about 45% of the seeds are refused by it |
+| trunk margin | `trees.trunk_margin` | at least 0.2 of the top's radius left bare | only the thickest trunks feel it |
+| far wood | `KINDS` in flora.rs: `far_twig` | branches from 0.3 (pine) and 0.25 (broadleaf) of the trunk's radius up | 0.35 for the broadleaf saves about 300 tris a tree, but limbs in view pop at the switch |
+| dissolve | `PropMesh.dissolve_distance` | the last 15 m before the fog's end | 0 tris; a dither test per pixel of every prop, and `discard` in its shader. Must stay above 0 |
+| level of detail | `tree_mesh.near_distance` | 30 m | nearer: fewer full trees; the far wood is short of thin branches only |
 
 ## Shrooms (`core.shroom_mesh`, `core.shrooms`, `core.Species`)
 
@@ -96,6 +123,91 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | trees | — | not built yet (#1) | — | todo |
 
 ## Log
+
+### 2026-12-23: props dissolve at the fog's end
+
+- Over the last `PropMesh.dissolve_distance` (15 m) before 110 m a prop dissolves dot by dot. A
+  tall tree stands over the horizon, where the sky is darker than the fog, and used to pop.
+- 0 tris and no more draws. All props' pixels run a dither test, and the shader now uses
+  `discard`, which can cost some GPUs their early depth writes. GPU time not measured. On the
+  web, 30 s of walking in headless Chromium at 60 fps: no frame missed. Measured.
+
+### 2026-12-23: woods and open ground
+
+- Trees stand in woods about 220 m wide, clumped within them, with open ground and a few lone
+  trees between, where they were spread evenly before. Wide hex tops may grow one too, seldom.
+- About a fifth more trees in all: 1,997 → 2,381 places on 631 chunks. They are far less
+  even: 150 of those chunks have none, the fullest has 16 (it was 7).
+- Fixture chunk: 5 → 3 trees, 8,275 → 2,749 tris far, 13,662 → 6,302 near. The 19 chunks round
+  the spawn point: 65 → 114 trees, 78,007 → 151,566 far. The most on three simulated walks of
+  a minute each through thick woods: 155 trees loaded, 214,913 tris far, and 92,760 more near.
+  Measured.
+- CPU: the same per seed. On the web, 24 s of walking in headless Chromium at 60 fps: 8.2 ms
+  in the worst frame, none missed. Measured.
+
+### 2026-12-23: far trees, and foliage that faces the eye
+
+- Needles and leaves are cards the shader turns to the eye: 1 tri a needle and 2 a leaf, near
+  and far, against 4. They look fuller for it, and each has a tone of its own.
+- New far level, past `tree_mesh.near_distance` (30 m): the thin branches go, every needle and
+  leaf stays. Picked on 6 trees a species, 6 sides each, shot by flora's client at 125 to 260
+  px: the outline overlaps the whole tree's by 98% or more. Keeping one card in 2 and widening
+  it saves more but overlaps by 84% only, one in 3 by 79%, so no cards are thinned.
+- Fixture chunk, 5 trees: 18,255 → 8,275 tris far, 13,662 near. The 19 chunks round the spawn
+  point, 65 trees: 217,550 → 78,007 far, and 150,677 if all were near. One more draw call for
+  a chunk near the eye. Measured. In the game, full and far trees differ in 0.25% of the
+  pixels of the view from the spawn point.
+- CPU: as before, 0.18 ms a seed and 0.9 at most. On the web, 24 s of walking in headless
+  Chromium at 60 fps: 6.6 ms in the worst frame, none missed. Measured.
+
+### 2026-12-23: trees that look like trees
+
+- Both species were stout, short and bare, like cacti. Their fields now come from habits, each
+  a range per field: a whorled, a Norse and an old pine; a round and a forked broadleaf. They
+  were picked from sheets of random trees shot by flora's client at 1024 px a view. Trees are
+  24 to 46 trunk radii tall (8 to 11 before), the trunk follows from the height, and seeds that
+  grow lopsided, bare or stumpy trees are refused.
+- Fixture chunk: still 5 trees, 7,802 → 18,255 tris. The 19 chunks round the spawn point:
+  62 → 65 trees, 99,298 → 217,550 tris. Still one draw call a chunk. Measured. A far level of
+  detail is next.
+- CPU: 0.18 ms a seed natively, ground fit included, 0.8 ms at most, 3 seeds a cell on average.
+  On the web, 24 s of walking in headless Chromium at 60 fps: 7.2 ms in the worst frame, none
+  missed. Measured.
+
+### 2026-12-23: a tree of its own on every cell
+
+- No more library: each cell's tree is grown for it (`fl_tree`), 5 generations as before.
+  Pines droop far less (`world.gravity` 0.9 → 0.2), so more of them fit, and the old limits
+  on height and crown (10 or 11 trunk radii tall, 6.5 wide) give way to `trees.max_crown`.
+  Trees are up to about 21 m tall now, and some are fuller.
+- Fixture chunk: still 5 trees, 6,526 → 7,802 tris. The 19 chunks round the spawn point:
+  62 trees, 83,871 → 99,298 tris. Still one mesh and one draw call a chunk. Measured.
+- CPU: 0.18 ms a seed natively, ground fit included, 0.6 ms at most; most cells take 1 or 2
+  seeds. On the web, 24 s of walking in headless Chromium at 60 fps: 0.1 ms a frame in the
+  middle, 6 ms in the worst one, no frame missed. Measured.
+
+### 2026-12-23: flora-core's leaner wood
+
+- flora-core 71e3513 → 29e1517: one tube per axis instead of one per branch, no spare rings,
+  pointed tips, 3-sided twigs. The same 12 seeds; foliage is unchanged, and is now the
+  larger part of a pine. Fixture chunk, 5 trees: 11,836 → 6,526 tris. The whole library:
+  30,324 → 18,322. The 19 chunks round the spawn point: 63 trees, 83,871 tris. Measured.
+
+### 2026-12-23: the trunk's margin is a fraction
+
+- `trees.trunk_margin`: 0.15 m → 0.2 of the hex top's radius, so trunks (and the trees,
+  which scale with them) are up to about 12% smaller on the widest tops. Fixture chunk
+  unchanged at 5 trees and 11,836 tris. Measured.
+
+### 2026-12-22: trees
+
+- New: trees grown by flora-core, 12 shapes made at startup, baked per chunk into one mesh
+  at one level of detail. Fixture chunk: 5 trees, 11,836 tris, 1 draw call. Measured. That
+  is about what its far stones cost, and it's drawn all the way to the fog. The 19 chunks
+  round the spawn point hold 62 trees, about 147,000 tris (estimated from the fixture's
+  average).
+- Placing a chunk's trees takes about 0.6 ms of CPU natively, and all its props 2.4 to
+  3.4 ms (measured, ReleaseFast), one chunk a frame. Not measured on the web.
 
 ### 2026-12-22: a second look for the focus outline, the sticker border
 

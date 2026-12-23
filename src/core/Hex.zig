@@ -11,8 +11,9 @@ r: i32,
 pub const zero: Hex = .{ .q = 0, .r = 0 };
 
 // hexx's f32 constants (orientation.rs), so results match it bit for bit.
-const sqrt_3: f32 = 1.732_050_8;
-const half_sqrt_3: f32 = sqrt_3 / 2.0;
+pub const sqrt_3: f32 = 1.732_050_8;
+/// A hexagon's apothem (centre to side) over its size.
+pub const half_sqrt_3: f32 = sqrt_3 / 2.0;
 
 /// hexx `EdgeDirection::ALL_DIRECTIONS`, as axial offsets.
 pub const directions = [6]Hex{

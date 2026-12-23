@@ -100,7 +100,7 @@ pub fn main() !void {
 
     // Everything round the spawn point loads before the first frame, so the
     // player starts on the ground.
-    stream.update(0, 0, std.math.maxInt(usize), std.math.maxInt(usize));
+    stream.update(0, 0, .all);
     const spawn_y = stream.terrain.heightAt(0, 0) orelse return error.NoGroundAtSpawn;
     player = game.player.spawn(world, .{ .x = 0, .y = spawn_y, .z = 0 }, 0);
 
@@ -149,7 +149,7 @@ fn frame() callconv(.c) void {
         }
     };
     const at = ecs.get(world, player, game.player.Position).?.at;
-    stream.update(at.x, at.z, TerrainStream.loads_per_frame, TerrainStream.prop_loads_per_frame);
+    stream.update(at.x, at.z, .{});
     outline.update(world, TerrainStream.style);
 
     rl.beginDrawing();
@@ -160,7 +160,7 @@ fn frame() callconv(.c) void {
         .can_dig => |d| core.dig.face(&stream.terrain, cell.?, d.toward),
         else => null,
     };
-    const draws = scene.draw(view, sky, stream.loaded.items(.piece), stream.material, stream.loaded.items(.stones), &.{ stream.loaded.items(.shrooms), stream.loaded.items(.infants) }, stream.prop_material, outline, world, clock.alpha(), dig_face);
+    const draws = scene.draw(view, sky, stream.loaded.items(.piece), stream.material, stream.loaded.items(.stones), &.{ stream.loaded.items(.trees), stream.loaded.items(.shrooms), stream.loaded.items(.infants) }, stream.prop_material, outline, world, clock.alpha(), dig_face);
 
     // CPU work = ECS steps + chunk loads + issuing draw calls, up to here.
     // Flush raylib's last draw batch first so it counts. GPU time isn't

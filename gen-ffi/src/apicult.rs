@@ -17,8 +17,8 @@
 //! in place, so it guards against a truncated or garbled buffer.
 
 use apicult_desigual::{
-    ChunkError, EntangledSeam, HGridLayout, HGridSettings, NoiseParams, NoiseType, Override,
-    Relief, entangled_seam_keys,
+    ChunkError, EntangledSeam, HGridLayout, HGridSettings, HexCell, NoiseParams, NoiseType,
+    Override, Relief, entangled_seam_keys,
 };
 use glam::Vec3;
 use hexx::Hex;
@@ -32,8 +32,10 @@ const KEY_LEN: usize = 16;
 const TRI_LEN: usize = 36;
 const HASH_AT: usize = 32;
 
-/// The world settings zig-fatmile chooses; every other `HGridSettings` field
-/// stays at apicult's default.
+/// The world settings zig-fatmile chooses, as `TerrainStream.zig` passes them
+/// (its `Settings`: keep the fields in the same order); every other
+/// `HGridSettings` field stays at apicult's default.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct World {
     /// Rings of cells per chunk.
@@ -198,12 +200,7 @@ pub fn chunk_bytes(world: World, coord: Hex, edits: &[AcEdit]) -> Result<Vec<u8>
         out.extend_from_slice(&fit::<u32>(n)?.to_le_bytes());
     }
     out.extend_from_slice(&[0; 8]); // hash, patched below
-    for c in &cells {
-        out.extend_from_slice(&c.hex.x.to_le_bytes());
-        out.extend_from_slice(&c.hex.y.to_le_bytes());
-        out.extend_from_slice(&c.height.to_le_bytes());
-        out.extend_from_slice(&c.radius.to_le_bytes());
-    }
+    out.extend(cells.iter().flat_map(cell_bytes));
     put_tris(&mut out, &tris);
     for &(quads, junctions) in &ring {
         out.extend_from_slice(&fit::<u16>(quads)?.to_le_bytes());
@@ -229,18 +226,9 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 }
 
 /// Builds chunk `(q, r)` with the caller's stored edits and returns its HXCK
-/// bytes; free them with `ac_free`.
+/// bytes; free them with `gen_free`.
 ///
-/// @param chunk_radius {u32} — rings of cells per chunk.
-/// @param hex_size {f32} — full cell size (centre to corner), in metres.
-/// @param max_height {f32} — top of the height noise, in metres (mountains).
-/// @param plain_height {f32} — top of the height noise where relief is lowest
-///   (plains), in metres; `0..=max_height`.
-/// @param height_seed {u32} — height-noise seed, the same for every chunk of a world.
-/// @param radius_seed {u32} — cell-radius-noise seed, likewise.
-/// @param relief_seed {u32} — relief-noise seed (mountains vs plains), likewise.
-/// @param relief_scale {f32} — relief noise's metres per noise unit.
-/// @param relief_octaves {u32} — relief noise's octaves.
+/// @param world {*const World} — the world's settings, the same for every chunk.
 /// @param q {i32} — the chunk's coordinate on the chunk lattice.
 /// @param r {i32} — likewise.
 /// @param edits {*const AcEdit} — `n_edits` stored edits of the chunk's own
@@ -251,20 +239,11 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 /// @returns {*mut u8} the bytes, or null with `out_err` set; nothing to free then.
 ///
 /// # Safety
-/// `out_len` and `out_err` must be valid for a write; `edits` must point to
+/// `world` must be readable; `out_len` and `out_err` must be valid for a write; `edits` must point to
 /// `n_edits` readable `AcEdit`s unless `n_edits` is 0.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)] // flat C ABI, no struct layout to keep in sync
 pub unsafe extern "C" fn ac_chunk(
-    chunk_radius: u32,
-    hex_size: f32,
-    max_height: f32,
-    plain_height: f32,
-    height_seed: u32,
-    radius_seed: u32,
-    relief_seed: u32,
-    relief_scale: f32,
-    relief_octaves: u32,
+    world: *const World,
     q: i32,
     r: i32,
     edits: *const AcEdit,
@@ -272,31 +251,17 @@ pub unsafe extern "C" fn ac_chunk(
     out_len: *mut usize,
     out_err: *mut u32,
 ) -> *mut u8 {
-    let world = World {
-        chunk_radius,
-        hex_size,
-        max_height,
-        plain_height,
-        height_seed,
-        radius_seed,
-        relief_seed,
-        relief_scale,
-        relief_octaves,
-    };
+    let world = unsafe { *world };
     let edits = if n_edits == 0 {
         &[][..]
     } else {
         unsafe { std::slice::from_raw_parts(edits, n_edits) }
     };
     match chunk_bytes(world, Hex::new(q, r), edits) {
-        Ok(bytes) => {
-            let bytes = bytes.into_boxed_slice();
-            unsafe {
-                *out_len = bytes.len();
-                *out_err = AcError::None as u32;
-            }
-            Box::into_raw(bytes).cast()
-        }
+        Ok(bytes) => unsafe {
+            *out_err = AcError::None as u32;
+            crate::hand_over(bytes, out_len)
+        },
         Err(e) => {
             unsafe {
                 *out_len = 0;
@@ -307,32 +272,63 @@ pub unsafe extern "C" fn ac_chunk(
     }
 }
 
-/// Frees bytes from `ac_chunk`.
+/// The cells of chunk `coord` and of the 6 chunks round it, straight from the
+/// noise (no edits): every cell within 13 steps of the chunk's centre at a
+/// radius of 6. Scenery that reaches past its chunk is placed by these, so
+/// it doesn't depend on which chunks are loaded.
 ///
-/// @param ptr {*mut u8} — what `ac_chunk` returned.
-/// @param len {usize} — the byte count it wrote to `out_len`.
+/// @param world {World} — the world's settings.
+/// @param coord {Hex} — the chunk's coordinate on the chunk lattice.
+/// @returns {Result<Vec<u8>, AcError>} `{i32 q, i32 r, f32 height, f32 radius}`
+///   per cell (little-endian), chunk by chunk, `coord`'s own first.
+pub fn cells_round(world: World, coord: Hex) -> Result<Vec<u8>, AcError> {
+    let settings = world.settings();
+    std::iter::once(coord)
+        .chain(coord.all_neighbors())
+        .map(|c| {
+            let layout = HGridLayout::for_chunk(&settings, c, world.chunk_radius, &[])?;
+            Ok(layout.own_cell_states())
+        })
+        .collect::<Result<Vec<_>, AcError>>()
+        .map(|chunks| chunks.iter().flatten().flat_map(cell_bytes).collect())
+}
+
+/// One cell's state as the chunk format and `cells_round` write it.
+fn cell_bytes(c: &HexCell) -> impl Iterator<Item = u8> + use<> {
+    [
+        c.hex.x.to_le_bytes(),
+        c.hex.y.to_le_bytes(),
+        c.height.to_le_bytes(),
+        c.radius.to_le_bytes(),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+/// `cells_round` for chunk `(q, r)`; free the bytes with `gen_free`. The
+/// settings are `ac_chunk`'s.
+///
+/// @param out_len {*mut usize} — receives the byte count (0 on failure).
+/// @returns {*mut u8} the bytes, or null if a chunk can't be built.
 ///
 /// # Safety
-/// `ptr` and `len` must come from one `ac_chunk` call, freed once.
+/// `world` must be readable, and `out_len` valid for a write.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ac_free(ptr: *mut u8, len: usize) {
-    drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)) });
+pub unsafe extern "C" fn ac_cells_round(
+    world: *const World,
+    q: i32,
+    r: i32,
+    out_len: *mut usize,
+) -> *mut u8 {
+    let world = unsafe { *world };
+    let bytes = cells_round(world, Hex::new(q, r)).unwrap_or_default();
+    unsafe { crate::hand_over(bytes, out_len) }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The Zig tests' fixture (`src/core/test_data.zig`): chunk 0,0 of `WORLD`.
-    const FIXTURE: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../src/core/testdata/chunk_0_0.bin"
-    );
-    /// The Zig port of `EntangledSeam::drawn` reads this copy of apicult's table.
-    const DRAWN_TABLE: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../src/core/testdata/entangled_seam_drawn.tsv"
-    );
+    use crate::{gen_free, tests::fixture_holds};
 
     fn u32_at(b: &[u8], i: usize) -> usize {
         u32::from_le_bytes(b[i..i + 4].try_into().unwrap()) as usize
@@ -398,50 +394,20 @@ mod tests {
     #[test]
     fn fixture_is_current() {
         let bytes = chunk_bytes(WORLD, Hex::ZERO, &[]).unwrap();
-        if std::env::var_os("UPDATE_FIXTURE").is_some() {
-            std::fs::write(FIXTURE, &bytes).unwrap();
-        }
-        assert!(
-            std::fs::read(FIXTURE).unwrap() == bytes,
-            "fixture is stale: UPDATE_FIXTURE=1 cargo test"
-        );
+        fixture_holds("chunk_0_0.bin", &bytes);
     }
 
     #[test]
     fn drawn_table_is_current() {
+        // The Zig port of `EntangledSeam::drawn` reads this copy of apicult's table.
         let table = apicult_desigual::ENTANGLED_SEAM_DRAWN_TABLE;
-        if std::env::var_os("UPDATE_FIXTURE").is_some() {
-            std::fs::write(DRAWN_TABLE, table).unwrap();
-        }
-        assert!(
-            std::fs::read_to_string(DRAWN_TABLE).unwrap() == table,
-            "seam draw table copy is stale: UPDATE_FIXTURE=1 cargo test"
-        );
+        fixture_holds("entangled_seam_drawn.tsv", table.as_bytes());
     }
 
     /// `ac_chunk` for a chunk of `WORLD`: its pointer, `out_len` and `out_err`.
     fn call(coord: Hex, edits: *const AcEdit, n_edits: usize) -> (*mut u8, usize, u32) {
         let (mut len, mut err) = (99, 99);
-        let w = WORLD;
-        let ptr = unsafe {
-            ac_chunk(
-                w.chunk_radius,
-                w.hex_size,
-                w.max_height,
-                w.plain_height,
-                w.height_seed,
-                w.radius_seed,
-                w.relief_seed,
-                w.relief_scale,
-                w.relief_octaves,
-                coord.x,
-                coord.y,
-                edits,
-                n_edits,
-                &mut len,
-                &mut err,
-            )
-        };
+        let ptr = unsafe { ac_chunk(&WORLD, coord.x, coord.y, edits, n_edits, &mut len, &mut err) };
         (ptr, len, err)
     }
 
@@ -458,7 +424,7 @@ mod tests {
         let (ptr, len, err) = call(coord, &edit, 1);
         assert!(!ptr.is_null() && err == 0);
         let bytes = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
-        unsafe { ac_free(ptr, len) };
+        unsafe { gen_free(ptr, len) };
         assert_eq!(bytes, chunk_bytes(WORLD, coord, &[edit]).unwrap());
 
         let bad = AcEdit { channel: 9, ..edit };
@@ -467,7 +433,32 @@ mod tests {
 
         let (ptr, len, err) = call(Hex::ZERO, std::ptr::null(), 0);
         assert!(!ptr.is_null() && err == 0);
-        unsafe { ac_free(ptr, len) };
+        unsafe { gen_free(ptr, len) };
+    }
+
+    #[test]
+    fn cells_round_starts_with_the_chunks_own_and_matches_the_neighbours() {
+        let coord = Hex::new(2, -1);
+        let round = cells_round(WORLD, coord).unwrap();
+        let chunk_len = 127 * CELL_LEN;
+        assert_eq!(round.len(), 7 * chunk_len);
+        std::iter::once(coord)
+            .chain(coord.all_neighbors())
+            .zip(round.chunks(chunk_len))
+            .for_each(|(c, cells)| {
+                let chunk = chunk_bytes(WORLD, c, &[]).unwrap();
+                assert!(cells == &chunk[HEADER_LEN..][..chunk_len]);
+            });
+        assert!(cells_round(WORLD, Hex::new(i32::MAX / 2, 0)).is_err());
+    }
+
+    /// The Zig tests' copy of `ac_cells_round` for chunk 0,0 of `WORLD`.
+    #[test]
+    fn cells_fixture_is_current() {
+        fixture_holds(
+            "cells_round_0_0.bin",
+            &cells_round(WORLD, Hex::ZERO).unwrap(),
+        );
     }
 
     #[test]

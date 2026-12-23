@@ -1,6 +1,6 @@
 //! The world's generator settings: the one place they're set. All but
-//! `stone_seed` and `shroom_seed` go to apicult-ffi's `ac_chunk`; every other terrain setting
-//! is apicult-desigual's `HGridSettings::default()`. apicult-ffi's `WORLD` repeats them for its
+//! `stone_seed`, `shroom_seed`, `tree_seed` and `tree_clump_seed` go to
+//! gen-ffi's `ac_chunk`; every other terrain setting is apicult-desigual's `HGridSettings::default()`. gen-ffi's `WORLD` repeats them for its
 //! tests and the fixture (`test_data.zig`): change both together.
 pub const chunk_radius: u32 = 6;
 pub const height_seed: u32 = 43;
@@ -32,6 +32,11 @@ pub const stone_seed: u32 = 271;
 /// Seeds the shrooms (`shrooms`): their noise and every random draw. The
 /// game's own, like `stone_seed`.
 pub const shroom_seed: u32 = 389;
+/// Seeds where trees stand (`trees`). The game's own, too; the trees' own
+/// seeds are in gen-ffi's `flora.rs`.
+pub const tree_seed: u32 = 613;
+/// Seeds the clumps within the woods.
+pub const tree_clump_seed: u32 = 713;
 
 comptime {
     @import("std").debug.assert(min_height <= plain_height and plain_height <= max_height);

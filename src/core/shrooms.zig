@@ -29,6 +29,9 @@
 //! infant never depends on another part's stones, so a dig, which clears
 //! such a stone (`stones.clears`), can't add one.
 //!
+//! Trees (`trees`) stand first: no shroom meets a trunk, and a big one's cap
+//! keeps under what hangs over it. (Infants are lower than any branch.)
+//!
 //! **Digs only take shrooms away.** Big shrooms are placed on the ground as
 //! generated: every part a dug cell touches is put back at the cell's
 //! `Edits.original` height first. So a dig never moves or adds one, and
@@ -49,6 +52,7 @@ const Terrain = @import("Terrain.zig");
 const Vec3 = @import("vec.zig").Vec3;
 const outline = @import("outline.zig");
 const scatter = @import("scatter.zig");
+const Grove = @import("trees.zig").Grove;
 const world = @import("world.zig");
 const Age = Species.Age;
 
@@ -118,21 +122,23 @@ pub fn bigRng(s: Settings, cell: Hex) Rng {
 }
 
 /// Appends chunk `chunk`'s shrooms to `out`, and removes from `stone_list`
-/// the stones under a big one and those hanging over onto an infant. Part
+/// the stones at a trunk, under a big one or hanging over onto an infant. Part
 /// of `props.forChunk`, which then drops the stones a dig clears.
 /// @param edits {anytype} has `fn edited(Hex) bool` and
 ///   `fn original(Hex) ?f32` (`Edits`): parts touching an edited cell grow
 ///   none, and big shrooms are placed on the ground as generated.
+/// @param grove {Grove} the trees over the chunk.
 /// @param stone_list {*std.ArrayListUnmanaged(Stone)} the chunk's stones,
 ///   as `stones.forChunk` gives them with the same edits: cell by cell,
 ///   part by part.
-pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, stone_list: *std.ArrayListUnmanaged(Stone), gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Shroom)) error{OutOfMemory}!void {
+pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, grove: Grove, stone_list: *std.ArrayListUnmanaged(Stone), gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Shroom)) error{OutOfMemory}!void {
     var bigs: std.ArrayListUnmanaged(Shroom) = .empty;
     defer bigs.deinit(gpa);
-    try big(s, chunk, edits, gpa, &bigs);
+    try big(s, chunk, edits, grove, gpa, &bigs);
 
     var kept: usize = 0;
     for (stone_list.items) |st| {
+        if (grove.atTrunk(st.center, st.reach)) continue;
         if (blocked(s, bigs.items, st.center, st.reach, st.center.add(st.up.scale(st.height)).y)) continue;
         stone_list.items[kept] = st;
         kept += 1;
@@ -154,7 +160,7 @@ pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, stone_list: *std.Arra
             while (next < all.len and all[next].cell.eql(cell) and all[next].part == k) next += 1;
             const part: Part = .of(tris, @intCast(k));
             if (part.touchesEdit(s.hex_size, edits)) continue;
-            try infants(s, part, cell, @intCast(k), all[from..next], bigs.items, gpa, out);
+            try infants(s, part, cell, @intCast(k), all[from..next], bigs.items, grove, gpa, out);
         }
     }
     std.debug.assert(next == all.len);
@@ -197,11 +203,11 @@ fn touches(s: Settings, chunk: Chunk, cell: Hex, index: u8, edits: anytype) bool
 /// Appends chunk `chunk`'s youth, adults and ancients to `out`, placed on
 /// the ground as generated, including those on parts touching an edited
 /// cell (`forChunk` drops them).
-pub fn big(s: Settings, chunk: Chunk, edits: anytype, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Shroom)) error{OutOfMemory}!void {
+pub fn big(s: Settings, chunk: Chunk, edits: anytype, grove: Grove, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Shroom)) error{OutOfMemory}!void {
     var found: std.ArrayListUnmanaged(Shroom) = .empty;
     defer found.deinit(gpa);
     for (chunk.cells, 0..) |_, i| {
-        if (bigFor(s, chunk, i, edits)) |b| try found.append(gpa, b);
+        if (bigFor(s, chunk, i, edits, grove)) |b| try found.append(gpa, b);
     }
     // Oldest first, then in cell order; each keeps clear of those before it.
     const first = out.items.len;
@@ -234,14 +240,14 @@ fn blocked(s: Settings, bigs: []const Shroom, at: Vec3, reach: f32, top_y: f32) 
 }
 
 /// Own cell `i`'s big shroom, if it rolled one that fits.
-fn bigFor(s: Settings, chunk: Chunk, i: usize, edits: anytype) ?Shroom {
+fn bigFor(s: Settings, chunk: Chunk, i: usize, edits: anytype, grove: Grove) ?Shroom {
     const cell = chunk.cells[i].hex();
     var rng = bigRng(s, cell);
     const wanted = rolls(s, cell, &rng);
     if (std.mem.indexOfScalar(bool, &wanted, true) == null) return null;
     const parts: CellParts = .of(s, chunk, i, edits);
     for (big_ages, wanted) |age, want| {
-        if (want) return fitAge(s, chunk, edits, &parts, age, &rng) orelse continue;
+        if (want) return fitAge(s, chunk, edits, grove, &parts, age, &rng) orelse continue;
     }
     return null;
 }
@@ -275,7 +281,7 @@ const CellParts = struct {
 
 /// A big shroom of `age` on a cell, from up to `tries` spots drawn over its
 /// parts by area seen from above, each at its drawn size and then once smaller.
-fn fitAge(s: Settings, chunk: Chunk, edits: anytype, c: *const CellParts, age: Age, rng: *Rng) ?Shroom {
+fn fitAge(s: Settings, chunk: Chunk, edits: anytype, grove: Grove, c: *const CellParts, age: Age, rng: *Rng) ?Shroom {
     for (0..s.tries) |_| {
         const pick = rng.unit() * c.areas[Part.per_cell - 1];
         const k: u8 = for (c.areas, 0..) |a, k| {
@@ -284,14 +290,14 @@ fn fitAge(s: Settings, chunk: Chunk, edits: anytype, c: *const CellParts, age: A
         const at = c.plans[k].uniformAt(c.plans[k].fan(), rng.unit(), rng.unit(), rng.unit());
         const size = rng.unit();
         for ([_]f32{ size, size * s.size_step }) |sz| {
-            if (place(s, chunk, edits, c, k, age, at, sz, rng)) |b| return b;
+            if (place(s, chunk, edits, grove, c, k, age, at, sz, rng)) |b| return b;
         }
     }
     return null;
 }
 
 /// A big shroom of `age` at plan point `at` of part `k` of a cell, if it fits.
-fn place(s: Settings, chunk: Chunk, edits: anytype, c: *const CellParts, k: u8, age: Age, at: Vec3, size: f32, rng: *Rng) ?Shroom {
+fn place(s: Settings, chunk: Chunk, edits: anytype, grove: Grove, c: *const CellParts, k: u8, age: Age, at: Vec3, size: f32, rng: *Rng) ?Shroom {
     const sh = Species.of(s.species).shape(age);
     const part = &c.parts[k];
     const plan = &c.plans[k];
@@ -308,6 +314,7 @@ fn place(s: Settings, chunk: Chunk, edits: anytype, c: *const CellParts, k: u8, 
         d.top += need - d.under;
         d.under = need;
     }
+    if (grove.meets(base, d.cap, base.y + d.top)) return null;
     return make(s, age, c.cell, k, base, n, d, rng);
 }
 
@@ -433,7 +440,7 @@ fn dims(s: Settings, sh: *const Species.Shape, size: f32, rng: *Rng) Dims {
 /// @param part {Part} as it is now: it touches no edited cell.
 /// @param part_stones {[]const Stone} the part's stones.
 /// @param bigs {[]const Shroom} every big shroom of the chunk (`big`).
-fn infants(s: Settings, part: Part, cell: Hex, index: u8, part_stones: []const Stone, bigs: []const Shroom, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Shroom)) error{OutOfMemory}!void {
+fn infants(s: Settings, part: Part, cell: Hex, index: u8, part_stones: []const Stone, bigs: []const Shroom, grove: Grove, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Shroom)) error{OutOfMemory}!void {
     const up = part.normal();
     if (!Species.of(s.species).shape(.infant).grows(up)) return;
     const area = part.fan()[part.n - 3];
@@ -442,7 +449,7 @@ fn infants(s: Settings, part: Part, cell: Hex, index: u8, part_stones: []const S
     const target = s.noise.level(s.levels, mid.x, mid.z) * s.max_cover * area;
     if (!(target > 0)) return;
     var rng = Rng.init(s.seed, cell, index);
-    var placer: InfantPlacer = .{ .s = &s, .cell = cell, .index = index, .stones = part_stones, .bigs = bigs, .gpa = gpa, .out = out, .first = out.items.len };
+    var placer: InfantPlacer = .{ .s = &s, .cell = cell, .index = index, .stones = part_stones, .bigs = bigs, .grove = grove, .gpa = gpa, .out = out, .first = out.items.len };
     try scatter.fill(&part, up, &rng, target, s.attempts, s.clump, &placer);
 }
 
@@ -453,6 +460,7 @@ const InfantPlacer = struct {
     index: u8,
     stones: []const Stone,
     bigs: []const Shroom,
+    grove: Grove,
     gpa: std.mem.Allocator,
     out: *std.ArrayListUnmanaged(Shroom),
     /// The part's first infant in `out`.
@@ -481,7 +489,7 @@ const InfantPlacer = struct {
                 .at => |at| at,
             };
             if (plane.part.insideBy(&plane.edges, at, reach) and p.clear(at, reach, drawn.margin) and
-                !blocked(s, p.bigs, at, reach, at.y + d.top)) break .{ d, at };
+                !blocked(s, p.bigs, at, reach, at.y + d.top) and !p.grove.atTrunk(at, reach)) break .{ d, at };
         } else return null;
         try p.out.append(p.gpa, make(s, .infant, p.cell, p.index, at, plane.up, d, rng) orelse return null);
         return hexagon_area * d.cap * d.cap;
@@ -525,7 +533,7 @@ const Built = struct {
     fn of(chunk: Chunk, edits: anytype) !Built {
         var b: Built = .{};
         errdefer b.deinit();
-        try @import("props.zig").forChunk(chunk, edits, testing.allocator, &b.stones, &b.shrooms);
+        try @import("props.zig").forChunk(chunk, edits, .none, testing.allocator, &b.stones, &b.shrooms);
         return b;
     }
 
@@ -600,7 +608,7 @@ test "the older the shroom, the fewer cells it fits" {
     for (big_ages, &fits) |age, *n| {
         for (chunk.cells, 0..) |c, i| {
             var rng = Rng.init(99, c.hex(), 0);
-            if (fitAge(s, chunk, NoEdits{}, &CellParts.of(s, chunk, i, NoEdits{}), age, &rng) != null) n.* += 1;
+            if (fitAge(s, chunk, NoEdits{}, .none, &CellParts.of(s, chunk, i, NoEdits{}), age, &rng) != null) n.* += 1;
         }
     }
     // Ancients need a cell well inside the chunk with a big top, and room

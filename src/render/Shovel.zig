@@ -100,14 +100,14 @@ pub fn draw(s: *Shovel, at: rl.Vector2, on_prop: bool, verdict: core.dig.Verdict
             tip.y -= (lift_px + @round(bob_px * (1 - @cos(std.math.tau * bob_hz * t)) / 2)) * scale;
             angle = ready_tilt_deg;
         },
-        .floor, .shroom => angle = wiggle_deg * @sin(std.math.tau * wiggle_hz * t),
+        .floor, .blocked => angle = wiggle_deg * @sin(std.math.tau * wiggle_hz * t),
         .no_cell => return drawHex(at, idle_px, 1, rl.fade(rl.getColor(core.palette.crosshair_idle), if (on_prop) focus_alpha else 1)),
     }
     const w: f32 = @floatFromInt(s.texture.width);
     const h: f32 = @floatFromInt(s.texture.height);
     const src: rl.Rectangle = .{ .x = 0, .y = 0, .width = w, .height = h };
     const dst: rl.Rectangle = .{ .x = tip.x, .y = tip.y, .width = w * scale, .height = h * scale };
-    if (s.state == .floor or s.state == .shroom) for (0..outline_steps) |i| {
+    if (s.state == .floor or s.state == .blocked) for (0..outline_steps) |i| {
         const a = std.math.tau * @as(f32, @floatFromInt(i)) / outline_steps;
         const off = outline_px * scale;
         const o: rl.Rectangle = .{ .x = dst.x + off * @cos(a), .y = dst.y + off * @sin(a), .width = dst.width, .height = dst.height };

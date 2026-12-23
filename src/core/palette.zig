@@ -57,6 +57,11 @@ pub const shroom_margin: u32 = 0xC9A577FF;
 /// The pores under a cap, youngest age first: cream, yellow, olive.
 pub const shroom_pores = [4]u32{ 0xF0E8CCFF, 0xEDE3C0FF, 0xD8C060FF, 0x9A9A48FF };
 
+/// Trees (`tree_mesh`), by `TreeShape.Species`: the pine, the broadleaf.
+/// Bark a shade off the stones' plum; needles deep green, leaves rust.
+pub const tree_bark = [2]u32{ 0x6B4636FF, 0x77685EFF };
+pub const tree_foliage = [2]u32{ 0x4A7350FF, 0xB8632EFF };
+
 /// Ground colour at `t` = height / max height (clamped to 0..1).
 pub fn ground(t: f32) u32 {
     const last: f32 = @floatFromInt(ground_stops.len - 1);

@@ -256,7 +256,7 @@ test "walk stops at a youth's cap" {
     var blockers: core.Blockers = .init(testing.allocator);
     defer blockers.deinit();
     const youth: core.Shroom = .forTest(.youth, -8, 0, 0.2, 0.4, 0.5, 0.8);
-    try blockers.set(core.Hex.fromWorld(-8, 0, core.world.hex_size).toLowerRes(core.world.chunk_radius), &.{youth});
+    try blockers.set(core.Hex.fromWorld(-8, 0, core.world.hex_size).toLowerRes(core.world.chunk_radius), &.{}, &.{youth});
     const g: Surroundings = .{ .ground = .of(Step, &s), .blockers = &blockers };
     const world = testWorld(&g);
     defer _ = ecs.fini(world);

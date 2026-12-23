@@ -1,6 +1,6 @@
 //! One terrain chunk's bytes, read in place: the slices point into them,
-//! nothing is copied. apicult-ffi's `ac_chunk` writes the format
-//! (`apicult-ffi/src/lib.rs`), each part a straight copy of one of apicult's
+//! nothing is copied. gen-ffi's `ac_chunk` writes the format
+//! (`gen-ffi/src/apicult.rs`), each part a straight copy of one of apicult's
 //! chunk functions; keep the two in sync.
 //!
 //! | part | layout (little-endian) |
@@ -125,7 +125,7 @@ comptime {
 }
 
 coord: Hex,
-// align(1): the bytes come from apicult-ffi's `Box<[u8]>` or @embedFile, with
+// align(1): the bytes come from gen-ffi's `Box<[u8]>` or @embedFile, with
 // no alignment promise. Every target we build for reads unaligned f32s.
 cells: []align(1) const Cell,
 tris: []align(1) const Tri,
@@ -280,7 +280,8 @@ pub fn quadCorners(pair: [2]Tri) [4]Vec3 {
     return .{ pair[0].a, pair[0].b, pair[0].c, pair[1].c };
 }
 
-fn readInt(comptime T: type, bytes: []const u8, at: usize) T {
+/// The little-endian `T` at byte `at` of a generator's output.
+pub fn readInt(comptime T: type, bytes: []const u8, at: usize) T {
     return std.mem.readInt(T, bytes[at..][0..@sizeOf(T)], .little);
 }
 

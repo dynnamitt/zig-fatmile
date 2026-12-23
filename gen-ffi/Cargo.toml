@@ -1,0 +1,20 @@
+[package]
+name = "gen-ffi"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# C ABI over apicult-desigual's chunk functions (src/apicult.rs) and flora-core's
+# trees (src/flora.rs), linked into zig-fatmile (native and wasm32-emscripten)
+# as one library: two would each bring their own Rust std. Built by build.zig.
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+apicult-desigual = { git = "https://github.com/dynnamitt/apicult-desigual-rs", rev = "ee7719ea6ae9ec4c852c26284ecfff68be31a8ff" }
+flora-core = { git = "https://github.com/dynnamitt/fractal-flora-rs", rev = "29e15178fbf294d74bd0b5368fa37119c2519bfb" }
+glam = "0.30"
+hexx = "0.24"
+
+[profile.release]
+panic = "abort"
