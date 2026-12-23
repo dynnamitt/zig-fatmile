@@ -49,10 +49,11 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 |---|---|---|---|
 | tris per tree | `KINDS` in flora.rs: `form.depth` (5) | pine 1,576–3,244, broadleaf 1,336–2,980 | about two thirds is wood; one depth less is roughly a third fewer |
 | foliage | `KINDS` in flora.rs: `foliage` density, `perTip`; `widen` (7 for needles) | 4 tris a needle or leaf (a kite, both sides) | wider needles cost fragments only |
-| odds | `trees.Settings.odds` | 0.7 | × the grove level, per small enough cell |
-| groves | `trees.Settings.noise` (60 m), `levels` ({0.42, 0.6}) | | where trees grow at all |
-| spacing | `trees.Settings.spacing` | 2 steps kept clear | caps how dense a grove gets |
-| tree size | `trees.Settings.max_top` | hex tops up to 1.6 m | higher: more cells grow trees, and bigger ones |
+| odds | `trees.grove_odds` | 0.7 | × the grove level, per small enough cell |
+| groves | `trees.grove_scale` (60 m), `trees.grove_levels` ({0.42, 0.6}) | | where trees grow at all |
+| spacing | `trees.tree_spacing` | 2 steps kept clear | caps how dense a grove gets |
+| tree size | `trees.max_hex_top` | hex tops up to 1.6 m | higher: more cells grow trees, and bigger ones |
+| trunk margin | `trees.trunk_margin` | 0.2 of the top's radius left bare | a wider margin: smaller trees, which may fit in more places |
 | level of detail | none yet | one mesh per chunk, to `PropMesh.far_distance` | a far level would save the most |
 
 ## Shrooms (`core.shroom_mesh`, `core.shrooms`, `core.Species`)
@@ -110,6 +111,12 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | trees | — | not built yet (#1) | — | todo |
 
 ## Log
+
+### 2026-12-23: the trunk's margin is a fraction
+
+- `trees.trunk_margin`: 0.15 m → 0.2 of the hex top's radius, so trunks (and the trees,
+  which scale with them) are up to about 12% smaller on the widest tops. Fixture chunk
+  unchanged at 5 trees and 11,836 tris. Measured.
 
 ### 2026-12-22: trees
 

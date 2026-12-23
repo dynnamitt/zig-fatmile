@@ -37,7 +37,7 @@ pub const bin_size: f32 = 0.5;
 pub const bin_reach: f32 = bin_size * std.math.sqrt1_2;
 
 /// The trunk may lean out over its hexagon by this fraction and still be
-/// over its own hex top (`trees.Settings.margin` is at least that wide).
+/// over its own hex top (`trees.trunk_margin` leaves at least that much).
 pub const trunk_lean: f32 = 0.09;
 const apothem = Hex.half_sqrt_3;
 

@@ -238,7 +238,7 @@ test "verdictAt: blocked on the cell a tree stands on, not beside it" {
         if (verdictAt(&terrain, cell, &b, holding) != .can_dig) continue;
         met += 1;
         const at = cell.toWorld(world.hex_size);
-        try b.set(chunk.coord, &.{.forTest(at[0], at[1], c.radius - 0.15)}, &.{});
+        try b.set(chunk.coord, &.{.forTest(at[0], at[1], 0.8 * c.radius)}, &.{});
         try testing.expectEqual(Verdict.blocked, verdictAt(&terrain, cell, &b, holding));
         for (cell.neighbors()) |n| try testing.expect(verdictAt(&terrain, n, &b, holding) != .blocked);
     }

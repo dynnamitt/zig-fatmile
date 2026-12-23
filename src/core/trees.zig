@@ -13,6 +13,31 @@
 //! All of it reads only the seed and the cells as generated (`CellField`), so
 //! every chunk works out the same trees round its edge, loaded or not, and a
 //! dig, which only lowers ground, changes none of them.
+
+// ---- Tuning: change these to change the trees. ----
+
+/// Hex top left bare round the trunk, as a fraction of the top's radius, so
+/// the cell still shows. Wider: thinner trunks, and smaller trees with them.
+pub const trunk_margin: f32 = 0.2;
+/// Largest hex top that grows a tree, m: a tree is 6 to 11 trunk radii tall,
+/// so wider ones would grow giants.
+pub const max_hex_top: f32 = 1.6;
+/// Odds that a cell inside a grove rolls a tree.
+pub const grove_odds: f32 = 0.7;
+/// Size of the groves and the gaps between them: the noise's scale, m.
+pub const grove_scale: f32 = 60;
+/// Noise levels, mapped to `0..1` (`Fbm.level`): no trees below the first,
+/// the full odds from the second.
+pub const grove_levels: [2]f32 = .{ 0.42, 0.6 };
+/// Steps kept clear between two trees.
+pub const tree_spacing: u32 = 2;
+/// Steps round the player's spawn cell with no tree.
+pub const spawn_clear_rings: u32 = 1;
+/// How much light a tree takes, from the darkest to the lightest one.
+pub const shade_range: [2]f32 = .{ 0.88, 1 };
+
+// ---------------------------------------------------
+
 const std = @import("std");
 const CellField = @import("CellField.zig");
 const Fbm = @import("Fbm.zig");
@@ -24,30 +49,29 @@ const Vec3 = @import("vec.zig").Vec3;
 const ground = @import("ground.zig");
 const world = @import("world.zig");
 
+/// What placement goes by; the defaults are the tuning constants at the top.
 pub const Settings = struct {
     /// Seeds every random draw.
     seed: u32 = world.tree_seed,
     /// Where the groves are.
-    noise: Fbm = .{ .seed = world.tree_seed, .scale = 60 },
-    /// Noise levels, mapped to `0..1` (`Fbm.level`): no trees below the first.
-    levels: [2]f32 = .{ 0.42, 0.6 },
-    /// Odds that a cell inside a grove rolls a tree.
-    odds: f32 = 0.7,
-    /// Largest hex top that grows a tree, m: a tree is 6 to 11 trunk
-    /// radii tall, so wider ones would grow giants.
-    max_top: f32 = 1.6,
-    /// Hex top left bare round the trunk, m, so the cell still shows.
-    margin: f32 = 0.15,
-    /// Steps between two trees, at least one more than this.
-    spacing: u32 = 2,
+    noise: Fbm = .{ .seed = world.tree_seed, .scale = grove_scale },
+    levels: [2]f32 = grove_levels,
+    odds: f32 = grove_odds,
+    max_top: f32 = max_hex_top,
+    margin: f32 = trunk_margin,
+    /// Two trees are at least one step more than this apart.
+    spacing: u32 = tree_spacing,
     /// Air under every branch, needle and leaf, m: nobody walks into one.
     clearance: f32 = ground.head_height,
     /// Air between a leaning trunk and the ground beside its hex, m.
     trunk_clearance: f32 = 0.05,
-    /// Steps round the player's spawn cell with no tree.
-    spawn_rings: u32 = 1,
-    /// How much light a tree takes, as a fraction.
-    shade: [2]f32 = .{ 0.88, 1 },
+    spawn_rings: u32 = spawn_clear_rings,
+    shade: [2]f32 = shade_range,
+
+    /// The trunk's radius on a hex top of radius `top`, m.
+    pub fn trunkRadius(s: Settings, top: f32) f32 {
+        return top * (1 - s.margin);
+    }
 };
 
 /// Steps past a chunk's own cells whose trees may reach over them: a crown
@@ -55,7 +79,7 @@ pub const Settings = struct {
 pub const outer_rings: u32 = 2;
 comptime {
     const s: Settings = .{};
-    const crown = TreeLibrary.max_reach * (s.max_top - s.margin);
+    const crown = TreeLibrary.max_reach * s.trunkRadius(s.max_top);
     // Centres `k` steps apart are at least `1.5·k` hex sizes apart.
     std.debug.assert(crown + world.hex_size < 1.5 * world.hex_size * (outer_rings + 1));
     // `CellField` holds the ground under the outermost trees' crowns, and
@@ -63,7 +87,7 @@ comptime {
     const under = (crown + 2 * world.hex_size) / (1.5 * world.hex_size);
     std.debug.assert(world.chunk_radius + outer_rings + @as(i32, @intFromFloat(@ceil(under))) <= CellField.rings);
     std.debug.assert(world.chunk_radius + outer_rings + s.spacing <= CellField.rings);
-    std.debug.assert(TreeLibrary.trunk_lean * (s.max_top - s.margin) <= s.margin);
+    std.debug.assert(TreeLibrary.trunk_lean * s.trunkRadius(1) <= s.margin);
 }
 
 /// Appends the trees that reach over the middle chunk of `field`: its own
@@ -94,7 +118,7 @@ fn at(s: Settings, library: *const TreeLibrary, field: *const CellField, cell: H
 /// A cell's rank among those that want a tree, or null if it wants none.
 fn roll(s: Settings, field: *const CellField, cell: Hex) ?u64 {
     const c = field.get(cell) orelse return null;
-    if (c.radius > s.max_top or c.radius <= s.margin or cell.distance(.zero) <= s.spawn_rings) return null;
+    if (c.radius > s.max_top or cell.distance(.zero) <= s.spawn_rings) return null;
     const xz = cell.toWorld(world.hex_size);
     var rng: Rng = .init(s.seed, cell, 0);
     const u = rng.unit();
@@ -114,7 +138,7 @@ fn fit(s: Settings, library: *const TreeLibrary, field: *const CellField, cell: 
         .shape = 0,
         .turn = 0,
         .base = .{ .x = xz[0], .y = c.height, .z = xz[1] },
-        .radius = c.radius - s.margin,
+        .radius = s.trunkRadius(c.radius),
         .trunk_height = 0,
         .shade = rng.range(s.shade),
     };
@@ -221,7 +245,7 @@ test "fit: plain ground and steep slopes get trees that touch nothing, a pit non
     inline for (.{ plain, slope }) |height| {
         const f = testField(.zero, height, 1.3);
         const t = fit(s, &library, &f, cell) orelse return error.NoTree;
-        try testing.expectApproxEqAbs(1.15, t.radius, 1e-5);
+        try testing.expectApproxEqAbs(1.3 * (1 - s.margin), t.radius, 1e-5);
         try expectClear(&library, &f, t, s.clearance);
     }
     try testing.expectEqual(null, fit(s, &library, &testField(.zero, pit, 1.3), cell));
@@ -256,7 +280,7 @@ test "the fixture's trees: clear of the real ground, apart, off the spawn cell, 
     for (list.items, 0..) |t, i| {
         try testing.expectEqual(i < own, t.cell.toLowerRes(world.chunk_radius).eql(.zero));
         try testing.expect(t.cell.distance(.zero) > s.spawn_rings);
-        try testing.expect(t.radius <= s.max_top - s.margin);
+        try testing.expect(t.radius <= s.trunkRadius(s.max_top));
         for (list.items[i + 1 ..]) |o| try testing.expect(t.cell.distance(o.cell) > s.spacing);
         try expectClear(&library, &field, t, s.clearance);
         // Against the drawn tris too, the trunk included.

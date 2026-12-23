@@ -56,8 +56,8 @@ test "among trees: no stone or shroom meets a trunk, branch or leaf" {
     const field: CellField = try .init(.zero, test_data.cells_round_bytes);
     var list: std.ArrayListUnmanaged(Tree) = .empty;
     defer list.deinit(testing.allocator);
-    // A thick grove, so many of them meet.
-    _ = try trees.forChunk(.{ .levels = .{ 0, 0.01 }, .odds = 1 }, &library, &field, testing.allocator, &list);
+    // A thick grove of thick trunks, so both stones and shrooms meet some.
+    _ = try trees.forChunk(.{ .margin = 0.1, .levels = .{ 0, 0.01 }, .odds = 1 }, &library, &field, testing.allocator, &list);
     try testing.expect(list.items.len >= 5);
     const grove: trees.Grove = .{ .library = &library, .trees = list.items };
     var with: [2]usize = undefined;
