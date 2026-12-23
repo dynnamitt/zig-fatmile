@@ -7,8 +7,9 @@
 //! `near_to` and the far one from there to `far_distance`, so every prop
 //! shows at exactly one level. A piece with no far mesh shows its props
 //! only near (the infant shrooms). A small prop also stops at
-//! `core.PropMesh.cull_per_metre` × its size, from its alpha byte. Fogged
-//! like the terrain. The stones carry the dig arrows (`arrows.zig`), at
+//! `core.PropMesh.cull_per_metre` × its size, from its alpha byte. Over
+//! the last `core.PropMesh.dissolve_distance` before `far_distance` a prop
+//! dissolves, by ordered dithering. Fogged like the terrain. The stones carry the dig arrows (`arrows.zig`), at
 //! `arrows.rock_alpha`.
 const std = @import("std");
 const rl = @import("raylib");
@@ -28,8 +29,10 @@ const vs_body =
     \\uniform vec2 showRange;
     \\uniform float sizeCull;
     \\uniform float hasCards;
+    \\uniform vec2 dissolve;
     \\OUT vec4 color;
     \\OUT float fog;
+    \\OUT float shown;
     \\OUT vec2 local;
     \\void main() {
     \\    // By the prop's centre, so a prop shows whole or not at all.
@@ -37,6 +40,8 @@ const vs_body =
     \\    // A small prop's size in alpha (core.PropMesh.Writer.prop); 1.0: none.
     \\    float to = vertexColor.a < 1.0 ? min(showRange.y, vertexColor.a * sizeCull) : showRange.y;
     \\    bool show = d >= showRange.x && d < to;
+    \\    // One share for the whole prop, so all of it dissolves alike.
+    \\    shown = clamp((dissolve.y - d) / (dissolve.y - dissolve.x), 0.0, 1.0);
     \\    color = vertexColor;
     \\    local = vertexPosition.xz - viewPos.xz; // for the dig arrows
     \\    fog = smoothstep(fogStart, fogEnd, length(vertexPosition.xz - viewPos.xz));
@@ -54,12 +59,23 @@ const vs_body =
 const fs_body =
     \\IN vec4 color;
     \\IN float fog;
+    \\IN float shown;
     \\IN vec2 local;
     \\uniform vec4 fogColor;
+    \\// A pixel's rank in a 2 by 2 Bayer matrix, in quarters.
+    \\float bayer2(vec2 p) {
+    \\    p = mod(floor(p), 2.0);
+    \\    return fract(p.x * 0.5 + p.y * 0.75);
+    \\}
+    \\// The same in an 8 by 8 one, in 64ths: ordered dithering, below 1.
+    \\float bayer8(vec2 p) {
+    \\    return bayer2(p) + bayer2(p * 0.5) * 0.25 + bayer2(p * 0.25) * 0.0625;
+    \\}
     \\
 ;
 const fs_main =
     \\void main() {
+    \\    if (shown < 1.0 && bayer8(gl_FragCoord.xy) >= shown) discard;
     \\    FRAG_COLOR = vec4(mix(arrows(color.rgb, local), fogColor.rgb, fog), 1.0);
     \\}
 ;
@@ -97,6 +113,9 @@ pub const Material = struct {
         glsl.setFog(shader);
         // Alpha 1.0 is 255, and the writer stores size / max_size × 254.
         glsl.setFloat(shader, "sizeCull", core.PropMesh.cull_per_metre * core.PropMesh.max_size * 255.0 / 254.0);
+        const gone = core.PropMesh.far_distance;
+        const dissolve: [2]f32 = .{ gone - core.PropMesh.dissolve_distance, gone };
+        rl.setShaderValue(shader, rl.getShaderLocation(shader, "dissolve"), &dissolve, .vec2);
         var material = try rl.loadMaterialDefault();
         material.shader = shader;
         return .{

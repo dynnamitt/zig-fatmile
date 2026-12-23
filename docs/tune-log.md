@@ -65,6 +65,7 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | natural look | flora.rs: `HEIGHT`, `MIN_CARDS`, `BARE`, `MAX_OFFSET`, `max_reach` | | CPU: about 45% of the seeds are refused by it |
 | trunk margin | `trees.trunk_margin` | at least 0.2 of the top's radius left bare | only the thickest trunks feel it |
 | far wood | `KINDS` in flora.rs: `far_twig` | branches from 0.3 (pine) and 0.25 (broadleaf) of the trunk's radius up | 0.35 for the broadleaf saves about 300 tris a tree, but limbs in view pop at the switch |
+| dissolve | `PropMesh.dissolve_distance` | the last 15 m before the fog's end | 0 tris; a dither test per pixel of every prop, and `discard` in its shader. Must stay above 0 |
 | level of detail | `tree_mesh.near_distance` | 30 m | nearer: fewer full trees; the far wood is short of thin branches only |
 
 ## Shrooms (`core.shroom_mesh`, `core.shrooms`, `core.Species`)
@@ -122,6 +123,14 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | trees | — | not built yet (#1) | — | todo |
 
 ## Log
+
+### 2026-12-23: props dissolve at the fog's end
+
+- Over the last `PropMesh.dissolve_distance` (15 m) before 110 m a prop dissolves dot by dot. A
+  tall tree stands over the horizon, where the sky is darker than the fog, and used to pop.
+- 0 tris and no more draws. All props' pixels run a dither test, and the shader now uses
+  `discard`, which can cost some GPUs their early depth writes. GPU time not measured. On the
+  web, 30 s of walking in headless Chromium at 60 fps: no frame missed. Measured.
 
 ### 2026-12-23: woods and open ground
 

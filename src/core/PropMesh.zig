@@ -3,7 +3,7 @@
 //! terrain (`ChunkMesh.Style`). Each vertex also carries its prop's centre,
 //! so a shader can show each prop whole at exactly one level by its own
 //! distance: `near` within `near_distance`, `far` from there out to
-//! `far_distance`. A small prop also stops showing at `cull_per_metre` × its
+//! `far_distance`, dissolving over the last `dissolve_distance`. A small prop also stops showing at `cull_per_metre` × its
 //! size, carried in its vertices' alpha byte (`Writer.prop`). `Writer`
 //! fills one.
 const std = @import("std");
@@ -22,6 +22,10 @@ pub const Lod = enum { near, far };
 pub const near_distance: f32 = 20;
 /// Past this no prop is drawn: the fog has wholly covered it.
 pub const far_distance: f32 = sky.fog_end;
+/// Over the last metres before that a prop dissolves, dot by dot: a tall tree
+/// stands over the horizon, where the sky is darker than the fog, so cut off
+/// at once it would pop.
+pub const dissolve_distance: f32 = 15;
 /// A chunk keeps a mesh it needs only within some distance until it is this
 /// much farther, so walking along the boundary doesn't rebuild it every frame.
 pub const hysteresis: f32 = 8;
