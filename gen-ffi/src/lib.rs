@@ -24,7 +24,7 @@ unsafe fn hand_over(bytes: Vec<u8>, out_len: *mut usize) -> *mut u8 {
     }
 }
 
-/// Frees bytes from `ac_chunk`, `ac_cells_round` or `fl_trees`.
+/// Frees bytes from `ac_chunk`, `ac_cells_round` or `fl_tree`.
 ///
 /// @param ptr {*mut u8} — what the call returned.
 /// @param len {usize} — the byte count it wrote to `out_len`.

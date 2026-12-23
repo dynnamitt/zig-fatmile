@@ -22,7 +22,7 @@ const world = @import("world.zig");
 /// @param chunk {Chunk} the chunk, as generated with `edits`.
 /// @param edits {anytype} has `fn edited(Hex) bool` and
 ///   `fn original(Hex) ?f32` (`Edits`).
-/// @param grove {trees.Grove} the trees over the chunk (`trees.forChunk`).
+/// @param grove {trees.Grove} the trees over the chunk (`Forest.over`).
 /// @param gpa {std.mem.Allocator} for both lists.
 /// @param stone_out {*std.ArrayListUnmanaged(Stone)} empty; gets the stones.
 /// @param shroom_out {*std.ArrayListUnmanaged(Shroom)} gets the shrooms.
@@ -45,21 +45,22 @@ pub fn nearMesh(gpa: std.mem.Allocator, prop: anytype, style: ChunkMesh.Style) e
 
 const testing = std.testing;
 const CellField = @import("CellField.zig");
-const Tree = @import("Tree.zig");
-const TreeLibrary = @import("TreeLibrary.zig");
+const Forest = @import("Forest.zig");
 const test_data = @import("test_data.zig");
 
 test "among trees: no stone or shroom meets a trunk, branch or leaf" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
-    const library = try TreeLibrary.parse(testing.allocator, test_data.tree_bytes);
-    defer library.deinit();
     const field: CellField = try .init(.zero, test_data.cells_round_bytes);
-    var list: std.ArrayListUnmanaged(Tree) = .empty;
-    defer list.deinit(testing.allocator);
     // A thick grove of thick trunks, so both stones and shrooms meet some.
-    _ = try trees.forChunk(.{ .margin = 0.1, .levels = .{ 0, 0.01 }, .odds = 1 }, &library, &field, testing.allocator, &list);
+    var forest: Forest = .init(testing.allocator, .{ .margin = 0.1, .levels = .{ 0, 0.01 }, .odds = 1 });
+    defer forest.deinit(test_data.Grower{});
+    try forest.add(.zero, field);
+    while (try forest.growNext(.zero, test_data.Grower{})) {}
+    var list: std.ArrayListUnmanaged(trees.Planted) = .empty;
+    defer list.deinit(testing.allocator);
+    _ = try forest.over(.zero, testing.allocator, &list);
     try testing.expect(list.items.len >= 5);
-    const grove: trees.Grove = .{ .library = &library, .trees = list.items };
+    const grove: trees.Grove = .{ .trees = list.items };
     var with: [2]usize = undefined;
     var without: [2]usize = undefined;
     for ([_]trees.Grove{ grove, .none }, [_]*[2]usize{ &with, &without }) |g, counts| {

@@ -1,4 +1,4 @@
-//! One tree: a shape of the `TreeLibrary`, scaled so its trunk fills its
+//! One tree: a grown shape (`TreeShape`), scaled so its trunk fills its
 //! cell's hex top but for a margin, and turned by whole sixths, so the
 //! six-sided trunk stays parallel to the hex. Placed by `trees`, drawn by
 //! `tree_mesh`; a component as it is.
@@ -16,8 +16,6 @@ const turn_cos_sin = [turns][2]f32{ .{ 1, 0 }, .{ 0.5, h }, .{ -0.5, h }, .{ -1,
 
 /// The cell whose hex top the trunk stands on.
 cell: Hex,
-/// Its shape's index in the library.
-shape: u8,
 /// Sixths of a circle it is turned by, below `turns`.
 turn: u8,
 /// The trunk's foot: the middle of the hex top.
@@ -49,7 +47,7 @@ pub fn hitAlong(t: Tree, origin: Vec3, dir: Vec3) ?f32 {
 
 /// A tree of trunk `radius` at `x`, `z` on level ground at 0, for tests.
 pub fn forTest(x: f32, z: f32, radius: f32) Tree {
-    return .{ .cell = .fromWorld(x, z, 4), .shape = 0, .turn = 0, .base = .{ .x = x, .y = 0, .z = z }, .radius = radius, .trunk_height = 3 * radius, .shade = 1 };
+    return .{ .cell = .fromWorld(x, z, 4), .turn = 0, .base = .{ .x = x, .y = 0, .z = z }, .radius = radius, .trunk_height = 3 * radius, .shade = 1 };
 }
 
 const testing = std.testing;

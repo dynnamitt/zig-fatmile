@@ -1,30 +1,30 @@
-//! Trees' tris for the GPU: their shapes from the `TreeLibrary`, scaled,
+//! Trees' tris for the GPU: their shapes (`TreeShape`), scaled,
 //! turned and moved to where each stands, lit like every prop. One level of
 //! detail, shown out to the fog.
 const std = @import("std");
 const ChunkMesh = @import("ChunkMesh.zig");
 const PropMesh = @import("PropMesh.zig");
-const Tree = @import("Tree.zig");
-const TreeLibrary = @import("TreeLibrary.zig");
+const TreeShape = @import("TreeShape.zig");
 const palette = @import("palette.zig");
+const Planted = @import("trees.zig").Planted;
 
 /// How far needles and leaves stray from their colour, as a fraction, so a
 /// crown isn't one flat patch.
 const foliage_spread: f32 = 0.14;
 
 /// Tris one tree of `shape` is drawn with: its foliage from both sides.
-pub fn tris(shape: *const TreeLibrary.Shape) usize {
+pub fn tris(shape: TreeShape) usize {
     return shape.tris.len + shape.n_foliage;
 }
 
-/// @param trees {[]const Tree} trees of `library`.
 /// @returns {PropMesh} free with `deinit`.
-pub fn build(gpa: std.mem.Allocator, library: *const TreeLibrary, trees: []const Tree, style: ChunkMesh.Style) error{OutOfMemory}!PropMesh {
+pub fn build(gpa: std.mem.Allocator, trees: []const Planted, style: ChunkMesh.Style) error{OutOfMemory}!PropMesh {
     var n: usize = 0;
-    for (trees) |t| n += tris(library.of(t));
+    for (trees) |p| n += tris(p.shape);
     var w: PropMesh.Writer = try .init(gpa, n, style);
-    for (trees) |t| {
-        const shape = library.of(t);
+    for (trees) |planted| {
+        const t = planted.tree;
+        const shape = planted.shape;
         const kind = @backingInt(shape.species);
         w.prop(t.base, t.shade, null);
         for (shape.tris, 0..) |tri, i| {
@@ -48,11 +48,10 @@ const testing = std.testing;
 const test_data = @import("test_data.zig");
 
 test "a tree's mesh: every tri of its shape, foliage twice, round its foot" {
-    const library = try TreeLibrary.parse(testing.allocator, test_data.tree_bytes);
-    defer library.deinit();
-    const t: Tree = .forTest(20, -8, 1.5);
-    const shape = library.of(t);
-    const m = try build(testing.allocator, &library, &.{ t, t }, .{});
+    const shape = try TreeShape.parse(testing.allocator, test_data.trees[0]);
+    defer shape.deinit(testing.allocator);
+    const planted: Planted = .{ .tree = .forTest(20, -8, 1.5), .shape = shape };
+    const m = try build(testing.allocator, &.{ planted, planted }, .{});
     defer m.deinit(testing.allocator);
     try testing.expectEqual(2 * 3 * (shape.tris.len + shape.n_foliage), m.vertexCount());
     const b = m.bounds();

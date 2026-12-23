@@ -23,13 +23,13 @@ keeps 3 (up to 37). The fog hides everything past `sky.fog_end` = 110 m.
 ## Budget snapshot
 
 The fixture chunk, measured on 2026-12-02; stones and infants on 2026-12-21
-(before trees, which take a few of their places), trees on 2026-12-22.
+(before trees, which take a few of their places), trees on 2026-12-23.
 
 | what | tris per unit | units in the chunk | tris in the chunk | drawn |
 |---|---|---|---|---|
 | terrain, own tris | 14 per cell | 127 cells | 1,778 | always, to the fog |
 | terrain, seam tris | — | 118 in the ring, a drawn subset | ≤ 118 | always |
-| trees | 1,336–3,244 (2,367 on average here) | 5 | 11,836 | always, to the fog |
+| trees | 524–2,874 (1,560 on average here) | 5 | 7,802 | always, to the fog |
 | stones, far | 16 | 595 | 9,520 | sent to the fog; each shown to 250 × its reach |
 | stones, near | 28 | 595 | 16,660 | within 20 m (+8 m kept) |
 | shrooms, far (youth to ancient) | 48 | 7 | 336 | always, to the fog |
@@ -47,7 +47,11 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 
 | knob | where | value | cost |
 |---|---|---|---|
-| tris per tree | `KINDS` in flora.rs: `form.depth` (5) | pine 1,008–2,102, broadleaf 720–1,615 | flora sweeps one tube per axis, twigs with 3 sides; pines are about 40% wood, broadleaves 60% |
+| tris per tree | `trees.generations` | 5: pine 1,000–2,874, broadleaf 524–2,005 | flora sweeps one tube per axis, twigs with 3 sides; pines are about 40% wood, broadleaves 60% |
+| droop | `KINDS` in flora.rs: `world.gravity` | pine 0.2, broadleaf 0.3 | 0 tris; more droop and fewer pines fit the ground |
+| crown | `trees.max_crown` | 16 m | wider than this and the seed is dropped; the most `CellField` allows |
+| seeds a cell | `trees.max_seeds` | 24 | CPU: about 1 in 20 cells tries them all and stays bare |
+| seeds a frame | `TerrainStream.tree_seeds_per_frame` | 2 | CPU: at most 0.8 ms a seed natively |
 | foliage | `KINDS` in flora.rs: `foliage` density, `perTip`; `widen` (7 for needles) | 4 tris a needle or leaf (a kite, both sides) | wider needles cost fragments only |
 | odds | `trees.grove_odds` | 0.7 | × the grove level, per small enough cell |
 | groves | `trees.grove_scale` (60 m), `trees.grove_levels` ({0.42, 0.6}) | | where trees grow at all |
@@ -111,6 +115,18 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | trees | — | not built yet (#1) | — | todo |
 
 ## Log
+
+### 2026-12-23: a tree of its own on every cell
+
+- No more library: each cell's tree is grown for it (`fl_tree`), 5 generations as before.
+  Pines droop far less (`world.gravity` 0.9 → 0.2), so more of them fit, and the old limits
+  on height and crown (10 or 11 trunk radii tall, 6.5 wide) give way to `trees.max_crown`.
+  Trees are up to about 21 m tall now, and some are fuller.
+- Fixture chunk: still 5 trees, 6,526 → 7,802 tris. The 19 chunks round the spawn point:
+  62 trees, 83,871 → 99,298 tris. Still one mesh and one draw call a chunk. Measured.
+- CPU: 0.41 ms a seed natively, ground fit included, 0.8 ms at most; most cells take 1 or 2
+  seeds. On the web, 36 s of walking in headless Chromium at 60 fps: 0.1 ms a frame in the
+  middle, 7.3 ms in the worst one, no frame missed. Measured.
 
 ### 2026-12-23: flora-core's leaner wood
 

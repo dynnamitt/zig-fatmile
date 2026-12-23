@@ -1,71 +1,81 @@
-//! The game's trees, grown by flora-core: a small library made once at
-//! startup, which `src/core/TreeLibrary.zig` reads in place. flora does the
-//! growing; this file only holds the species the game chose, picks the seeds
-//! that suit it, and encodes them. The same seeds give the same trees on
-//! every platform (flora has its own maths), so the game's tests read a copy
-//! (`src/core/testdata/trees.bin`).
+//! The game's trees, grown by flora-core one at a time as the player walks:
+//! `src/core/trees.zig` picks what each cell's tree is grown from, and
+//! `src/core/TreeShape.zig` reads it in place. flora does the growing; this
+//! file only holds the species the game chose and encodes the result. The
+//! same choices give the same tree on every platform (flora has its own
+//! maths), so the game's tests read copies (`src/core/testdata/trees.bin`).
 //!
 //! Lengths are in trunk radii: a tree is scaled to the cell it stands in.
 //!
 //! | part | layout (little-endian) |
 //! |---|---|
-//! | header (12 B) | `"FLTR"`, `u32 2`, `u32 n_trees` |
-//! | per tree | `u32 species`, `u32 n_vertices`, `u32 n_tris`, `u32 n_trunk_tris`, `f32 fork` |
+//! | header (28 B) | `"FLTR"`, `u32 3`, `u32 species`, `u32 n_vertices`, `u32 n_tris`, `u32 n_trunk_tris`, `f32 fork` |
 //! | | `fork` is how high the trunk goes before anything grows from it |
 //! | vertices | `n_vertices × 3 f32`, Y up, the trunk's foot at the origin |
 //! | tris | `n_tris × {u16 a, u16 b, u16 c, u16 part}`, counter-clockwise from outside; the trunk's first, one tube from the ground through the forks to its tip; `part` is flora's `Part` (0 wood; 2 needle, 3 leaf, 4 bud: flat kites, to be drawn from both sides) |
 
 use flora_core::growth::grow;
 use flora_core::mesh::{Mesh, card::Card, tree::of_tree};
-use flora_core::species::{Resolved, load};
+use flora_core::species::{Foliage, Resolved, load};
+use std::ops::RangeInclusive;
 
 const MAGIC: &[u8; 4] = b"FLTR";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
-/// A species the game grows, and which of its seeds make the library.
+/// A species the game grows.
 struct Kind {
-    /// flora's species JSON, without a seed.
+    /// flora's species JSON, without what each tree chooses for itself.
     form: &'static str,
     /// How many times wider than flora's its needles or leaves are.
     widen: f32,
-    /// How tall a tree may be, in trunk radii.
-    height: [f32; 2],
 }
 
-/// The library's species, in the order of `core.TreeLibrary.Species`. Both
-/// are stout, as trunks fill hexes 2–3 m wide, with few, big needles or
-/// leaves: at that size flora's own density would be tens of thousands of tris.
+/// The species, in the order of `core.TreeShape.Species`. Both are stout, as
+/// trunks fill hexes 2–3 m wide, with few, big needles or leaves: at that
+/// size flora's own density would be tens of thousands of tris.
 const KINDS: [Kind; 2] = [
-    // A pine with level, drooping branches.
+    // A pine with level branches: flora's own conifers droop far more
+    // (gravity 0.9), and then few fit over uneven ground.
     Kind {
         form: r#"{"class":"conifer",
-            "form":{"depth":5,"baseR":6,"minR":0.03},
+            "form":{"baseR":6,"minR":0.03},
+            "world":{"gravity":0.2},
             "foliage":{"density":2.2,"years":1,"fascicle":2,"len":6.5,"spread":60,"buds":false}}"#,
         // Few needles stand in for thousands: flora's own width is a hair.
         widen: 7.0,
-        height: [6.0, 10.0],
     },
     // A broadleaf with a rising crown.
     Kind {
         form: r#"{"class":"broadleaf",
-            "form":{"depth":5,"baseR":5,"trunkLen":14,"minR":0.03,"angle":48},
+            "form":{"baseR":5,"trunkLen":14,"minR":0.03,"angle":48},
             "world":{"gravity":0.3,"light":0.7},
             "foliage":{"perTip":7,"size":4.5}}"#,
         widen: 1.0,
-        height: [6.0, 11.0],
     },
 ];
-/// Trees per species.
-const PER_KIND: usize = 6;
-/// Seeds tried per species before giving up.
-const SEEDS: u32 = 500;
-/// A crown's farthest reach from the trunk's axis, in trunk radii.
-/// `core.TreeLibrary` refuses a longer one: which cells a tree may stand over
-/// is worked out from it.
-const MAX_REACH: f32 = 6.5;
+/// What a tree may ask for (`Choice`); past these flora's own hard ranges or
+/// our `u16` indices would give out.
+const GENERATIONS: RangeInclusive<u32> = 3..=8;
+const SLENDERNESS: RangeInclusive<f32> = 1.0..=4.0;
+const FOLIAGE: RangeInclusive<f32> = 0.5..=4.0;
 /// Fewest tris of a tree with a crown: some seeds lose their branches
 /// early and leave a bare stump.
 const MIN_TRIS: usize = 350;
+
+/// What one tree is grown from.
+#[derive(Clone, Copy, Debug)]
+struct Choice {
+    /// Its place in `KINDS`.
+    species: u32,
+    /// How many times it forks, trunk to twig (flora's `form.depth`).
+    generations: u32,
+    /// How many times thinner than the species' own its trunk is, at the
+    /// same crown: so many times taller and wider in trunk radii.
+    slenderness: f32,
+    /// How many times the species' own needles or leaves it has.
+    foliage: f32,
+    seed: u32,
+}
 
 /// One grown tree, scaled to a trunk radius of 1.
 struct Grown {
@@ -75,42 +85,59 @@ struct Grown {
     fork: f32,
 }
 
-impl Kind {
-    /// The tree of `species`, this kind's with one seed, or `None` if it
-    /// doesn't suit the game.
-    fn tree(&self, species: Resolved) -> Option<Grown> {
-        let tree = grow(&species);
-        let mesh = wider(of_tree(&tree, &species), self.widen).with_flat_cards();
-        let scale = 1.0 / species.form.base_r as f32;
-        let positions: Vec<[f32; 3]> = mesh
-            .positions
-            .iter()
-            .map(|p| p.map(|v| v * scale))
-            .collect();
-        let most = |of: fn(&[f32; 3]) -> f32| positions.iter().map(of).fold(0.0, f32::max);
-        let height = most(|p| p[1]);
-        let reach = most(|p| p[0].hypot(p[2]));
-        let suits = (self.height[0]..=self.height[1]).contains(&height)
-            && reach <= MAX_REACH
-            && mesh.triangle_count() >= MIN_TRIS;
-        suits.then(|| Grown {
-            trunk_tris: first_tube(&mesh.indices),
-            fork: tree.nodes[0].end().position.y as f32 * scale,
-            mesh: Mesh { positions, ..mesh },
+impl Choice {
+    /// The species as flora grows it, or `None` for a choice out of range.
+    fn resolved(&self) -> Option<Resolved> {
+        let kind = KINDS.get(self.species as usize)?;
+        let in_range = GENERATIONS.contains(&self.generations)
+            && SLENDERNESS.contains(&self.slenderness)
+            && FOLIAGE.contains(&self.foliage);
+        let base = in_range
+            .then(|| load(kind.form).unwrap_or_else(|e| panic!("the game's own species: {e}")))?;
+        let mut form = base.form;
+        form.depth = self.generations;
+        form.base_r /= f64::from(self.slenderness);
+        let foliage = match base.foliage {
+            Foliage::Needles(mut needles) => {
+                needles.density *= f64::from(self.foliage);
+                Foliage::Needles(needles)
+            }
+            Foliage::Leaves(mut leaves) => {
+                leaves.per_tip = (leaves.per_tip as f32 * self.foliage).round() as u32;
+                Foliage::Leaves(leaves)
+            }
+            other => other,
+        };
+        Some(Resolved {
+            seed: self.seed,
+            form,
+            foliage,
+            ..base
         })
     }
 
-    /// Its first `PER_KIND` seeds' trees that suit the game.
-    fn trees(&self) -> impl Iterator<Item = Grown> + '_ {
-        let form = load(self.form).unwrap_or_else(|e| panic!("the game's own species: {e}"));
-        (1..=SEEDS)
-            .filter_map(move |seed| {
-                self.tree(Resolved {
-                    seed,
-                    ..form.clone()
-                })
-            })
-            .take(PER_KIND)
+    /// The tree, or `None` for a choice out of range, or a seed that leaves a
+    /// bare stump or more vertices than an index holds.
+    fn grow(&self) -> Option<Grown> {
+        let species = self.resolved()?;
+        let tree = grow(&species);
+        let widen = KINDS[self.species as usize].widen;
+        let mesh = wider(of_tree(&tree, &species), widen).with_flat_cards();
+        let suits =
+            mesh.triangle_count() >= MIN_TRIS && mesh.positions.len() <= usize::from(u16::MAX) + 1;
+        let scale = 1.0 / species.form.base_r as f32;
+        suits.then(|| Grown {
+            trunk_tris: first_tube(&mesh.indices),
+            fork: tree.nodes[0].end().position.y as f32 * scale,
+            mesh: Mesh {
+                positions: mesh
+                    .positions
+                    .iter()
+                    .map(|p| p.map(|v| v * scale))
+                    .collect(),
+                ..mesh
+            },
+        })
     }
 }
 
@@ -140,16 +167,17 @@ fn wider(mesh: Mesh, times: f32) -> Mesh {
 }
 
 /// One tree's bytes (format in the module docs).
-fn encode(species: usize, tree: &Grown) -> Vec<u8> {
+fn encode(species: u32, tree: &Grown) -> Vec<u8> {
     let mesh = &tree.mesh;
-    let index = |i: u32| u16::try_from(i).expect("a game tree has fewer than 65536 vertices");
+    let index = |i: u32| u16::try_from(i).expect("`grow` refuses more vertices");
     let counts = [
+        VERSION,
         species,
-        mesh.positions.len(),
-        mesh.triangle_count(),
-        tree.trunk_tris,
+        mesh.positions.len() as u32,
+        mesh.triangle_count() as u32,
+        tree.trunk_tris as u32,
     ];
-    let head = counts.into_iter().flat_map(|n| (n as u32).to_le_bytes());
+    let head = counts.into_iter().flat_map(u32::to_le_bytes);
     let vertices = mesh
         .positions
         .iter()
@@ -161,62 +189,166 @@ fn encode(species: usize, tree: &Grown) -> Vec<u8> {
             .into_iter()
             .flat_map(u16::to_le_bytes)
     });
-    head.chain(tree.fork.to_le_bytes())
+    MAGIC
+        .iter()
+        .copied()
+        .chain(head)
+        .chain(tree.fork.to_le_bytes())
         .chain(vertices)
         .chain(tris)
         .collect()
 }
 
-/// The whole library (format in the module docs).
-pub fn library_bytes() -> Vec<u8> {
-    let trees: Vec<Vec<u8>> = KINDS
-        .iter()
-        .enumerate()
-        .flat_map(|(i, kind)| kind.trees().map(move |tree| encode(i, &tree)))
-        .collect();
-    [
-        MAGIC.to_vec(),
-        VERSION.to_le_bytes().to_vec(),
-        (trees.len() as u32).to_le_bytes().to_vec(),
-        trees.concat(),
-    ]
-    .concat()
-}
-
-/// `library_bytes` for the game; free them with `gen_free`.
+/// Grows one tree for the game (format in the module docs); free it with
+/// `gen_free`.
 ///
-/// @param out_len {*mut usize} — receives the byte count.
-/// @returns {*mut u8} the bytes, never null.
+/// @param species {u32} — its place in `KINDS`.
+/// @param generations {u32} — how many times it forks, 3 to 8.
+/// @param slenderness {f32} — how many times thinner its trunk is, 1 to 4.
+/// @param foliage {f32} — how many times the needles or leaves, 0.5 to 4.
+/// @param seed {u32} — which tree of these.
+/// @param out_len {*mut usize} — receives the byte count, 0 with null.
+/// @returns {*mut u8} the bytes, or null if a choice is out of range or this
+///   seed's tree is a bare stump or too big: try another seed.
 ///
 /// # Safety
 /// `out_len` must be valid for a write.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn fl_trees(out_len: *mut usize) -> *mut u8 {
-    unsafe { crate::hand_over(library_bytes(), out_len) }
+pub unsafe extern "C" fn fl_tree(
+    species: u32,
+    generations: u32,
+    slenderness: f32,
+    foliage: f32,
+    seed: u32,
+    out_len: *mut usize,
+) -> *mut u8 {
+    let choice = Choice {
+        species,
+        generations,
+        slenderness,
+        foliage,
+        seed,
+    };
+    let bytes = choice
+        .grow()
+        .map_or_else(Vec::new, |tree| encode(species, &tree));
+    unsafe { crate::hand_over(bytes, out_len) }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Trees per species in the fixture.
+    const PER_KIND: usize = 6;
+
+    fn choice(species: u32, seed: u32) -> Choice {
+        Choice {
+            species,
+            generations: 5,
+            slenderness: 1.0,
+            foliage: 1.0,
+            seed,
+        }
+    }
+
+    /// A species' first seeds that grow, as the game asks for them today.
+    fn firsts(species: u32) -> impl Iterator<Item = Grown> {
+        (1..)
+            .filter_map(move |seed| choice(species, seed).grow())
+            .take(PER_KIND)
+    }
+
+    fn species() -> std::ops::Range<u32> {
+        0..KINDS.len() as u32
+    }
+
+    fn highest(tree: &Grown) -> f32 {
+        tree.mesh.positions.iter().map(|p| p[1]).fold(0.0, f32::max)
+    }
+
     #[test]
-    fn every_kind_fills_its_place_in_the_library() {
-        KINDS.iter().for_each(|kind| {
-            let trees: Vec<Grown> = kind.trees().collect();
-            assert_eq!(trees.len(), PER_KIND);
-            trees.iter().for_each(|t| {
-                // The trunk's foot is a hexagon of radius 1, level on the ground.
-                let foot = &t.mesh.positions[..6];
-                assert!(foot.iter().all(|p| p[1] == 0.0));
-                assert!(foot.iter().all(|p| (p[0].hypot(p[2]) - 1.0).abs() < 1e-5));
-                assert!((foot[0][2].abs()) < 1e-5, "a corner on +X, as the cells'");
-                assert!(t.mesh.triangle_count() < 2000, "low-poly");
-            });
+    fn every_species_stands_on_a_level_hexagon() {
+        species().flat_map(firsts).for_each(|t| {
+            // The trunk's foot is a hexagon of radius 1, level on the ground.
+            let foot = &t.mesh.positions[..6];
+            assert!(foot.iter().all(|p| p[1] == 0.0));
+            assert!(foot.iter().all(|p| (p[0].hypot(p[2]) - 1.0).abs() < 1e-5));
+            assert!((foot[0][2].abs()) < 1e-5, "a corner on +X, as the cells'");
+            assert!(t.mesh.triangle_count() < 3000, "low-poly");
         });
     }
 
     #[test]
-    fn library_fixture_is_current() {
-        crate::tests::fixture_holds("trees.bin", &library_bytes());
+    fn the_same_choice_grows_the_same_bytes() {
+        species().for_each(|s| {
+            let bytes = || encode(s, &choice(s, 3).grow().unwrap());
+            assert_eq!(bytes(), bytes());
+        });
+    }
+
+    #[test]
+    fn a_slender_tree_is_taller_and_a_fuller_one_has_more_cards() {
+        species().for_each(|s| {
+            let stout = choice(s, 3).grow().unwrap();
+            let slender = Choice {
+                slenderness: 2.0,
+                ..choice(s, 3)
+            };
+            let ratio = highest(&slender.grow().unwrap()) / highest(&stout);
+            assert!((1.8..2.2).contains(&ratio), "{ratio}");
+            let full = Choice {
+                foliage: 2.0,
+                ..choice(s, 3)
+            };
+            let cards = |t: &Grown| t.mesh.parts.iter().filter(|&&p| p as u8 != 0).count();
+            assert!(cards(&full.grow().unwrap()) > cards(&stout) * 3 / 2);
+        });
+    }
+
+    #[test]
+    fn the_biggest_trees_fit_their_indices() {
+        species().for_each(|s| {
+            let most = |seed| Choice {
+                generations: *GENERATIONS.end(),
+                slenderness: *SLENDERNESS.end(),
+                foliage: 3.0,
+                ..choice(s, seed)
+            };
+            assert!((1..=40).any(|seed| most(seed).grow().is_some()));
+        });
+    }
+
+    #[test]
+    fn choices_out_of_range_grow_nothing() {
+        let good = choice(0, 3);
+        [
+            Choice { species: 2, ..good },
+            Choice {
+                generations: 9,
+                ..good
+            },
+            Choice {
+                slenderness: f32::NAN,
+                ..good
+            },
+            Choice {
+                foliage: 9.0,
+                ..good
+            },
+        ]
+        .iter()
+        .for_each(|c| assert!(c.grow().is_none(), "{c:?}"));
+    }
+
+    /// The fixture is each species' firsts, each tree's byte count (`u32`)
+    /// before its bytes.
+    #[test]
+    fn trees_fixture_is_current() {
+        let bytes: Vec<u8> = species()
+            .flat_map(|s| firsts(s).map(move |t| encode(s, &t)))
+            .flat_map(|t| [&(t.len() as u32).to_le_bytes()[..], &t].concat())
+            .collect();
+        crate::tests::fixture_holds("trees.bin", &bytes);
     }
 }

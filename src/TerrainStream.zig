@@ -5,9 +5,9 @@
 //! allows, which fill the gaps towards chunks that aren't loaded. The seam
 //! meshes are rebuilt only when a chunk loads or unloads. What to draw is
 //! the loaded chunks' `piece`, `trees`, `stones`, `shrooms` and `infants` columns. Each chunk's
-//! props, its trees (`core.trees`, from the library `fl_trees` grows at startup), its stones (`core.stones`) then its shrooms (`core.shrooms`), are
+//! props, its trees (`core.trees`, each grown for its cell by `fl_tree` and kept in a `core.Forest`), its stones (`core.stones`) then its shrooms (`core.shrooms`), are
 //! spawned as entities under one parent (`game.chunk`), a few frames after
-//! it loads at most (`prop_loads_per_frame`, nearest first: new chunks load
+//! it loads (`tree_seeds_per_frame`, then `prop_loads_per_frame`, nearest first: new chunks load
 //! far off, in the fog), and are deleted with it; a dig keeps them, but for
 //! the ones round the dug cell. Its prop meshes: stones and shrooms each at
 //! the far level, and at the near level while the eye is close; and its
@@ -29,6 +29,19 @@ pub const loads_per_frame = core.streaming.crossingLoads(core.streaming.chunk_ra
 /// Most chunks given their props per frame: placing, spawning and meshing
 /// one chunk's stones and shrooms costs about as much as generating its terrain.
 pub const prop_loads_per_frame = 1;
+/// Most seeds tried per frame, each growing a tree; most fit at once, but
+/// some cells take all their `core.trees.max_seeds`. A chunk gets its props
+/// once all trees that reach over it are grown.
+pub const tree_seeds_per_frame = 2;
+/// What `update` may do in one call.
+pub const Budget = struct {
+    chunks: usize = loads_per_frame,
+    props: usize = prop_loads_per_frame,
+    tree_seeds: usize = tree_seeds_per_frame,
+
+    /// Everything in range at once, for before the first frame.
+    pub const all: Budget = .{ .chunks = std.math.maxInt(usize), .props = std.math.maxInt(usize), .tree_seeds = std.math.maxInt(usize) };
+};
 
 const Loaded = struct {
     coord: core.Hex,
@@ -96,9 +109,23 @@ extern fn ac_chunk(world: *const Settings, q: i32, r: i32, edits: ?[*]const core
 /// The cells of chunk `q`, `r` and the 6 round it as generated
 /// (`core.CellField`), freed with `gen_free`; null if one can't be built.
 extern fn ac_cells_round(world: *const Settings, q: i32, r: i32, out_len: *usize) ?[*]u8;
-/// The game's tree library (`core.TreeLibrary`), freed with `gen_free`.
-extern fn fl_trees(out_len: *usize) ?[*]u8;
+/// One tree (gen-ffi's `flora.rs`; `core.TreeShape` reads it), freed with
+/// `gen_free`; null if this seed gives none.
+extern fn fl_tree(species: u32, generations: u32, slenderness: f32, foliage: f32, seed: u32, out_len: *usize) ?[*]u8;
 extern fn gen_free(ptr: [*]u8, len: usize) void;
+
+/// Grows `core.Forest`'s trees with flora.
+const Grower = struct {
+    pub fn grow(_: Grower, c: core.trees.Choice) ?[]const u8 {
+        var len: usize = 0;
+        const ptr = fl_tree(@backingInt(c.species), c.generations, c.slenderness, c.foliage, c.seed, &len) orelse return null;
+        return ptr[0..len];
+    }
+    pub fn free(_: Grower, bytes: []const u8) void {
+        gen_free(@constCast(bytes.ptr), bytes.len);
+    }
+};
+const grower: Grower = .{};
 
 gpa: std.mem.Allocator,
 /// Holds the prop entities; must outlive the stream.
@@ -106,15 +133,16 @@ world: *ecs.world_t,
 terrain: core.Terrain,
 /// The dug cells: every chunk is built from noise plus its edits.
 edits: core.Edits,
-/// The shapes every tree is made of, and the bytes it reads them from.
-library: core.TreeLibrary,
-library_bytes: []u8,
+/// The trees over the loaded chunks, grown and still to grow.
+forest: core.Forest,
 /// The loaded chunks' trees and shrooms the player walks round and digs can't
 /// clear: a chunk has an entry exactly while its props are spawned.
 blockers: core.Blockers,
 /// Scratch for one chunk's edits, reused by every `load`.
 edit_buf: std.ArrayListUnmanaged(core.Edits.Edit) = .empty,
-/// Scratch for one chunk's trees, stones and shrooms, reused.
+/// Scratch for one chunk's trees, stones and shrooms, reused; `planted_buf`
+/// with the shapes, and the trees round the chunk.
+planted_buf: std.ArrayListUnmanaged(core.trees.Planted) = .empty,
 tree_buf: std.ArrayListUnmanaged(core.Tree) = .empty,
 stone_buf: std.ArrayListUnmanaged(core.Stone) = .empty,
 shroom_buf: std.ArrayListUnmanaged(core.Shroom) = .empty,
@@ -136,14 +164,8 @@ prop_material: props_render.Material,
 pub fn init(gpa: std.mem.Allocator, world: *ecs.world_t) !TerrainStream {
     const material = try terrain_render.loadMaterial();
     errdefer material.unload();
-    var len: usize = 0;
-    const trees = (fl_trees(&len) orelse return error.NoTrees)[0..len];
-    errdefer gen_free(trees.ptr, trees.len);
-    const library: core.TreeLibrary = try .parse(gpa, trees);
-    errdefer library.deinit();
     return .{
-        .library = library,
-        .library_bytes = trees,
+        .forest = .init(gpa, .{}),
         .gpa = gpa,
         .world = world,
         .terrain = .init(gpa, core.world.chunk_radius, core.world.hex_size),
@@ -163,29 +185,32 @@ pub fn deinit(s: *TerrainStream) void {
     s.blockers.deinit();
     s.edit_buf.deinit(s.gpa);
     s.tree_buf.deinit(s.gpa);
-    s.library.deinit();
-    gen_free(s.library_bytes.ptr, s.library_bytes.len);
+    s.planted_buf.deinit(s.gpa);
+    s.forest.deinit(grower);
     s.stone_buf.deinit(s.gpa);
     s.shroom_buf.deinit(s.gpa);
     s.material.unload();
     s.prop_material.unload();
 }
 
-/// Loads up to `budget` missing chunks round world point `x`, `z` and frees
-/// those out of range; gives up to `prop_budget` loaded chunks their
-/// props, nearest first, and builds or frees near and infant meshes for an
+/// Within `budget`: loads the missing chunks round world point `x`, `z` and frees
+/// those out of range; grows the trees of the loaded chunks and gives them their
+/// props, nearest first; and builds or frees near and infant meshes for an
 /// eye there; after any change, rebuilds the seam meshes that changed.
-pub fn update(s: *TerrainStream, x: f32, z: f32, budget: usize, prop_budget: usize) void {
+pub fn update(s: *TerrainStream, x: f32, z: f32, budget: Budget) void {
     var load_buf: [core.Hex.rangeCount(core.streaming.chunk_range.load)]core.Hex = undefined;
     var unload_buf: [core.Hex.rangeCount(core.streaming.chunk_range.keep)]core.Hex = undefined;
-    const plan = core.streaming.plan(core.streaming.chunk_range, s.terrain.chunkAt(x, z), World{ .s = s }, s.loaded.items(.coord), budget, &load_buf, unload_buf[0..s.loaded.len]);
+    const plan = core.streaming.plan(core.streaming.chunk_range, s.terrain.chunkAt(x, z), World{ .s = s }, s.loaded.items(.coord), budget.chunks, &load_buf, unload_buf[0..s.loaded.len]);
     for (plan.unload) |c| {
         s.unload(core.Hex.indexOf(s.loaded.items(.coord), c).?);
+        s.forest.remove(c, grower);
     }
     for (plan.load) |c| s.loadOrMarkBroken(c);
-    for (0..prop_budget) |_| {
+    var seeds_left = budget.tree_seeds;
+    for (0..budget.props) |_| {
         const i = s.nearestWithoutProps(x, z) orelse break;
-        s.addProps(i) catch {
+        const done = if (s.growTrees(s.loaded.items(.coord)[i], &seeds_left)) |grown| if (grown) s.addProps(i) else break else |err| err;
+        done catch {
             std.log.err("out of memory: chunk {d},{d} has no stones or shrooms yet; retrying next frame", .{ s.loaded.items(.coord)[i].q, s.loaded.items(.coord)[i].r });
             break;
         };
@@ -276,17 +301,19 @@ fn nearestWithoutProps(s: *const TerrainStream, x: f32, z: f32) ?usize {
     return best;
 }
 
-/// Places loaded chunk `i`'s trees, then its stones and its shrooms (which may
+/// Places loaded chunk `i`'s trees, all grown (`growTrees`), then its stones and its shrooms (which may
 /// take stones' places) clear of them and of the parts round a dug cell,
 /// spawns them and builds their far meshes.
 fn addProps(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     const chunk = s.loaded.items(.chunk)[i];
     s.stone_buf.clearRetainingCapacity();
     s.shroom_buf.clearRetainingCapacity();
-    const own = try s.placeTrees(chunk.coord);
+    s.planted_buf.clearRetainingCapacity();
+    const own = try s.forest.over(chunk.coord, s.gpa, &s.planted_buf);
     // With the trees round the chunk, whose crowns may reach over it.
-    try core.props.forChunk(chunk, &s.edits, .{ .library = &s.library, .trees = s.tree_buf.items }, s.gpa, &s.stone_buf, &s.shroom_buf);
-    s.tree_buf.shrinkRetainingCapacity(own);
+    try core.props.forChunk(chunk, &s.edits, .{ .trees = s.planted_buf.items }, s.gpa, &s.stone_buf, &s.shroom_buf);
+    s.tree_buf.clearRetainingCapacity();
+    for (s.planted_buf.items[0..own]) |p| try s.tree_buf.append(s.gpa, p.tree);
     try s.blockers.set(chunk.coord, s.tree_buf.items, s.shroom_buf.items);
     errdefer s.blockers.remove(chunk.coord);
     const parent = game.chunk.spawn(s.world);
@@ -295,29 +322,38 @@ fn addProps(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     game.chunk.spawnAll(s.world, parent, core.Stone, s.stone_buf.items);
     game.chunk.spawnAll(s.world, parent, core.Shroom, s.shroom_buf.items);
     // The props just spawned are still in the buffers.
-    const trees = try core.tree_mesh.build(s.gpa, &s.library, s.tree_buf.items, style);
+    const trees = try core.tree_mesh.build(s.gpa, s.planted_buf.items[0..own], style);
     defer trees.deinit(s.gpa);
     try s.farMeshes(i);
     s.loaded.items(.trees)[i] = .{ .bounds = trees.bounds(), .far = props_render.upload(trees), .near_to = null };
     s.loaded.items(.props)[i] = parent;
 }
 
-/// Fills `tree_buf` with the trees over chunk `coord`: its own and those
-/// round it. None, logged, if apicult can't build a chunk round it.
-/// @returns {usize} how many are its own; they come first.
-fn placeTrees(s: *TerrainStream, coord: core.Hex) error{OutOfMemory}!usize {
-    s.tree_buf.clearRetainingCapacity();
+/// Grows the trees that reach over chunk `coord`, trying up to `left` seeds,
+/// and takes those off `left`.
+/// @returns {bool} whether all are grown.
+fn growTrees(s: *TerrainStream, coord: core.Hex, left: *usize) error{OutOfMemory}!bool {
+    if (!s.forest.has(coord)) try s.forest.add(coord, fieldRound(coord));
+    while (left.* > 0) : (left.* -= 1) {
+        if (!try s.forest.growNext(coord, grower)) return true;
+    }
+    return false;
+}
+
+/// The cells round chunk `coord` as generated. None, logged, if apicult can't
+/// build a chunk round it: it then gets no trees.
+fn fieldRound(coord: core.Hex) core.CellField {
+    const none = core.CellField.init(coord, &.{}) catch unreachable;
     var len: usize = 0;
     const ptr = ac_cells_round(&.{}, coord.q, coord.r, &len) orelse {
         std.log.err("apicult can't build the chunks round {d},{d}: it has no trees", .{ coord.q, coord.r });
-        return 0;
+        return none;
     };
     defer gen_free(ptr, len);
-    const field = core.CellField.init(coord, ptr[0..len]) catch {
+    return core.CellField.init(coord, ptr[0..len]) catch {
         std.log.err("apicult's cells round chunk {d},{d} are garbled: it has no trees", .{ coord.q, coord.r });
-        return 0;
+        return none;
     };
-    return core.trees.forChunk(.{}, &s.library, &field, s.gpa, &s.tree_buf);
 }
 
 /// Builds loaded chunk `i`'s far meshes from the props in `stone_buf` and
@@ -526,6 +562,8 @@ pub fn dig(s: *TerrainStream, cell: core.Hex) error{OutOfMemory}!?[6]core.Vec3 {
         s.load(c) catch |err| {
             std.log.err("terrain chunk {d},{d}: {t}; reloading after the dig", .{ c.q, c.r, err });
             kept.drop(s.world);
+            // Out of range before it loads again, nothing else would.
+            s.forest.remove(c, grower);
             continue;
         };
         const parent = kept.parent orelse continue; // not spawned yet: `update` will
@@ -538,7 +576,7 @@ pub fn dig(s: *TerrainStream, cell: core.Hex) error{OutOfMemory}!?[6]core.Vec3 {
     return rim;
 }
 
-/// Frees chunk `i`.
+/// Frees chunk `i`, but not its trees in the forest: a dig loads it again at once.
 fn unload(s: *TerrainStream, i: usize) void {
     const l = s.loaded.get(i);
     s.terrain.remove(l.coord);

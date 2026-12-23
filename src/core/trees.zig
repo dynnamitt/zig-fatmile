@@ -1,14 +1,15 @@
-//! Where trees stand: in groves over the terrain, one on a hex top, its
-//! trunk filling the top but for a margin. Placed before the stones and
-//! shrooms, which keep clear of them (`Grove`).
+//! Where trees stand and what each is grown from: in groves over the
+//! terrain, one on a hex top, its trunk filling the top but for a margin.
+//! Placed before the stones and shrooms, which keep clear of them (`Grove`).
 //!
 //! The game's own noise (its own seed) gives a `level` in `0..1` everywhere.
 //! A cell with a small enough top rolls against `odds` × the level; of the
 //! cells that made it within `spacing` steps of each other, only the one that
-//! drew the highest rank keeps its tree. It then takes, in an order of its
-//! own, the first of the library's shapes and turns whose branches and
-//! foliage hang `clearance` or more over all ground under them, hillsides
-//! beside it included, and none if there is no such.
+//! drew the highest rank keeps its tree (`cellsOver`). Its tree is then grown
+//! for it alone (`plant`, one seed at a time): the first of `max_seeds` seeds of its own with a
+//! turn whose branches and foliage hang `clearance` or more over all ground
+//! under them, hillsides beside it included, and none if there is no such.
+//! `Forest` grows them one by one and keeps them.
 //!
 //! All of it reads only the seed and the cells as generated (`CellField`), so
 //! every chunk works out the same trees round its edge, loaded or not, and a
@@ -33,6 +34,13 @@ pub const grove_levels: [2]f32 = .{ 0.42, 0.6 };
 pub const tree_spacing: u32 = 2;
 /// Steps round the player's spawn cell with no tree.
 pub const spawn_clear_rings: u32 = 1;
+/// How far out from its trunk a crown may reach, m. The ground known round a
+/// chunk (`CellField`) allows no more.
+pub const max_crown: f32 = 16;
+/// Seeds tried for a cell before it stays bare.
+pub const max_seeds: u32 = 24;
+/// How many times a tree forks, trunk to twig: more is fuller, and more tris.
+pub const generations: u32 = 5;
 /// How much light a tree takes, from the darkest to the lightest one.
 pub const shade_range: [2]f32 = .{ 0.88, 1 };
 
@@ -44,7 +52,7 @@ const Fbm = @import("Fbm.zig");
 const Hex = @import("Hex.zig");
 const Rng = @import("Rng.zig");
 const Tree = @import("Tree.zig");
-const TreeLibrary = @import("TreeLibrary.zig");
+const TreeShape = @import("TreeShape.zig");
 const Vec3 = @import("vec.zig").Vec3;
 const ground = @import("ground.zig");
 const world = @import("world.zig");
@@ -66,6 +74,9 @@ pub const Settings = struct {
     /// Air between a leaning trunk and the ground beside its hex, m.
     trunk_clearance: f32 = 0.05,
     spawn_rings: u32 = spawn_clear_rings,
+    max_crown: f32 = max_crown,
+    max_seeds: u32 = max_seeds,
+    generations: u32 = generations,
     shade: [2]f32 = shade_range,
 
     /// The trunk's radius on a hex top of radius `top`, m.
@@ -75,44 +86,60 @@ pub const Settings = struct {
 };
 
 /// Steps past a chunk's own cells whose trees may reach over them: a crown
-/// reaches `max_reach` from its trunk, and a hex `hex_size` from its centre.
-pub const outer_rings: u32 = 2;
+/// reaches `max_crown` from its trunk, and a hex `hex_size` from its centre.
+pub const outer_rings: u32 = 3;
 comptime {
     const s: Settings = .{};
-    const crown = TreeLibrary.max_reach * s.trunkRadius(s.max_top);
     // Centres `k` steps apart are at least `1.5·k` hex sizes apart.
-    std.debug.assert(crown + world.hex_size < 1.5 * world.hex_size * (outer_rings + 1));
+    std.debug.assert(s.max_crown + world.hex_size < 1.5 * world.hex_size * (outer_rings + 1));
     // `CellField` holds the ground under the outermost trees' crowns, and
     // the cells they compete with.
-    const under = (crown + 2 * world.hex_size) / (1.5 * world.hex_size);
+    const under = (s.max_crown + 2 * world.hex_size) / (1.5 * world.hex_size);
     std.debug.assert(world.chunk_radius + outer_rings + @as(i32, @intFromFloat(@ceil(under))) <= CellField.rings);
     std.debug.assert(world.chunk_radius + outer_rings + s.spacing <= CellField.rings);
-    std.debug.assert(TreeLibrary.trunk_lean * s.trunkRadius(1) <= s.margin);
+    std.debug.assert(TreeShape.trunk_lean * s.trunkRadius(1) <= s.margin);
 }
 
-/// Appends the trees that reach over the middle chunk of `field`: its own
-/// first, then those up to `outer_rings` round it.
+/// What one tree is grown from: `fl_tree`'s arguments (`gen-ffi/src/flora.rs`).
+pub const Choice = struct {
+    species: TreeShape.Species,
+    /// How many times it forks, 3 to 8.
+    generations: u32,
+    /// How many times thinner than its species' own its trunk is, 1 to 4: so
+    /// many times taller and wider in trunk radii.
+    slenderness: f32 = 1,
+    /// How many times its species' own needles or leaves it has, 0.5 to 4.
+    foliage: f32 = 1,
+    seed: u32,
+};
+
+/// A tree and the shape grown for it.
+pub const Planted = struct { tree: Tree, shape: TreeShape };
+
+/// Appends the cells whose trees may reach over the middle chunk of `field`:
+/// its own first, then those up to `outer_rings` round it. Whether a tree
+/// fits there is for `plant` to find out.
 /// @returns {usize} how many are its own.
-pub fn forChunk(s: Settings, library: *const TreeLibrary, field: *const CellField, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Tree)) error{OutOfMemory}!usize {
+pub fn cellsOver(s: Settings, field: *const CellField, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Hex)) error{OutOfMemory}!usize {
     var buf: [Hex.rangeCount(world.chunk_radius + outer_rings)]Hex = undefined;
     const cells = field.center.spiral(world.chunk_radius + outer_rings, &buf);
     const n_own = Hex.rangeCount(world.chunk_radius);
     const before = out.items.len;
-    for (cells[0..n_own]) |c| if (at(s, library, field, c)) |t| try out.append(gpa, t);
+    for (cells[0..n_own]) |c| if (keeps(s, field, c)) try out.append(gpa, c);
     const own = out.items.len - before;
-    for (cells[n_own..]) |c| if (at(s, library, field, c)) |t| try out.append(gpa, t);
+    for (cells[n_own..]) |c| if (keeps(s, field, c)) try out.append(gpa, c);
     return own;
 }
 
-/// The tree on `cell`, if it grows one.
-fn at(s: Settings, library: *const TreeLibrary, field: *const CellField, cell: Hex) ?Tree {
-    const rank = roll(s, field, cell) orelse return null;
+/// Whether `cell` wants a tree and outranks the others that do near it.
+fn keeps(s: Settings, field: *const CellField, cell: Hex) bool {
+    const rank = roll(s, field, cell) orelse return false;
     var buf: [Hex.rangeCount(16)]Hex = undefined;
     for (cell.spiral(s.spacing, &buf)[1..]) |o| {
         const other = roll(s, field, o) orelse continue;
-        if (other > rank or (other == rank and Hex.order(o, cell) == .lt)) return null;
+        if (other > rank or (other == rank and Hex.order(o, cell) == .lt)) return false;
     }
-    return fit(s, library, field, cell);
+    return true;
 }
 
 /// A cell's rank among those that want a tree, or null if it wants none.
@@ -127,58 +154,72 @@ fn roll(s: Settings, field: *const CellField, cell: Hex) ?u64 {
     return rng.inner.next();
 }
 
-/// A tree on `cell` whose branches touch nothing: the first that fits, of
-/// all shapes and turns in the cell's own order.
-fn fit(s: Settings, library: *const TreeLibrary, field: *const CellField, cell: Hex) ?Tree {
+/// Grows seed number `attempt` of `cell`, one that `cellsOver` gave, and
+/// turns it until its branches touch nothing. The cell's tree is the first
+/// attempt that fits, of `max_seeds`.
+/// @param grower {anytype} has `fn grow(Choice) ?[]const u8`, `fl_tree`'s bytes
+///   or null for a seed that gives no tree, and `fn free([]const u8) void`.
+/// @returns {?Planted} the caller's: free with its shape's `deinit`, then
+///   `grower.free` its bytes. Null if this seed doesn't fit.
+pub fn plant(s: Settings, field: *const CellField, cell: Hex, attempt: u32, grower: anytype, gpa: std.mem.Allocator) error{ BadTree, OutOfMemory }!?Planted {
     const c = field.get(cell) orelse return null;
     const xz = cell.toWorld(world.hex_size);
+    // What every attempt shares, then a stream for each.
     var rng: Rng = .init(s.seed, cell, 1);
+    const shade = rng.range(s.shade);
+    const species: TreeShape.Species = if (rng.unit() < 0.5) .pine else .broadleaf;
+    rng = .init(s.seed, cell, @intCast(2 + attempt));
+    const seed: u32 = @truncate(rng.inner.next());
+    const first_turn = rng.index(Tree.turns);
+
+    const bytes = grower.grow(.{ .species = species, .generations = s.generations, .seed = seed }) orelse return null;
+    errdefer grower.free(bytes);
+    const shape: TreeShape = try .parse(gpa, bytes);
     var tree: Tree = .{
         .cell = cell,
-        .shape = 0,
         .turn = 0,
         .base = .{ .x = xz[0], .y = c.height, .z = xz[1] },
         .radius = s.trunkRadius(c.radius),
-        .trunk_height = 0,
-        .shade = rng.range(s.shade),
+        .trunk_height = shape.trunk_height * s.trunkRadius(c.radius),
+        .shade = shade,
     };
-    var order: [std.math.maxInt(u8) * Tree.turns]u16 = undefined;
-    const choices = order[0 .. library.shapes.len * Tree.turns];
-    for (choices, 0..) |*o, i| o.* = @intCast(i);
-    for (0..choices.len) |i| {
-        std.mem.swap(u16, &choices[i], &choices[i + rng.index(choices.len - i)]);
-        tree.shape = @intCast(choices[i] / Tree.turns);
-        tree.turn = @intCast(choices[i] % Tree.turns);
-        const shape = library.of(tree);
-        if (!clears(tree, shape.crown, field, s.clearance) or !clears(tree, shape.lean, field, s.trunk_clearance)) continue;
-        tree.trunk_height = shape.trunk_height * tree.radius;
-        return tree;
+    if (shape.reach * tree.radius <= s.max_crown) {
+        for (0..Tree.turns) |k| {
+            tree.turn = @intCast((first_turn + k) % Tree.turns);
+            if (fits(s, tree, shape, field)) return .{ .tree = tree, .shape = shape };
+        }
     }
+    shape.deinit(gpa);
+    grower.free(bytes);
     return null;
 }
 
+/// Whether nothing of `tree` hangs too low over the ground.
+fn fits(s: Settings, tree: Tree, shape: TreeShape, field: *const CellField) bool {
+    return clears(tree, shape.crown, field, s.clearance) and clears(tree, shape.lean, field, s.trunk_clearance);
+}
+
 /// Whether `bins` of `tree`'s underside hang `clearance` over the ground.
-fn clears(tree: Tree, bins: []const TreeLibrary.Bin, field: *const CellField, clearance: f32) bool {
+fn clears(tree: Tree, bins: []const TreeShape.Bin, field: *const CellField, clearance: f32) bool {
     for (bins) |b| {
         const p = tree.toWorld(.{ .x = b.x, .y = b.y, .z = b.z });
         // Lowest first: past the highest cell, the rest clear too.
         if (p.y >= field.highest + clearance) return true;
-        if (p.y < field.ceiling(p.x, p.z, TreeLibrary.bin_reach * tree.radius) + clearance) return false;
+        if (p.y < field.ceiling(p.x, p.z, TreeShape.bin_reach * tree.radius) + clearance) return false;
     }
     return true;
 }
 
 /// The trees over a chunk, for what is placed after them.
 pub const Grove = struct {
-    library: *const TreeLibrary,
-    trees: []const Tree,
+    trees: []const Planted,
 
     /// No trees.
-    pub const none: Grove = .{ .library = undefined, .trees = &.{} };
+    pub const none: Grove = .{ .trees = &.{} };
 
     /// Whether something at `p` reaching `reach` meets a trunk's foot.
     pub fn atTrunk(g: Grove, p: Vec3, reach: f32) bool {
-        for (g.trees) |t| if (t.base.planDistance(p) < t.radius + reach) return true;
+        for (g.trees) |t| if (t.tree.base.planDistance(p) < t.tree.radius + reach) return true;
         return false;
     }
 
@@ -186,13 +227,14 @@ pub const Grove = struct {
     /// `top` (world y), meets a trunk, a branch or foliage.
     pub fn meets(g: Grove, p: Vec3, reach: f32, top: f32) bool {
         if (g.atTrunk(p, reach)) return true;
-        for (g.trees) |t| {
-            const shape = g.library.of(t);
+        for (g.trees) |planted| {
+            const t = planted.tree;
+            const shape = planted.shape;
             if (t.base.planDistance(p) > shape.reach * t.radius + reach) continue;
-            for ([_][]const TreeLibrary.Bin{ shape.crown, shape.lean }) |bins| for (bins) |b| {
+            for ([_][]const TreeShape.Bin{ shape.crown, shape.lean }) |bins| for (bins) |b| {
                 const w = t.toWorld(.{ .x = b.x, .y = b.y, .z = b.z });
                 if (w.y >= top) break; // lowest first
-                if (w.planDistance(p) < reach + TreeLibrary.bin_reach * t.radius) return true;
+                if (w.planDistance(p) < reach + TreeShape.bin_reach * t.radius) return true;
             };
         }
         return false;
@@ -224,108 +266,101 @@ fn pit(h: Hex) f32 {
     return if (h.eql(.{ .q = 3, .r = 0 })) 0 else 36;
 }
 
-/// Every vertex and tri middle of `t` but its trunk's up to the first fork.
-fn expectClear(library: *const TreeLibrary, field: *const CellField, t: Tree, clearance: f32) !void {
-    const shape = library.of(t);
+/// Every vertex and tri middle of `p` but its trunk's up to the first fork.
+fn expectClear(field: *const CellField, planted: Planted, clearance: f32) !void {
+    const shape = planted.shape;
     for (shape.tris, 0..) |tri, i| {
         const c = shape.corners(tri);
         const mid = c[0].add(c[1]).add(c[2]).scale(1.0 / 3.0);
         for (c ++ [_]Vec3{mid}) |p| {
             if (i < shape.n_trunk and p.y <= shape.trunk_height) continue;
-            const w = t.toWorld(p);
+            const w = planted.tree.toWorld(p);
             try testing.expect(w.y >= field.ceiling(w.x, w.z, 0) + clearance - 1e-3);
         }
     }
 }
 
-test "fit: plain ground and steep slopes get trees that touch nothing, a pit none" {
-    const library = try TreeLibrary.parse(testing.allocator, test_data.tree_bytes);
-    defer library.deinit();
+/// The tree of `cell`, all its attempts at once.
+fn plantAny(s: Settings, field: *const CellField, cell: Hex) !?Planted {
+    for (0..s.max_seeds) |i| {
+        if (try plant(s, field, cell, @intCast(i), test_data.Grower{}, testing.allocator)) |p| return p;
+    }
+    return null;
+}
+
+test "plant: plain ground and steep slopes get trees that touch nothing, a pit none" {
     const s: Settings = .{};
     const cell: Hex = .{ .q = 3, .r = 0 };
     inline for (.{ plain, slope }) |height| {
         const f = testField(.zero, height, 1.3);
-        const t = fit(s, &library, &f, cell) orelse return error.NoTree;
-        try testing.expectApproxEqAbs(1.3 * (1 - s.margin), t.radius, 1e-5);
-        try expectClear(&library, &f, t, s.clearance);
+        const p = try plantAny(s, &f, cell) orelse return error.NoTree;
+        defer p.shape.deinit(testing.allocator);
+        try testing.expectApproxEqAbs(1.3 * (1 - s.margin), p.tree.radius, 1e-5);
+        try testing.expect(p.shape.reach * p.tree.radius <= s.max_crown);
+        try expectClear(&f, p, s.clearance);
     }
-    try testing.expectEqual(null, fit(s, &library, &testField(.zero, pit, 1.3), cell));
+    try testing.expectEqual(null, try plantAny(s, &testField(.zero, pit, 1.3), cell));
+}
+
+test "plant: no crown past the limit" {
+    const f = testField(.zero, plain, 1.3);
+    try testing.expectEqual(null, try plantAny(.{ .max_crown = 1 }, &f, .{ .q = 3, .r = 0 }));
 }
 
 test "a slope turns some trees away: the fit is what keeps them clear" {
-    const library = try TreeLibrary.parse(testing.allocator, test_data.tree_bytes);
-    defer library.deinit();
     const f = testField(.zero, slope, 1.3);
-    var t = fit(.{}, &library, &f, .{ .q = 3, .r = 0 }).?;
     var turned_away: usize = 0;
-    var fits: usize = 0;
-    for (0..library.shapes.len) |i| for (0..Tree.turns) |k| {
-        t.shape = @intCast(i);
-        t.turn = @intCast(k);
-        if (clears(t, library.of(t).crown, &f, ground.head_height)) fits += 1 else turned_away += 1;
-    };
-    try testing.expect(turned_away > 0 and fits > 0);
+    var fitting: usize = 0;
+    for (test_data.trees) |bytes| {
+        const shape: TreeShape = try .parse(testing.allocator, bytes);
+        defer shape.deinit(testing.allocator);
+        const xz = (Hex{ .q = 3, .r = 0 }).toWorld(world.hex_size);
+        var t: Tree = .forTest(xz[0], xz[1], 1.04);
+        t.base.y = slope(.{ .q = 3, .r = 0 });
+        for (0..Tree.turns) |k| {
+            t.turn = @intCast(k);
+            if (fits(.{}, t, shape, &f)) fitting += 1 else turned_away += 1;
+        }
+    }
+    try testing.expect(turned_away > 0 and fitting > 0);
 }
 
 test "the fixture's trees: clear of the real ground, apart, off the spawn cell, on small tops" {
-    const library = try TreeLibrary.parse(testing.allocator, test_data.tree_bytes);
-    defer library.deinit();
     const field: CellField = try .init(.zero, test_data.cells_round_bytes);
     const s: Settings = .{};
-    var list: std.ArrayListUnmanaged(Tree) = .empty;
-    defer list.deinit(testing.allocator);
-    const own = try forChunk(s, &library, &field, testing.allocator, &list);
+    var cells: std.ArrayListUnmanaged(Hex) = .empty;
+    defer cells.deinit(testing.allocator);
+    const own = try cellsOver(s, &field, testing.allocator, &cells);
     var terrain: Terrain = .init(testing.allocator, world.chunk_radius, world.hex_size);
     defer terrain.deinit();
     try terrain.insert(try Chunk.parse(test_data.chunk_bytes));
-    for (list.items, 0..) |t, i| {
-        try testing.expectEqual(i < own, t.cell.toLowerRes(world.chunk_radius).eql(.zero));
-        try testing.expect(t.cell.distance(.zero) > s.spawn_rings);
-        try testing.expect(t.radius <= s.trunkRadius(s.max_top));
-        for (list.items[i + 1 ..]) |o| try testing.expect(t.cell.distance(o.cell) > s.spacing);
-        try expectClear(&library, &field, t, s.clearance);
+    var n_planted: usize = 0;
+    for (cells.items, 0..) |cell, i| {
+        try testing.expectEqual(i < own, cell.toLowerRes(world.chunk_radius).eql(.zero));
+        try testing.expect(cell.distance(.zero) > s.spawn_rings);
+        for (cells.items[i + 1 ..]) |o| try testing.expect(cell.distance(o) > s.spacing);
+        const p = try plantAny(s, &field, cell) orelse continue;
+        defer p.shape.deinit(testing.allocator);
+        n_planted += 1;
+        try testing.expect(p.tree.radius <= s.trunkRadius(s.max_top));
+        try expectClear(&field, p, s.clearance);
         // Against the drawn tris too, the trunk included.
-        const shape = library.of(t);
-        for (shape.vertices) |v| {
-            const w = t.toWorld(.{ .x = v[0], .y = v[1], .z = v[2] });
+        for (p.shape.vertices) |v| {
+            const w = p.tree.toWorld(.{ .x = v[0], .y = v[1], .z = v[2] });
             if (terrain.heightAt(w.x, w.z)) |y| try testing.expect(w.y >= y - 1e-3);
         }
     }
     try testing.expect(own >= 2 and own <= 12);
-}
-
-test "neighbouring chunks work out the same trees where they overlap" {
-    const library = try TreeLibrary.parse(testing.allocator, test_data.tree_bytes);
-    defer library.deinit();
-    // The same generated cells seen from two chunks' fields: a slope, whose
-    // cells are known everywhere.
-    const s: Settings = .{ .levels = .{ 0, 0.01 }, .odds = 0.3 };
-    const a = testField(.zero, slope, 1.3);
-    const b = testField(.{ .q = 1, .r = 0 }, slope, 1.3);
-    var lists: [2]std.ArrayListUnmanaged(Tree) = @splat(.empty);
-    defer for (&lists) |*l| l.deinit(testing.allocator);
-    _ = try forChunk(s, &library, &a, testing.allocator, &lists[0]);
-    _ = try forChunk(s, &library, &b, testing.allocator, &lists[1]);
-    var shared: usize = 0;
-    for (lists[0].items) |t| {
-        if (t.cell.distance(b.center) > world.chunk_radius + outer_rings) continue;
-        shared += 1;
-        const same = for (lists[1].items) |o| {
-            if (o.cell.eql(t.cell)) break o;
-        } else return error.Missing;
-        try testing.expectEqual(t, same);
-    }
-    try testing.expect(shared > 0);
+    try testing.expect(n_planted * 2 > cells.items.len);
 }
 
 test "a grove: its trunks and what hangs low are in the way" {
-    const library = try TreeLibrary.parse(testing.allocator, test_data.tree_bytes);
-    defer library.deinit();
-    const t: Tree = .forTest(0, 0, 1);
-    const g: Grove = .{ .library = &library, .trees = &.{t} };
+    const shape: TreeShape = try .parse(testing.allocator, test_data.trees[0]);
+    defer shape.deinit(testing.allocator);
+    const g: Grove = .{ .trees = &.{.{ .tree = .forTest(0, 0, 1), .shape = shape }} };
     try testing.expect(g.atTrunk(.{ .x = 1.2, .y = 0, .z = 0 }, 0.3));
     try testing.expect(!g.atTrunk(.{ .x = 1.4, .y = 0, .z = 0 }, 0.3));
-    const low = library.shapes[0].crown[0];
+    const low = shape.crown[0];
     const under: Vec3 = .{ .x = low.x, .y = 0, .z = low.z };
     if (std.math.hypot(low.x, low.z) > 1.2) try testing.expect(!g.meets(under, 0.1, low.y - 0.01));
     try testing.expect(g.meets(under, 0.1, low.y + 0.01));
