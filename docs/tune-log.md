@@ -61,7 +61,7 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | spacing | `trees.tree_spacing` | 2 steps kept clear between species | one species stands side by side, so this caps mixed woods only |
 | which hexes | `trees.hex_tops` ({1, 2.6} m), `trees.wide_top_odds` (0.2) | full odds on small tops, a fifth on wide ones | higher: more cells grow trees |
 | species | `trees.pine_odds` ({0.25, 0.92}) between `trees.pine_heights` ({2, 24} m) | | pines take over with height |
-| tree size | `trees.height_range`, `height_bias`, `min_trunk` | 8–28 m, half under 14 m | 0 tris: the same tree, larger; wide crowns run into `max_crown` |
+| tree size | `trees.height_range`, `height_bias`, `min_trunk` | 8–28 m, half under 14 m | 0 tris: the same tree, larger; wide crowns run into `max_crown`. On wide tops `min_trunk` often sets the height (`docs/trees-plan.md`, side note) |
 | natural look | flora.rs: `HEIGHT`, `MIN_CARDS`, `BARE`, `MAX_OFFSET`, `max_reach` | | CPU: about 45% of the seeds are refused by it |
 | trunk margin | `trees.trunk_margin` | at least 0.2 of the top's radius left bare | only the thickest trunks feel it |
 | far wood | `KINDS` in flora.rs: `far_twig` | branches from 0.3 (pine) and 0.25 (broadleaf) of the trunk's radius up | 0.35 for the broadleaf saves about 300 tris a tree, but limbs in view pop at the switch |
