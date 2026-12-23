@@ -1,5 +1,6 @@
 //! Where trees stand and what each is grown from: in groves over the
-//! terrain, one on a hex top, its trunk filling the top but for a margin.
+//! terrain, one on a hex top, as tall as the cell drew and its trunk as thick
+//! as such a tree's is, within what the top holds.
 //! Placed before the stones and shrooms, which keep clear of them (`Grove`).
 //!
 //! The game's own noise (its own seed) gives a `level` in `0..1` everywhere.
@@ -17,11 +18,16 @@
 
 // ---- Tuning: change these to change the trees. ----
 
-/// Hex top left bare round the trunk, as a fraction of the top's radius, so
-/// the cell still shows. Wider: thinner trunks, and smaller trees with them.
+/// Hex top left bare round the trunk at least, as a fraction of the top's
+/// radius, so the cell still shows. A thinner trunk leaves more.
 pub const trunk_margin: f32 = 0.2;
-/// Largest hex top that grows a tree, m: a tree is 6 to 11 trunk radii tall,
-/// so wider ones would grow giants.
+/// The thinnest trunk, as a share of the thickest its hex top holds.
+pub const min_trunk: f32 = 0.25;
+/// How tall trees grow, m, before their trunk is fitted to its hex top.
+pub const height_range: [2]f32 = .{ 8, 28 };
+/// How rare tall ones are: 1 makes every height as likely, more favours low.
+pub const height_bias: f32 = 2.5;
+/// Largest hex top that grows a tree, m: the trunk would be lost on a wider one.
 pub const max_hex_top: f32 = 1.6;
 /// Odds that a cell inside a grove rolls a tree.
 pub const grove_odds: f32 = 0.7;
@@ -39,9 +45,6 @@ pub const spawn_clear_rings: u32 = 1;
 pub const max_crown: f32 = 16;
 /// Seeds tried for a cell before it stays bare.
 pub const max_seeds: u32 = 24;
-/// How many times a tree forks, trunk to twig: more is fuller, and more tris.
-/// Within what `fl_tree` grows (`Choice.generations`).
-pub const generations: u32 = 5;
 /// How much light a tree takes, from the darkest to the lightest one.
 pub const shade_range: [2]f32 = .{ 0.88, 1 };
 
@@ -68,6 +71,9 @@ pub const Settings = struct {
     odds: f32 = grove_odds,
     max_top: f32 = max_hex_top,
     margin: f32 = trunk_margin,
+    min_trunk: f32 = min_trunk,
+    height: [2]f32 = height_range,
+    height_bias: f32 = height_bias,
     /// Two trees are at least one step more than this apart.
     spacing: u32 = tree_spacing,
     /// Air under every branch, needle and leaf, m: nobody walks into one.
@@ -77,12 +83,19 @@ pub const Settings = struct {
     spawn_rings: u32 = spawn_clear_rings,
     max_crown: f32 = max_crown,
     max_seeds: u32 = max_seeds,
-    generations: u32 = generations,
     shade: [2]f32 = shade_range,
 
-    /// The trunk's radius on a hex top of radius `top`, m.
-    pub fn trunkRadius(s: Settings, top: f32) f32 {
+    /// The thickest trunk a hex top of radius `top` holds, its radius in m.
+    pub fn maxTrunk(s: Settings, top: f32) f32 {
         return top * (1 - s.margin);
+    }
+
+    /// The trunk's radius, m, on a hex top of radius `top`: the one that makes
+    /// the tree `height` tall, within what the top holds.
+    /// @param tall {f32} the tree's height in trunk radii.
+    fn trunkRadius(s: Settings, top: f32, height: f32, tall: f32) f32 {
+        const most = s.maxTrunk(top);
+        return std.math.clamp(height / tall, most * s.min_trunk, most);
     }
 };
 
@@ -98,25 +111,15 @@ comptime {
     const under = (s.max_crown + 2 * world.hex_size) / (1.5 * world.hex_size);
     std.debug.assert(world.chunk_radius + outer_rings + @as(i32, @intFromFloat(@ceil(under))) <= CellField.rings);
     std.debug.assert(world.chunk_radius + outer_rings + s.spacing <= CellField.rings);
-    std.debug.assert(TreeShape.trunk_lean * s.trunkRadius(1) <= s.margin);
-    std.debug.assert(s.generations >= Choice.generation_range[0] and s.generations <= Choice.generation_range[1]);
+    std.debug.assert(TreeShape.trunk_lean * s.maxTrunk(1) <= s.margin);
 }
 
-/// What one tree is grown from: `fl_tree`'s arguments (`gen-ffi/src/flora.rs`),
-/// which stops the game on one that no tree can have.
+/// What one tree is grown from: `fl_tree`'s arguments (`gen-ffi/src/flora.rs`).
 pub const Choice = struct {
     species: TreeShape.Species,
-    /// How many times it forks, within `generation_range`.
-    generations: u32,
-    /// How many times thinner than its species' own its trunk is: so many
-    /// times taller and wider in trunk radii.
-    slenderness: f32 = 1,
-    /// How many times its species' own needles or leaves it has.
-    foliage: f32 = 1,
+    /// Which tree of the species: its way of growing, its proportions and
+    /// every branch.
     seed: u32,
-
-    /// flora.rs's `GENERATIONS`.
-    pub const generation_range = [2]u32{ 3, 8 };
 };
 
 /// A tree and the shape grown for it, freed with `shape.deinit`.
@@ -168,19 +171,21 @@ pub fn plant(s: Settings, field: *const CellField, cell: Hex, attempt: u32, grow
     var rng: Rng = .init(s.seed, cell, 1);
     const shade = rng.range(s.shade);
     const species: TreeShape.Species = if (rng.unit() < 0.5) .pine else .broadleaf;
+    const height = s.height[0] + (s.height[1] - s.height[0]) * std.math.pow(f32, rng.unit(), s.height_bias);
     rng = .init(s.seed, cell, @intCast(2 + attempt));
     const seed: u32 = @truncate(rng.inner.next());
     const first_turn = rng.index(Tree.turns);
 
-    const bytes = grower.grow(.{ .species = species, .generations = s.generations, .seed = seed }) orelse return null;
+    const bytes = grower.grow(.{ .species = species, .seed = seed }) orelse return null;
     defer grower.free(bytes);
     const grown: TreeShape = try .read(bytes);
+    const radius = s.trunkRadius(c.radius, height, grown.height);
     var tree: Tree = .{
         .cell = cell,
         .turn = 0,
         .base = .{ .x = xz[0], .y = c.height, .z = xz[1] },
-        .radius = s.trunkRadius(c.radius),
-        .trunk_height = grown.trunk_height * s.trunkRadius(c.radius),
+        .radius = radius,
+        .trunk_height = grown.trunk_height * radius,
         .shade = shade,
     };
     if (grown.reach * tree.radius > s.max_crown or !mayFit(s, tree, grown.lowest, field)) return null;
@@ -292,11 +297,18 @@ test "plant: plain ground and steep slopes get trees that touch nothing, a pit n
         const f = test_data.field(.zero, cellAt);
         const p = try plantAny(s, &f, cell) orelse return error.NoTree;
         defer p.shape.deinit(testing.allocator);
-        try testing.expectApproxEqAbs(1.3 * (1 - s.margin), p.tree.radius, 1e-5);
+        try testing.expect(p.tree.radius <= s.maxTrunk(1.3) and p.tree.radius >= s.min_trunk * s.maxTrunk(1.3));
         try testing.expect(p.shape.reach * p.tree.radius <= s.max_crown);
         try expectClear(&f, p, s.clearance);
     }
     try testing.expectEqual(null, try plantAny(s, &test_data.field(.zero, pit), cell));
+}
+
+test "a trunk is as thick as its tree's height asks, within its hex top" {
+    const s: Settings = .{ .margin = 0.2, .min_trunk = 0.35 };
+    try testing.expectApproxEqAbs(0.5, s.trunkRadius(1.25, 15, 30), 1e-6);
+    try testing.expectApproxEqAbs(1, s.trunkRadius(1.25, 60, 30), 1e-6);
+    try testing.expectApproxEqAbs(0.35, s.trunkRadius(1.25, 6, 30), 1e-6);
 }
 
 test "plant: no crown past the limit" {
@@ -312,7 +324,7 @@ test "a slope turns some trees away: the fit is what keeps them clear" {
         const shape: TreeShape = try .parse(testing.allocator, bytes);
         defer shape.deinit(testing.allocator);
         const xz = (Hex{ .q = 3, .r = 0 }).toWorld(world.hex_size);
-        var t: Tree = .forTest(xz[0], xz[1], 1.04);
+        var t: Tree = .forTest(xz[0], xz[1], 0.3); // low ones, 8 to 12 m
         t.base.y = slope(.{ .q = 3, .r = 0 }).height;
         for (0..Tree.turns) |k| {
             t.turn = @intCast(k);
@@ -343,7 +355,7 @@ test "the fixture's trees: clear of the real ground, apart, off the spawn cell, 
         const p = try plantAny(s, &field, cell) orelse continue;
         defer p.shape.deinit(testing.allocator);
         n_planted += 1;
-        try testing.expect(p.tree.radius <= s.trunkRadius(s.max_top));
+        try testing.expect(p.tree.radius <= s.maxTrunk(field.get(cell).?.radius));
         try expectClear(&field, p, s.clearance);
         // Against the drawn tris too, the trunk included.
         for (p.shape.vertices) |v| {

@@ -29,7 +29,7 @@ The fixture chunk, measured on 2026-12-02; stones and infants on 2026-12-21
 |---|---|---|---|---|
 | terrain, own tris | 14 per cell | 127 cells | 1,778 | always, to the fog |
 | terrain, seam tris | — | 118 in the ring, a drawn subset | ≤ 118 | always |
-| trees | 524–2,874 (1,560 on average here) | 5 | 7,802 | always, to the fog |
+| trees | 1,835–5,132 (3,651 on average here) | 5 | 18,255 | always, to the fog |
 | stones, far | 16 | 595 | 9,520 | sent to the fog; each shown to 250 × its reach |
 | stones, near | 28 | 595 | 16,660 | within 20 m (+8 m kept) |
 | shrooms, far (youth to ancient) | 48 | 7 | 336 | always, to the fog |
@@ -47,17 +47,19 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 
 | knob | where | value | cost |
 |---|---|---|---|
-| tris per tree | `trees.generations` | 5: pine 1,000–2,874, broadleaf 524–2,005 | flora sweeps one tube per axis, twigs with 3 sides; pines are about 40% wood, broadleaves 60% |
-| droop | `KINDS` in flora.rs: `world.gravity` | pine 0.2, broadleaf 0.3 | 0 tris; more droop and fewer pines fit the ground |
+| tris per tree | `KINDS` in flora.rs: each habit's `form.depth`, `kids` and above all `minR` (the thinnest twig, 0.18–0.3) | 1,835–5,132, 3,225 in the middle | flora sweeps one tube per axis, twigs with 3 sides; a thicker `minR` ends the branches sooner. Dead stubs are cut out |
+| droop | `KINDS` in flora.rs: `gravity` | 0.1–0.3 | 0 tris; more droop and fewer pines fit the ground |
 | crown | `trees.max_crown` | 16 m | wider than this and the seed is dropped; the most `CellField` allows |
-| seeds a cell | `trees.max_seeds` | 24 | CPU: about 1 in 20 cells tries them all and stays bare |
-| seeds a frame | `TerrainStream.tree_seeds_per_frame` | 2 | CPU: at most 0.6 ms a seed natively |
-| foliage | `KINDS` in flora.rs: `foliage` density, `perTip`; `widen` (7 for needles) | 4 tris a needle or leaf (a kite, both sides) | wider needles cost fragments only |
+| seeds a cell | `trees.max_seeds` | 24 | CPU: 3 are tried on average; 2 of 435 cells stayed bare |
+| seeds a frame | `TerrainStream.tree_seeds_per_frame` | 2 | CPU: at most 1.1 ms a seed natively |
+| foliage | `KINDS` in flora.rs: `foliage` density, `perTip`; `widen` (28 for needles, 1.5 for leaves) | 4 tris a needle or leaf (a kite, both sides) | wider needles cost fragments only |
 | odds | `trees.grove_odds` | 0.7 | × the grove level, per small enough cell |
 | groves | `trees.grove_scale` (60 m), `trees.grove_levels` ({0.42, 0.6}) | | where trees grow at all |
 | spacing | `trees.tree_spacing` | 2 steps kept clear | caps how dense a grove gets |
-| tree size | `trees.max_hex_top` | hex tops up to 1.6 m | higher: more cells grow trees, and bigger ones |
-| trunk margin | `trees.trunk_margin` | 0.2 of the top's radius left bare | a wider margin: smaller trees, which may fit in more places |
+| which hexes | `trees.max_hex_top` | tops up to 1.6 m | higher: more cells grow trees |
+| tree size | `trees.height_range`, `height_bias`, `min_trunk` | 8–28 m, half under 13 m | 0 tris: the same tree, larger; wide crowns run into `max_crown` |
+| natural look | flora.rs: `HEIGHT`, `MIN_CARDS`, `BARE`, `MAX_OFFSET`, `max_reach` | | CPU: about 45% of the seeds are refused by it |
+| trunk margin | `trees.trunk_margin` | at least 0.2 of the top's radius left bare | only the thickest trunks feel it |
 | level of detail | none yet | one mesh per chunk, to `PropMesh.far_distance` | a far level would save the most |
 
 ## Shrooms (`core.shroom_mesh`, `core.shrooms`, `core.Species`)
@@ -115,6 +117,20 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | trees | — | not built yet (#1) | — | todo |
 
 ## Log
+
+### 2026-12-23: trees that look like trees
+
+- Both species were stout, short and bare, like cacti. Their fields now come from habits, each
+  a range per field: a whorled, a Norse and an old pine; a round and a forked broadleaf. They
+  were picked from sheets of random trees shot by flora's client at 1024 px a view. Trees are
+  24 to 46 trunk radii tall (8 to 11 before), the trunk follows from the height, and seeds that
+  grow lopsided, bare or stumpy trees are refused.
+- Fixture chunk: still 5 trees, 7,802 → 18,255 tris. The 19 chunks round the spawn point:
+  62 → 65 trees, 99,298 → 217,558 tris. Still one draw call a chunk. Measured. A far level of
+  detail is next.
+- CPU: 0.35 ms a seed natively, ground fit included, 1.1 ms at most, 3 seeds a cell on average.
+  On the web, 24 s of walking in headless Chromium at 60 fps: 7.2 ms in the worst frame, none
+  missed. Measured.
 
 ### 2026-12-23: a tree of its own on every cell
 

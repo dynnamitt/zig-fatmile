@@ -1,5 +1,5 @@
-//! One tree: a grown shape (`TreeShape`), scaled so its trunk fills its
-//! cell's hex top but for a margin, and turned by whole sixths, so the
+//! One tree: a grown shape (`TreeShape`), scaled so its trunk fits its
+//! cell's hex top, and turned by whole sixths, so the
 //! six-sided trunk stays parallel to the hex. Placed by `trees`, drawn by
 //! `tree_mesh`; a component as it is.
 const std = @import("std");
@@ -22,7 +22,7 @@ turn: u8,
 base: Vec3,
 /// The trunk's radius at its foot (centre to corner), m; the tree's scale.
 radius: f32,
-/// How far up the trunk goes before it forks, m.
+/// How far up the bare trunk goes over its foot, m.
 trunk_height: f32,
 /// How much light it takes: each tree differs a little.
 shade: f32,

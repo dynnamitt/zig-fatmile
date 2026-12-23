@@ -114,14 +114,14 @@ extern fn ac_chunk(world: *const Settings, q: i32, r: i32, edits: ?[*]const core
 extern fn ac_cells_round(world: *const Settings, q: i32, r: i32, out_len: *usize) ?[*]u8;
 /// One tree (gen-ffi's `flora.rs`; `core.TreeShape` reads it), freed with
 /// `gen_free`; null if this seed gives none.
-extern fn fl_tree(species: u32, generations: u32, slenderness: f32, foliage: f32, seed: u32, out_len: *usize) ?[*]u8;
+extern fn fl_tree(species: u32, seed: u32, out_len: *usize) ?[*]u8;
 extern fn gen_free(ptr: [*]u8, len: usize) void;
 
 /// Grows `core.Forest`'s trees with flora.
 const Grower = struct {
     pub fn grow(_: Grower, c: core.trees.Choice) ?[]const u8 {
         var len: usize = 0;
-        const ptr = fl_tree(@backingInt(c.species), c.generations, c.slenderness, c.foliage, c.seed, &len) orelse return null;
+        const ptr = fl_tree(@backingInt(c.species), c.seed, &len) orelse return null;
         return ptr[0..len];
     }
     pub fn free(_: Grower, bytes: []const u8) void {

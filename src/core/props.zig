@@ -52,7 +52,7 @@ test "among trees: no stone or shroom meets a trunk, branch or leaf" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
     const field: CellField = try .init(.zero, test_data.cells_round_bytes);
     // A thick grove of thick trunks, so both stones and shrooms meet some.
-    var forest: Forest = .init(testing.allocator, .{ .margin = 0.1, .levels = .{ 0, 0.01 }, .odds = 1 });
+    var forest: Forest = .init(testing.allocator, .{ .margin = 0.1, .min_trunk = 1, .levels = .{ 0, 0.01 }, .odds = 1 });
     defer forest.deinit();
     try forest.add(.zero, field);
     while (!forest.ready(.zero)) try forest.growNext(.zero, test_data.Grower{});

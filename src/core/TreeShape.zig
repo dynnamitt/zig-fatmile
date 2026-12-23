@@ -31,7 +31,7 @@ pub const Tri = extern struct {
 /// The lowest point (`y`) of what hangs over one bin, which is centred on `x`, `z`.
 pub const Bin = Vec3;
 /// A bin's side, in trunk radii.
-pub const bin_size: f32 = 0.5;
+pub const bin_size: f32 = 1;
 /// From a bin's centre to its corner.
 pub const bin_reach: f32 = bin_size * std.math.sqrt1_2;
 
@@ -59,7 +59,7 @@ reach: f32,
 height: f32,
 /// The lowest corner of anything but the trunk.
 lowest: Vec3,
-/// Where the trunk first forks.
+/// How high the bare trunk goes up over its foot.
 trunk_height: f32,
 /// What it was read from: `vertices` and `tris` are views into it.
 bytes: []const u8,
@@ -303,7 +303,7 @@ test "the fixture's trees: both species, trunk first, a hexagon for a foot" {
         const s = try parse(testing.allocator, bytes);
         defer s.deinit(testing.allocator);
         per[@backingInt(s.species)] += 1;
-        try testing.expect(s.n_foliage > 100 and s.n_foliage < s.tris.len / 2);
+        try testing.expect(s.n_foliage > 400 and s.n_foliage < s.tris.len);
         try testing.expect(s.trunk_height > 2 and s.trunk_height < s.height);
         for (s.tris[0..s.n_trunk]) |t| try testing.expectEqual(0, t.part);
         // Its foot is a hexagon with a corner on +x, as the cells' tops are.
