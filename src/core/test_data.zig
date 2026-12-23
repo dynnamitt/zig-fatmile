@@ -7,7 +7,7 @@ const std = @import("std");
 const CellField = @import("CellField.zig");
 const Chunk = @import("Chunk.zig");
 const Hex = @import("Hex.zig");
-const Choice = @import("trees.zig").Choice;
+const Species = @import("TreeShape.zig").Species;
 const world = @import("world.zig");
 
 pub const chunk_bytes = @embedFile("chunk_0_0");
@@ -31,8 +31,8 @@ const trees_per_species = 6;
 /// Stands in for `fl_tree` where trees are grown (`Forest`): any seed gives
 /// one of `trees`, of the species asked for.
 pub const Grower = struct {
-    pub fn grow(_: Grower, c: Choice) ?[]const u8 {
-        return trees[@backingInt(c.species) * trees_per_species + c.seed % trees_per_species];
+    pub fn grow(_: Grower, species: Species, seed: u32) ?[]const u8 {
+        return trees[@backingInt(species) * trees_per_species + seed % trees_per_species];
     }
     pub fn free(_: Grower, _: []const u8) void {}
 };

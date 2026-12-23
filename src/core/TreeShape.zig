@@ -208,20 +208,25 @@ const Grid = struct {
         while (i <= right) : (i += 1) {
             // Cut only once a bin needs it.
             var column: ?Polygon = null;
+            var column_low = lo.y;
             var j = back;
             while (j <= front) : (j += 1) {
                 const low = &g.low[@intCast((i + g.half) * 2 * g.half + j + g.half)];
                 // Most bins already have something at least as low.
-                if (low.* <= lo.y) continue;
+                if (low.* <= column_low) continue;
                 if (left == right and back == front) {
                     low.* = lo.y;
                     continue;
                 }
                 const x = binStart(i);
                 const z = binStart(j);
-                if (column == null) column = poly.clip(.{ .x = 1, .y = 0, .z = 0 }, x).clip(.{ .x = -1, .y = 0, .z = 0 }, -(x + bin_size));
-                const inside = column.?.clip(.{ .x = 0, .y = 0, .z = 1 }, z).clip(.{ .x = 0, .y = 0, .z = -1 }, -(z + bin_size));
-                for (inside.p[0..inside.n]) |v| low.* = @min(low.*, v.y);
+                if (column == null) {
+                    column = if (left == right) poly else poly.clip(.{ .x = 1, .y = 0, .z = 0 }, x).clip(.{ .x = -1, .y = 0, .z = 0 }, -(x + bin_size));
+                    column_low = column.?.lowest();
+                    if (low.* <= column_low) continue;
+                }
+                const inside = if (back == front) column.? else column.?.clip(.{ .x = 0, .y = 0, .z = 1 }, z).clip(.{ .x = 0, .y = 0, .z = -1 }, -(z + bin_size));
+                low.* = @min(low.*, inside.lowest());
             }
         }
     }
@@ -261,7 +266,7 @@ fn binStart(i: i32) f32 {
 /// A flat convex polygon: a tri, cut by planes. A flat piece is lowest at one
 /// of its corners, so a bin's lowest point is exact.
 const Polygon = struct {
-    /// A tri cut at the fork's height, by a side of the hexagon and by the 4
+    /// A tri cut at the bare trunk's top, by a side of the hexagon and by the 4
     /// of a bin: 1 more corner each.
     p: [3 + 6]Vec3,
     n: usize,
@@ -284,6 +289,13 @@ const Polygon = struct {
             if ((da >= 0) != (db >= 0)) out.push(a.lerp(b, da / (da - db)));
         }
         return out;
+    }
+
+    /// Its lowest corner's height, infinite if nothing is left of it.
+    fn lowest(poly: Polygon) f32 {
+        var y = std.math.inf(f32);
+        for (poly.p[0..poly.n]) |v| y = @min(y, v.y);
+        return y;
     }
 
     fn push(poly: *Polygon, v: Vec3) void {
@@ -315,7 +327,7 @@ test "the fixture's trees: both species, trunk first, a hexagon for a foot" {
     try testing.expect(per[0] >= 4 and per[1] >= 4);
 }
 
-test "undersides: no branch, needle or trunk above the fork is lower than its bin, anywhere along its tris" {
+test "undersides: no branch, needle or trunk above the bare part is lower than its bin, anywhere along its tris" {
     for (test_data.trees) |bytes| {
         const s = try parse(testing.allocator, bytes);
         defer s.deinit(testing.allocator);

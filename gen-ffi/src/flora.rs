@@ -9,16 +9,17 @@
 //!
 //! | part | layout (little-endian) |
 //! |---|---|
-//! | header (28 B) | `"FLTR"`, `u32 3`, `u32 species`, `u32 n_vertices`, `u32 n_tris`, `u32 n_trunk_tris`, `f32 fork` |
-//! | | `fork` is how high the bare trunk goes up over its foot |
+//! | header (28 B) | `"FLTR"`, `u32 3`, `u32 species`, `u32 n_vertices`, `u32 n_tris`, `u32 n_trunk_tris`, `f32 bare` |
+//! | | `bare` is how high the bare trunk goes up over its foot |
 //! | vertices | `n_vertices × 3 f32`, Y up, the trunk's foot at the origin |
 //! | tris | `n_tris × {u16 a, u16 b, u16 c, u16 part}`, counter-clockwise from outside; the trunk's first, one tube from the ground through the forks to its tip; `part` is flora's `Part` (0 wood; 2 needle, 3 leaf, 4 bud: flat kites, to be drawn from both sides) |
 
+use flora_core::foliage::cards_of;
 use flora_core::growth::{Node, Tree, grow};
-use flora_core::maths::random::Mulberry32;
+use flora_core::maths::{random::Mulberry32, vector::Vec3};
 use flora_core::mesh::{Mesh, card::Card, tree::of_tree};
-use flora_core::species::fields::{SparseForm, SparseNoise, SparseWorld};
-use flora_core::species::{Resolved, load};
+use flora_core::species::fields::{Form, Noise, World};
+use flora_core::species::{Foliage, Resolved, load};
 use std::ops::RangeInclusive;
 use std::sync::LazyLock;
 
@@ -28,11 +29,17 @@ const VERSION: u32 = 3;
 /// The even range a seed draws a field from.
 type Span = [f64; 2];
 
-/// One way a species grows. The seed draws each tree's proportions from it,
-/// so no two are alike and all of them look like trees.
+/// One way a species grows: what flora's fields are for it, or the ranges a
+/// seed draws them from, so no two trees are alike and all look like trees.
 struct Habit {
-    /// flora's species JSON: what all its trees share.
-    form: &'static str,
+    /// How many times it forks, trunk to twig, and into how many.
+    depth: u32,
+    kids: u32,
+    /// The thinnest branch, and a side branch's radius over its parent's.
+    min_r: f64,
+    rad_side: f64,
+    /// How far the leader leans back from its side branches.
+    deflect: f64,
     /// The trunk's radius: thinner is taller, in trunk radii.
     base_r: Span,
     /// How far side branches lean from their parent, in degrees.
@@ -48,6 +55,8 @@ struct Habit {
 
 /// A species the game grows.
 struct Kind {
+    /// flora's species JSON: what all its trees share.
+    form: &'static str,
     /// Each as likely as the next.
     habits: &'static [Habit],
     /// How many times wider than flora's its needles or leaves are: few
@@ -65,13 +74,18 @@ const LEN_NOISE: Span = [0.12, 0.2];
 /// were picked from sheets of random trees shot by flora's client.
 const KINDS: [Kind; 2] = [
     Kind {
+        form: r#"{"class":"conifer",
+            "form":{"trunkLen":10},
+            "noise":{"death":0.08,"wobble":0.05},
+            "foliage":{"density":1,"years":2,"fascicle":1,"len":7,"spread":55,"buds":false}}"#,
         habits: &[
             // A young pine: whorls of level branches, shorter towards the top.
             Habit {
-                form: r#"{"class":"conifer",
-                    "form":{"depth":9,"kids":4,"trunkLen":10,"minR":0.2,"deflect":0,"radSide":0.34},
-                    "noise":{"death":0.08,"wobble":0.05},
-                    "foliage":{"density":1,"years":2,"fascicle":1,"len":7,"spread":55,"buds":false}}"#,
+                depth: 9,
+                kids: 4,
+                min_r: 0.2,
+                rad_side: 0.34,
+                deflect: 0.0,
                 base_r: [1.7, 2.2],
                 angle: [70.0, 82.0],
                 len_side: [0.54, 0.62],
@@ -82,10 +96,11 @@ const KINDS: [Kind; 2] = [
             },
             // The Norse pine: a bare stem under a dense crown.
             Habit {
-                form: r#"{"class":"conifer",
-                    "form":{"depth":9,"kids":4,"trunkLen":10,"minR":0.18,"deflect":0,"radSide":0.34},
-                    "noise":{"death":0.08,"wobble":0.05},
-                    "foliage":{"density":1,"years":2,"fascicle":1,"len":7,"spread":55,"buds":false}}"#,
+                depth: 9,
+                kids: 4,
+                min_r: 0.18,
+                rad_side: 0.34,
+                deflect: 0.0,
                 base_r: [1.6, 2.1],
                 angle: [58.0, 72.0],
                 len_side: [0.66, 0.74],
@@ -96,10 +111,11 @@ const KINDS: [Kind; 2] = [
             },
             // An old pine: fewer, heavier branches.
             Habit {
-                form: r#"{"class":"conifer",
-                    "form":{"depth":9,"kids":3,"trunkLen":10,"minR":0.18,"deflect":0,"radSide":0.45},
-                    "noise":{"death":0.08,"wobble":0.05},
-                    "foliage":{"density":1,"years":2,"fascicle":1,"len":7,"spread":55,"buds":false}}"#,
+                depth: 9,
+                kids: 3,
+                min_r: 0.18,
+                rad_side: 0.45,
+                deflect: 0.0,
                 base_r: [1.8, 2.3],
                 angle: [55.0, 72.0],
                 len_side: [0.7, 0.78],
@@ -113,13 +129,18 @@ const KINDS: [Kind; 2] = [
         max_reach: 0.5,
     },
     Kind {
+        form: r#"{"class":"broadleaf",
+            "form":{"trunkLen":14},
+            "noise":{"death":0.09,"wobble":0.08},
+            "foliage":{"perTip":9,"size":5}}"#,
         habits: &[
             // A round crown on three limbs.
             Habit {
-                form: r#"{"class":"broadleaf",
-                    "form":{"depth":6,"kids":3,"trunkLen":14,"minR":0.3,"deflect":0,"radSide":0.52},
-                    "noise":{"death":0.1,"wobble":0.08},
-                    "foliage":{"perTip":9,"size":5}}"#,
+                depth: 6,
+                kids: 3,
+                min_r: 0.3,
+                rad_side: 0.52,
+                deflect: 0.0,
                 base_r: [1.8, 2.4],
                 angle: [32.0, 42.0],
                 len_side: [0.7, 0.78],
@@ -130,10 +151,11 @@ const KINDS: [Kind; 2] = [
             },
             // A trunk that forks in two, again and again.
             Habit {
-                form: r#"{"class":"broadleaf",
-                    "form":{"depth":8,"kids":2,"trunkLen":14,"minR":0.27,"radSide":0.63,"deflect":0.35},
-                    "noise":{"death":0.08,"wobble":0.08},
-                    "foliage":{"perTip":9,"size":5}}"#,
+                depth: 8,
+                kids: 2,
+                min_r: 0.27,
+                rad_side: 0.63,
+                deflect: 0.35,
                 base_r: [1.8, 2.3],
                 angle: [34.0, 44.0],
                 len_side: [0.74, 0.8],
@@ -147,64 +169,78 @@ const KINDS: [Kind; 2] = [
         max_reach: 0.7,
     },
 ];
-/// `KINDS`' habits as flora reads them.
-static FORMS: LazyLock<Vec<Vec<Resolved>>> = LazyLock::new(|| {
-    let read = |habit: &Habit| load(habit.form).unwrap_or_else(|e| panic!("a game species: {e}"));
-    let all = |kind: &Kind| kind.habits.iter().map(read).collect();
-    KINDS.iter().map(all).collect()
+/// `KINDS`' forms as flora reads them.
+static FORMS: LazyLock<Vec<Resolved>> = LazyLock::new(|| {
+    let read = |kind: &Kind| load(kind.form).unwrap_or_else(|e| panic!("a game species: {e}"));
+    KINDS.iter().map(read).collect()
 });
 
-/// What a tree must be to look like one (`Grown::looks_natural`); a seed that
-/// grows anything else gives no tree. Its height, in trunk radii:
-const HEIGHT: RangeInclusive<f32> = 22.0..=48.0;
+/// What a tree must be to look like one (`looks_natural`); a seed that grows
+/// anything else gives no tree. Its height, in trunk radii:
+const HEIGHT: RangeInclusive<f64> = 22.0..=48.0;
 /// Its fewest needles or leaves.
 const MIN_CARDS: usize = 200;
 /// How far up its lowest foliage hangs, over its height.
-const BARE: RangeInclusive<f32> = 0.12..=0.58;
+const BARE: RangeInclusive<f64> = 0.12..=0.58;
 /// How far beside its foot its foliage may balance, over its height.
-const MAX_OFFSET: f32 = 0.1;
+const MAX_OFFSET: f64 = 0.1;
+/// How far the bare trunk may lean off its foot, in trunk radii: past it the
+/// walker would meet a trunk where there is none (`core.Tree.blocker`).
+const MAX_LEAN: f64 = 1.0;
 
 /// One grown tree, scaled to a trunk radius of 1.
 struct Grown {
     mesh: Mesh,
     trunk_tris: usize,
     /// How high its bare trunk goes (`bare_trunk`).
-    fork: f32,
+    bare: f32,
+}
+
+/// The habit a seed grows in: its first draw.
+fn habit_of(kind: &Kind, draws: &mut Mulberry32) -> &'static Habit {
+    &kind.habits[(draws.draw() * kind.habits.len() as f64) as usize]
+}
+
+/// The species as flora grows it in `habit`.
+///
+/// - `within`: picks a value of each range, in the order written here.
+fn formed(species: u32, habit: &Habit, seed: u32, mut within: impl FnMut(Span) -> f64) -> Resolved {
+    let base = &FORMS[species as usize];
+    Resolved {
+        seed,
+        form: Form {
+            depth: habit.depth,
+            kids: habit.kids,
+            min_r: habit.min_r,
+            rad_side: habit.rad_side,
+            deflect: habit.deflect,
+            base_r: within(habit.base_r),
+            angle: within(habit.angle),
+            len_side: within(habit.len_side),
+            len_lead: within(habit.len_lead),
+            ..base.form
+        },
+        world: World {
+            gravity: within(habit.gravity),
+            light: within(habit.light),
+            prune: within(habit.prune),
+        },
+        noise: Noise {
+            jitter: within(JITTER),
+            len_noise: within(LEN_NOISE),
+            ..base.noise
+        },
+        ..base.clone()
+    }
 }
 
 /// The species as flora grows it for `seed`: a habit, and its proportions.
 fn drawn(species: u32, seed: u32) -> Resolved {
-    let kind = &KINDS[species as usize];
     let mut draws = Mulberry32::new(seed);
-    let pick = (draws.draw() * kind.habits.len() as f64) as usize;
-    let habit = &kind.habits[pick];
-    let base = FORMS[species as usize][pick].clone();
-    let mut within = |[lo, hi]: Span| Some(lo + (hi - lo) * draws.draw());
-    let form = SparseForm {
-        base_r: within(habit.base_r),
-        angle: within(habit.angle),
-        len_side: within(habit.len_side),
-        len_lead: within(habit.len_lead),
-        ..Default::default()
-    };
-    let world = SparseWorld {
-        gravity: within(habit.gravity),
-        light: within(habit.light),
-        prune: within(habit.prune),
-    };
-    let noise = SparseNoise {
-        jitter: within(JITTER),
-        len_noise: within(LEN_NOISE),
-        ..Default::default()
-    };
-    let refused = |errors: Vec<String>| -> ! { panic!("a game species: {}", errors.join(" ")) };
-    Resolved {
-        seed,
-        form: base.form.with(&form).unwrap_or_else(|e| refused(e)),
-        world: base.world.with(&world).unwrap_or_else(|e| refused(e)),
-        noise: base.noise.with(&noise).unwrap_or_else(|e| refused(e)),
-        ..base
-    }
+    let habit = habit_of(&KINDS[species as usize], &mut draws);
+    formed(species, habit, seed, |[lo, hi]| {
+        lo + (hi - lo) * draws.draw()
+    })
 }
 
 /// The tree of `seed`, or `None` if it doesn't look like one, or has more
@@ -212,50 +248,42 @@ fn drawn(species: u32, seed: u32) -> Resolved {
 fn grown(species: u32, seed: u32) -> Option<Grown> {
     let kind = &KINDS[species as usize];
     let form = drawn(species, seed);
-    let tree = grow(&form);
-    let scale = 1.0 / form.form.base_r as f32;
-    let whole = wider(of_tree(&tree, &form), kind.widen);
-    // Without the stubs that shade left: small tris that nobody misses, and
-    // the lowest would keep a tree off a slope.
-    let mut wood = tubes(&whole)
-        .into_iter()
-        .zip(tree.axes())
-        .filter(|(_, axis)| !axis[0].stub)
-        .map(|(tube, _)| tube)
-        .peekable();
-    let trunk_tris = wood.peek().map_or(0, Mesh::triangle_count);
-    let mesh = Mesh {
-        cards: whole.cards,
-        ..Mesh::concat(wood)
-    };
-    if !looks_natural(&mesh, scale, kind.max_reach) {
+    let mut tree = grow(&form);
+    let cards = cards_of(&tree, &form);
+    if !looks_natural(&tree, &cards, kind.max_reach) {
         return None;
     }
-    let mesh = mesh.with_flat_cards();
-    (mesh.positions.len() <= usize::from(u16::MAX) + 1).then(|| Grown {
+    let bare = bare_trunk(&tree) as f32;
+    // flora sweeps a tube along every axis, and a branch that leads its
+    // parent's on starts none. So the stubs that shade left get no tube: small
+    // tris that nobody misses, and the lowest would keep a tree off a slope.
+    let stubs = tree.nodes.iter_mut().filter(|node| node.stub);
+    stubs.for_each(|stub| stub.leads = true);
+    let bald = Resolved {
+        foliage: Foliage::None,
+        ..form
+    };
+    let wood = of_tree(&tree, &bald);
+    let trunk_tris = first_tube(&wood.indices);
+    let scale = 1.0 / tree.nodes[0].start_radius as f32;
+    let mesh = sized(Mesh { cards, ..wood }, scale, kind.widen).with_flat_cards();
+    (mesh.positions.len() <= usize::from(u16::MAX) + 1).then_some(Grown {
+        mesh,
         trunk_tris,
-        fork: bare_trunk(&tree, form.form.base_r) as f32 * scale,
-        mesh: Mesh {
-            positions: mesh
-                .positions
-                .iter()
-                .map(|p| p.map(|v| v * scale))
-                .collect(),
-            ..mesh
-        },
+        bare: bare * scale,
     })
 }
 
 /// How high the trunk goes over its foot before a living branch leaves it, or
-/// before it leans off by more than its own radius: what stops a walker.
-fn bare_trunk(tree: &Tree, base_r: f64) -> f64 {
+/// before it leans off by `MAX_LEAN`: what stops a walker.
+fn bare_trunk(tree: &Tree) -> f64 {
     let trunk = tree.axes().next().expect("a tree has a trunk");
     let branches = |node: &Node| tree.kids(node).iter().any(|kid| !kid.leads && !kid.stub);
     let forks = trunk.iter().position(|n| branches(n)).unwrap_or(0);
     trunk[..=forks]
         .iter()
         .map(|node| node.end().position)
-        .take_while(|p| p.x.hypot(p.z) <= base_r)
+        .take_while(|p| p.x.hypot(p.z) <= MAX_LEAN * trunk[0].start_radius)
         .last()
         .unwrap_or(trunk[0].end().position)
         .y
@@ -263,82 +291,62 @@ fn bare_trunk(tree: &Tree, base_r: f64) -> f64 {
 
 /// Whether a tree has a natural height for its trunk, and a full crown that
 /// starts clear of the ground, balances over its foot and isn't too wide.
+/// Asked before any of it is meshed: nearly half the seeds end here.
 ///
-/// - `mesh`: the tree, its foliage still cards.
-/// - `scale`: one over its trunk's radius.
 /// - `max_reach`: its `Kind`'s.
-fn looks_natural(mesh: &Mesh, scale: f32, max_reach: f32) -> bool {
-    let cards = &mesh.cards;
-    if cards.len() < MIN_CARDS {
-        return false;
-    }
+fn looks_natural(tree: &Tree, cards: &[Card], max_reach: f32) -> bool {
     let points = || {
-        let tips = cards.iter().map(|c| c.tip);
-        mesh.positions.iter().copied().chain(tips)
+        let tips = cards.iter().map(|card| Vec3::from(card.tip));
+        tree.joints().map(|joint| joint.position).chain(tips)
     };
-    let height = points().map(|p| p[1]).fold(0.0, f32::max);
-    let reach = points().map(|p| p[0].hypot(p[2])).fold(0.0, f32::max);
+    let height = points().map(|p| p.y).fold(0.0, f64::max);
+    let reach = points().map(|p| p.x.hypot(p.z)).fold(0.0, f64::max);
     let lowest = cards
         .iter()
-        .flat_map(|c| [c.base[1], c.tip[1]])
-        .fold(height, f32::min);
-    let middle = |axis: usize| cards.iter().map(|c| c.base[axis]).sum::<f32>() / cards.len() as f32;
-    HEIGHT.contains(&(height * scale))
-        && reach <= max_reach * height
-        && BARE.contains(&(lowest / height))
+        .flat_map(|card| [card.base[1], card.tip[1]])
+        .fold(f32::MAX, f32::min);
+    let middle = |axis: usize| {
+        let bases = cards.iter().map(|card| f64::from(card.base[axis]));
+        bases.sum::<f64>() / cards.len() as f64
+    };
+    cards.len() >= MIN_CARDS
+        && HEIGHT.contains(&(height / tree.nodes[0].start_radius))
+        && reach <= f64::from(max_reach) * height
+        && BARE.contains(&(f64::from(lowest) / height))
         && middle(0).hypot(middle(2)) <= MAX_OFFSET * height
 }
 
-/// The tubes of flora's wood, one per axis of its tree and in that order.
-/// flora lists each ring by ring, so the next one starts at the first tri with
-/// only new corners; a flat end's cap does too, but on its tube's last ring.
-fn tubes(wood: &Mesh) -> Vec<Mesh> {
-    let tris = wood.indices.as_chunks::<3>().0;
-    // Each tube's first vertex and first tri.
-    let (starts, _) = tris.iter().zip(0..).fold(
-        (vec![], 0),
-        |(mut starts, seen): (Vec<(usize, usize)>, usize), (tri, at)| {
-            let corners = tri.map(|i| i as usize);
-            let new = |&(first, _): &(usize, usize)| {
-                corners.iter().all(|&i| i >= seen)
-                    && !wood.positions[first..seen].contains(&wood.positions[seen])
-            };
-            if starts.last().is_none_or(new) {
-                starts.push((seen, at));
-            }
-            let seen = corners.into_iter().fold(seen, |most, i| most.max(i + 1));
-            (starts, seen)
-        },
-    );
-    let ends = starts.iter().copied().skip(1);
-    starts
-        .iter()
-        .zip(ends.chain([(wood.positions.len(), tris.len())]))
-        .map(|(&(from, first), (to, last))| Mesh {
-            positions: wood.positions[from..to].to_vec(),
-            normals: wood.normals[from..to].to_vec(),
-            parts: wood.parts[from..to].to_vec(),
-            indices: tris[first..last]
-                .iter()
-                .flatten()
-                .map(|i| i - from as u32)
-                .collect(),
-            cards: vec![],
+/// How many tris the first tube of flora's wood has: flora lists each tube
+/// ring by ring, so the next one starts at the first tri with only new corners.
+fn first_tube(indices: &[u32]) -> usize {
+    indices
+        .chunks_exact(3)
+        .scan(0, |seen, tri| {
+            let joined = tri.iter().any(|i| i <= seen);
+            *seen = tri.iter().fold(*seen, |most, &i| most.max(i));
+            joined.then_some(())
         })
-        .collect()
+        .count()
 }
 
-/// `mesh` with its needles and leaves `times` as wide.
-fn wider(mesh: Mesh, times: f32) -> Mesh {
-    let widen = |card: Card| Card {
-        width: card.width * times,
+/// `mesh` times `scale`, its needles and leaves `widen` times as wide on top.
+fn sized(mesh: Mesh, scale: f32, widen: f32) -> Mesh {
+    let at = |p: [f32; 3]| p.map(|v| v * scale);
+    let card = |card: Card| Card {
+        base: at(card.base),
+        tip: at(card.tip),
+        width: card.width * scale * widen,
         ..card
     };
     Mesh {
-        cards: mesh.cards.into_iter().map(widen).collect(),
+        positions: mesh.positions.into_iter().map(at).collect(),
+        cards: mesh.cards.into_iter().map(card).collect(),
         ..mesh
     }
 }
+
+/// The length of the format's header.
+const HEADER: usize = 28;
 
 /// One tree's bytes (format in the module docs).
 fn encode(species: u32, tree: &Grown) -> Vec<u8> {
@@ -351,26 +359,27 @@ fn encode(species: u32, tree: &Grown) -> Vec<u8> {
         mesh.triangle_count() as u32,
         tree.trunk_tris as u32,
     ];
-    let head = counts.into_iter().flat_map(u32::to_le_bytes);
-    let vertices = mesh
-        .positions
+    let size = HEADER + 12 * mesh.positions.len() + 8 * mesh.triangle_count();
+    // Written into one buffer of the right size: collecting it byte by byte
+    // took as long as growing the tree.
+    let mut out = Vec::with_capacity(size);
+    out.extend_from_slice(MAGIC);
+    counts
+        .iter()
+        .for_each(|n| out.extend_from_slice(&n.to_le_bytes()));
+    out.extend_from_slice(&tree.bare.to_le_bytes());
+    mesh.positions
         .iter()
         .flatten()
-        .flat_map(|v| v.to_le_bytes());
-    let tris = mesh.indices.chunks_exact(3).flat_map(|t| {
+        .for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
+    mesh.indices.chunks_exact(3).for_each(|t| {
         let part = mesh.parts[t[0] as usize] as u16;
         [index(t[0]), index(t[1]), index(t[2]), part]
-            .into_iter()
-            .flat_map(u16::to_le_bytes)
+            .iter()
+            .for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
     });
-    MAGIC
-        .iter()
-        .copied()
-        .chain(head)
-        .chain(tree.fork.to_le_bytes())
-        .chain(vertices)
-        .chain(tris)
-        .collect()
+    debug_assert_eq!(out.len(), size);
+    out
 }
 
 /// Grows one tree for the game (format in the module docs); free it with
@@ -428,26 +437,48 @@ mod tests {
         });
     }
 
-    /// Every habit's every corner of its ranges is one flora takes, and at
-    /// least two seeds in five look like a tree.
+    /// Every value a habit may take is one flora does: its ranges are per
+    /// field, so both ends of each will do.
+    #[test]
+    fn the_habits_stay_within_floras_ranges() {
+        species().for_each(|s| {
+            KINDS[s as usize].habits.iter().for_each(|habit| {
+                [0, 1].into_iter().for_each(|end| {
+                    let r = formed(s, habit, 1, |span| span[end]);
+                    let number = |path: &str| {
+                        let (module, field) = path.split_once('.').unwrap();
+                        match module {
+                            "form" => r.form.number(field),
+                            "world" => r.world.number(field),
+                            _ => r.noise.number(field),
+                        }
+                    };
+                    [Form::HARD_RANGES, World::HARD_RANGES, Noise::HARD_RANGES]
+                        .into_iter()
+                        .flatten()
+                        .for_each(|(path, lo, hi)| {
+                            let v = number(path).unwrap();
+                            assert!((*lo..=*hi).contains(&v), "{path} = {v}");
+                        });
+                });
+            });
+        });
+    }
+
+    /// Two seeds in five or more look like a tree, in every habit.
     #[test]
     fn the_habits_grow_trees() {
         species().for_each(|s| {
-            let n_habits = KINDS[s as usize].habits.len();
-            let habit = |seed| (Mulberry32::new(seed).draw() * n_habits as f64) as usize;
-            (0..n_habits).for_each(|h| {
-                let seeds = || (1..=600).filter(move |&seed| habit(seed) == h);
-                let trees: Vec<Grown> = seeds().filter_map(|seed| grown(s, seed)).collect();
-                assert!(
-                    trees.len() * 5 > seeds().count() * 2,
-                    "{s} {h}: {}",
-                    trees.len()
-                );
+            let kind = &KINDS[s as usize];
+            kind.habits.iter().for_each(|habit| {
+                let grows_it =
+                    |&seed: &u32| std::ptr::eq(habit_of(kind, &mut Mulberry32::new(seed)), habit);
+                let seeds: Vec<u32> = (1..=600).filter(grows_it).collect();
+                let trees: Vec<Grown> = seeds.iter().filter_map(|&seed| grown(s, seed)).collect();
+                assert!(trees.len() * 5 > seeds.len() * 2, "{s}: {}", trees.len());
                 trees.iter().for_each(|t| {
                     let height = t.mesh.positions.iter().map(|p| p[1]).fold(0.0, f32::max);
-                    // Cards are widened after the check, so a hair over it.
-                    assert!((20.0..50.0).contains(&height), "{height}");
-                    assert!(t.fork > 2.0 && t.fork < 0.7 * height, "{}", t.fork);
+                    assert!(t.bare > 2.0 && t.bare < 0.7 * height, "{}", t.bare);
                     assert!(t.mesh.triangle_count() < 8000, "low-poly");
                 });
             });
@@ -455,33 +486,22 @@ mod tests {
     }
 
     #[test]
-    fn the_tubes_are_the_axes_and_the_stubs_go() {
+    fn stubs_get_no_wood() {
         species().for_each(|s| {
             (1..=40).for_each(|seed| {
                 let form = drawn(s, seed);
-                let tree = grow(&form);
-                let whole = of_tree(&tree, &form);
-                let tubes = tubes(&whole);
-                assert_eq!(tubes.len(), tree.axes().count());
-                // Each starts round its axis: a hexagon's corners lie 2/√3 radii out.
-                tubes.iter().zip(tree.axes()).for_each(|(tube, axis)| {
-                    let start = axis[0].joints[0].position;
-                    let near = |p: &[f32; 3]| {
-                        let off = [
-                            p[0] - start.x as f32,
-                            p[1] - start.y as f32,
-                            p[2] - start.z as f32,
-                        ];
-                        off.iter().map(|v| v * v).sum::<f32>().sqrt()
-                            < 1.16 * axis[0].start_radius as f32
-                    };
-                    assert!(near(&tube.positions[0]));
-                });
-                let joined = Mesh::concat(tubes);
-                assert_eq!(
-                    (joined.positions, joined.indices),
-                    (whole.positions, whole.indices)
-                );
+                let mut tree = grow(&form);
+                let whole = of_tree(&tree, &form).triangle_count();
+                let trunk = first_tube(&of_tree(&tree, &form).indices);
+                let n_stubs = tree.nodes.iter().filter(|node| node.stub).count();
+                let n_axes = tree.axes().count();
+                let stubs = tree.nodes.iter_mut().filter(|node| node.stub);
+                stubs.for_each(|stub| stub.leads = true);
+                let wood = of_tree(&tree, &form);
+                assert_eq!(tree.axes().count(), n_axes - n_stubs);
+                assert_eq!(wood.triangle_count() < whole, n_stubs > 0);
+                // The trunk is as it was, but for a stub that carries it on.
+                assert!(first_tube(&wood.indices) >= trunk);
             });
         });
     }

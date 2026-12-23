@@ -114,14 +114,6 @@ comptime {
     std.debug.assert(TreeShape.trunk_lean * s.maxTrunk(1) <= s.margin);
 }
 
-/// What one tree is grown from: `fl_tree`'s arguments (`gen-ffi/src/flora.rs`).
-pub const Choice = struct {
-    species: TreeShape.Species,
-    /// Which tree of the species: its way of growing, its proportions and
-    /// every branch.
-    seed: u32,
-};
-
 /// A tree and the shape grown for it, freed with `shape.deinit`.
 pub const Planted = struct { tree: Tree, shape: TreeShape };
 
@@ -161,8 +153,8 @@ fn roll(s: Settings, field: *const CellField, cell: Hex) ?u64 {
 /// Grows seed number `attempt` of `cell`, one that `cellsOver` gave, and
 /// turns it until its branches touch nothing. The cell's tree is the first
 /// attempt that fits, of `max_seeds`.
-/// @param grower {anytype} has `fn grow(Choice) ?[]const u8`, `fl_tree`'s bytes
-///   or null for a seed that gives no tree, and `fn free([]const u8) void`.
+/// @param grower {anytype} has `fn grow(TreeShape.Species, u32) ?[]const u8`, a
+///   seed's tree as `fl_tree` gives it, or null if it has none, and `fn free([]const u8) void`.
 /// @returns {?Planted} the caller's, or null if this seed doesn't fit.
 pub fn plant(s: Settings, field: *const CellField, cell: Hex, attempt: u32, grower: anytype, gpa: std.mem.Allocator) error{ BadTree, OutOfMemory }!?Planted {
     const c = field.get(cell) orelse return null;
@@ -171,12 +163,12 @@ pub fn plant(s: Settings, field: *const CellField, cell: Hex, attempt: u32, grow
     var rng: Rng = .init(s.seed, cell, 1);
     const shade = rng.range(s.shade);
     const species: TreeShape.Species = if (rng.unit() < 0.5) .pine else .broadleaf;
-    const height = s.height[0] + (s.height[1] - s.height[0]) * std.math.pow(f32, rng.unit(), s.height_bias);
+    const height = std.math.lerp(s.height[0], s.height[1], std.math.pow(f32, rng.unit(), s.height_bias));
     rng = .init(s.seed, cell, @intCast(2 + attempt));
     const seed: u32 = @truncate(rng.inner.next());
     const first_turn = rng.index(Tree.turns);
 
-    const bytes = grower.grow(.{ .species = species, .seed = seed }) orelse return null;
+    const bytes = grower.grow(species, seed) orelse return null;
     defer grower.free(bytes);
     const grown: TreeShape = try .read(bytes);
     const radius = s.trunkRadius(c.radius, height, grown.height);
@@ -268,7 +260,7 @@ fn pit(h: Hex) CellField.Cell {
     return .{ .height = if (h.eql(.{ .q = 3, .r = 0 })) 0 else 36, .radius = 1.3 };
 }
 
-/// Every vertex and tri middle of `p` but its trunk's up to the first fork.
+/// Every vertex and tri middle of `p` but its bare trunk's.
 fn expectClear(field: *const CellField, planted: Planted, clearance: f32) !void {
     const shape = planted.shape;
     for (shape.tris, 0..) |tri, i| {
@@ -324,7 +316,7 @@ test "a slope turns some trees away: the fit is what keeps them clear" {
         const shape: TreeShape = try .parse(testing.allocator, bytes);
         defer shape.deinit(testing.allocator);
         const xz = (Hex{ .q = 3, .r = 0 }).toWorld(world.hex_size);
-        var t: Tree = .forTest(xz[0], xz[1], 0.3); // low ones, 8 to 12 m
+        var t: Tree = .forTest(xz[0], xz[1], 10 / shape.height); // low ones
         t.base.y = slope(.{ .q = 3, .r = 0 }).height;
         for (0..Tree.turns) |k| {
             t.turn = @intCast(k);

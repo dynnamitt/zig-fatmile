@@ -51,7 +51,7 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | droop | `KINDS` in flora.rs: `gravity` | 0.1–0.3 | 0 tris; more droop and fewer pines fit the ground |
 | crown | `trees.max_crown` | 16 m | wider than this and the seed is dropped; the most `CellField` allows |
 | seeds a cell | `trees.max_seeds` | 24 | CPU: 3 are tried on average; 2 of 435 cells stayed bare |
-| seeds a frame | `TerrainStream.tree_seeds_per_frame` | 2 | CPU: at most 1.1 ms a seed natively |
+| seeds a frame | `TerrainStream.tree_seeds_per_frame` | 2 | CPU: at most 0.8 ms a seed natively |
 | foliage | `KINDS` in flora.rs: `foliage` density, `perTip`; `widen` (28 for needles, 1.5 for leaves) | 4 tris a needle or leaf (a kite, both sides) | wider needles cost fragments only |
 | odds | `trees.grove_odds` | 0.7 | × the grove level, per small enough cell |
 | groves | `trees.grove_scale` (60 m), `trees.grove_levels` ({0.42, 0.6}) | | where trees grow at all |
@@ -126,9 +126,9 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
   24 to 46 trunk radii tall (8 to 11 before), the trunk follows from the height, and seeds that
   grow lopsided, bare or stumpy trees are refused.
 - Fixture chunk: still 5 trees, 7,802 → 18,255 tris. The 19 chunks round the spawn point:
-  62 → 65 trees, 99,298 → 217,558 tris. Still one draw call a chunk. Measured. A far level of
+  62 → 65 trees, 99,298 → 217,550 tris. Still one draw call a chunk. Measured. A far level of
   detail is next.
-- CPU: 0.35 ms a seed natively, ground fit included, 1.1 ms at most, 3 seeds a cell on average.
+- CPU: 0.18 ms a seed natively, ground fit included, 0.8 ms at most, 3 seeds a cell on average.
   On the web, 24 s of walking in headless Chromium at 60 fps: 7.2 ms in the worst frame, none
   missed. Measured.
 

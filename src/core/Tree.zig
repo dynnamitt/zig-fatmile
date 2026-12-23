@@ -33,7 +33,7 @@ pub fn toWorld(t: Tree, p: Vec3) Vec3 {
     return t.base.add((Vec3{ .x = p.x * c - p.z * s, .y = p.y, .z = p.x * s + p.z * c }).scale(t.radius));
 }
 
-/// What stops the walker and the aim ray: its trunk, up to the first fork.
+/// What stops the walker and the aim ray: its trunk, up to `trunk_height`.
 pub fn blocker(t: Tree) Blocker {
     return .{ .x = t.base.x, .z = t.base.z, .r = t.radius, .lo = t.base.y, .hi = t.base.y + t.trunk_height };
 }

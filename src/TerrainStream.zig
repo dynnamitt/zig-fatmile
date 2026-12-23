@@ -119,9 +119,9 @@ extern fn gen_free(ptr: [*]u8, len: usize) void;
 
 /// Grows `core.Forest`'s trees with flora.
 const Grower = struct {
-    pub fn grow(_: Grower, c: core.trees.Choice) ?[]const u8 {
+    pub fn grow(_: Grower, species: core.TreeShape.Species, seed: u32) ?[]const u8 {
         var len: usize = 0;
-        const ptr = fl_tree(@backingInt(c.species), c.seed, &len) orelse return null;
+        const ptr = fl_tree(@backingInt(species), seed, &len) orelse return null;
         return ptr[0..len];
     }
     pub fn free(_: Grower, bytes: []const u8) void {
