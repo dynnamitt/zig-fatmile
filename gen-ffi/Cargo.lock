@@ -13,16 +13,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gen-ffi"
-version = "0.1.0"
-dependencies = [
- "apicult-desigual",
- "flora-core",
- "glam",
- "hexx",
-]
-
-[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -31,11 +21,21 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 [[package]]
 name = "flora-core"
 version = "0.1.0"
-source = "git+https://github.com/dynnamitt/fractal-flora-rs?rev=71e3513127fae3e7ecea364597a1d358dc58e49a#71e3513127fae3e7ecea364597a1d358dc58e49a"
+source = "git+https://github.com/dynnamitt/fractal-flora-rs?rev=29e15178fbf294d74bd0b5368fa37119c2519bfb#29e15178fbf294d74bd0b5368fa37119c2519bfb"
 dependencies = [
  "libm",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "gen-ffi"
+version = "0.1.0"
+dependencies = [
+ "apicult-desigual",
+ "flora-core",
+ "glam",
+ "hexx",
 ]
 
 [[package]]

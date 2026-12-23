@@ -48,20 +48,22 @@ pub const max_reach: f32 = 6.5;
 pub const Shape = struct {
     species: Species,
     vertices: []align(1) const [3]f32,
-    /// The trunk's first (`n_trunk` of them), then the branches and foliage.
+    /// The trunk's first (`n_trunk` of them), up to its very tip, then the
+    /// branches and foliage.
     tris: []align(1) const Tri,
     n_trunk: usize,
     /// How many of `tris` are foliage.
     n_foliage: usize,
-    /// The branches' and foliage's underside, lowest bin first.
+    /// The underside of the branches, the foliage and the trunk above
+    /// `trunk_height`, lowest bin first.
     crown: []const Bin,
-    /// Likewise the trunk's, where it leans out past its hexagon by more
+    /// Likewise the trunk's below it, where it leans out past its hexagon by more
     /// than `trunk_lean`.
     lean: []const Bin,
     /// Farthest from the trunk's axis, and highest.
     reach: f32,
     height: f32,
-    /// Where the trunk ends.
+    /// Where the trunk first forks.
     trunk_height: f32,
 
     /// Tri `t`'s corners.
@@ -79,7 +81,7 @@ shapes: []const Shape,
 arena: std.heap.ArenaAllocator,
 
 const magic = "FLTR";
-const version: u32 = 1;
+const version: u32 = 2;
 const header_len = 12;
 
 /// Reads the library; it keeps views into `bytes`.
@@ -95,12 +97,13 @@ pub fn parse(gpa: std.mem.Allocator, bytes: []const u8) error{ BadTrees, OutOfMe
     const shapes = try a.alloc(Shape, n);
     var at: usize = header_len;
     for (shapes) |*s| {
-        if (bytes.len - at < 16) return error.BadTrees;
+        if (bytes.len - at < 20) return error.BadTrees;
         const species = std.enums.fromInt(Species, int(bytes, at)) orelse return error.BadTrees;
         const n_vertices: usize = int(bytes, at + 4);
         const n_tris: usize = int(bytes, at + 8);
         const n_trunk: usize = int(bytes, at + 12);
-        at += 16;
+        const fork: f32 = @bitCast(int(bytes, at + 16));
+        at += 20;
         if (n_vertices > std.math.maxInt(u16) + 1 or n_trunk > n_tris or n_tris > 1 << 20) return error.BadTrees;
         const vertex_bytes = n_vertices * @sizeOf([3]f32);
         const tri_bytes = n_tris * @sizeOf(Tri);
@@ -115,7 +118,7 @@ pub fn parse(gpa: std.mem.Allocator, bytes: []const u8) error{ BadTrees, OutOfMe
             .lean = &.{},
             .reach = 0,
             .height = 0,
-            .trunk_height = 0,
+            .trunk_height = fork,
         };
         at += vertex_bytes + tri_bytes;
         try measure(s, gpa, a);
@@ -145,7 +148,7 @@ fn measure(s: *Shape, gpa: std.mem.Allocator, arena: std.mem.Allocator) error{ B
         s.reach = @max(s.reach, std.math.hypot(v[0], v[2]));
         s.height = @max(s.height, v[1]);
     }
-    if (!(s.reach <= max_reach + 1e-3) or !std.math.isFinite(s.height)) return error.BadTrees;
+    if (!(s.reach <= max_reach + 1e-3) or !std.math.isFinite(s.height) or !(s.trunk_height > 0 and s.trunk_height <= s.height)) return error.BadTrees;
     var crown: Bins = .empty;
     defer crown.deinit(gpa);
     var lean: Bins = .empty;
@@ -159,11 +162,12 @@ fn measure(s: *Shape, gpa: std.mem.Allocator, arena: std.mem.Allocator) error{ B
             try addTo(gpa, &crown, poly);
             continue;
         }
-        for (c) |p| s.trunk_height = @max(s.trunk_height, p.y);
+        try addTo(gpa, &crown, poly.clip(up, s.trunk_height));
+        const below = poly.clip(up.scale(-1), -s.trunk_height);
         // Past any side of its hexagon, widened by `trunk_lean`.
         for (0..6) |k| {
             const angle = std.math.pi / 3.0 * (@as(f32, @floatFromInt(k)) + 0.5);
-            try addTo(gpa, &lean, poly.clip(@cos(angle), @sin(angle), apothem * (1 + trunk_lean)));
+            try addTo(gpa, &lean, below.clip(.{ .x = @cos(angle), .y = 0, .z = @sin(angle) }, apothem * (1 + trunk_lean)));
         }
     }
     s.crown = try lowestFirst(arena, crown);
@@ -182,11 +186,11 @@ fn addTo(gpa: std.mem.Allocator, bins: *Bins, poly: Polygon) error{OutOfMemory}!
     var i = binOf(lo[0]);
     while (i <= binOf(hi[0])) : (i += 1) {
         const x = binStart(i);
-        const column = poly.clip(1, 0, x).clip(-1, 0, -(x + bin_size));
+        const column = poly.clip(.{ .x = 1, .y = 0, .z = 0 }, x).clip(.{ .x = -1, .y = 0, .z = 0 }, -(x + bin_size));
         var j = binOf(lo[1]);
         while (j <= binOf(hi[1])) : (j += 1) {
             const z = binStart(j);
-            const inside = column.clip(0, 1, z).clip(0, -1, -(z + bin_size));
+            const inside = column.clip(.{ .x = 0, .y = 0, .z = 1 }, z).clip(.{ .x = 0, .y = 0, .z = -1 }, -(z + bin_size));
             if (inside.n == 0) continue;
             const gop = try bins.getOrPut(gpa, .{ i, j });
             if (!gop.found_existing) gop.value_ptr.* = std.math.inf(f32);
@@ -216,11 +220,14 @@ fn lowestFirst(arena: std.mem.Allocator, bins: Bins) error{OutOfMemory}![]const 
     return out;
 }
 
-/// A flat convex polygon: a tri, cut by upright planes. A flat piece is
-/// lowest at one of its corners, so a bin's lowest point is exact.
+const up: Vec3 = .{ .x = 0, .y = 1, .z = 0 };
+
+/// A flat convex polygon: a tri, cut by planes. A flat piece is lowest at one
+/// of its corners, so a bin's lowest point is exact.
 const Polygon = struct {
-    /// A tri cut by a side of the hexagon and the 4 of a bin: 1 more corner each.
-    p: [3 + 5]Vec3,
+    /// A tri cut at the fork's height, by a side of the hexagon and by the 4
+    /// of a bin: 1 more corner each.
+    p: [3 + 6]Vec3,
     n: usize,
 
     fn of(c: [3]Vec3) Polygon {
@@ -229,14 +236,14 @@ const Polygon = struct {
         return out;
     }
 
-    /// The part of it where `nx·x + nz·z >= d`.
-    fn clip(poly: Polygon, nx: f32, nz: f32, d: f32) Polygon {
+    /// The part of it where `n·p >= d`.
+    fn clip(poly: Polygon, normal: Vec3, d: f32) Polygon {
         var out: Polygon = .{ .p = undefined, .n = 0 };
         for (0..poly.n) |i| {
             const a = poly.p[i];
             const b = poly.p[(i + 1) % poly.n];
-            const da = nx * a.x + nz * a.z - d;
-            const db = nx * b.x + nz * b.z - d;
+            const da = normal.dot(a) - d;
+            const db = normal.dot(b) - d;
             if (da >= 0) out.push(a);
             if ((da >= 0) != (db >= 0)) out.push(a.add(b.sub(a).scale(da / (da - db))));
         }
@@ -270,7 +277,7 @@ test "the game's library: both species, trunk first, foliage last seen" {
     try testing.expect(per[0] >= 4 and per[1] >= 4);
 }
 
-test "undersides: no branch or needle is lower than its bin, anywhere along its tris" {
+test "undersides: no branch, needle or trunk above the fork is lower than its bin, anywhere along its tris" {
     const l = try parse(testing.allocator, test_data.tree_bytes);
     defer l.deinit();
     for (l.shapes) |s| {
@@ -280,10 +287,11 @@ test "undersides: no branch or needle is lower than its bin, anywhere along its 
             if (i > 0) try testing.expect(b.y >= s.crown[i - 1].y);
             try bins.put(testing.allocator, .{ binOf(b.x), binOf(b.z) }, b.y);
         }
-        for (s.tris[s.n_trunk..]) |t| {
+        for (s.tris, 0..) |t, i| {
             const c = s.corners(t);
             for ([_][2]f32{ .{ 0.3, 0.3 }, .{ 0.05, 0.9 }, .{ 0.5, 0.02 }, .{ 0.1, 0.1 } }) |w| {
                 const p = c[0].add(c[1].sub(c[0]).scale(w[0])).add(c[2].sub(c[0]).scale(w[1]));
+                if (i < s.n_trunk and p.y < s.trunk_height) continue;
                 const y = bins.get(.{ binOf(p.x), binOf(p.z) }) orelse continue; // on a bin's very edge
                 try testing.expect(p.y >= y - 1e-4);
             }
@@ -293,10 +301,10 @@ test "undersides: no branch or needle is lower than its bin, anywhere along its 
 
 test "a polygon clips to the side asked for" {
     const tri: Polygon = .of(.{ .zero, .{ .x = 2, .y = 2, .z = 0 }, .{ .x = 0, .y = 0, .z = 2 } });
-    const right = tri.clip(1, 0, 1);
+    const right = tri.clip(.{ .x = 1, .y = 0, .z = 0 }, 1);
     try testing.expectEqual(3, right.n);
     for (right.p[0..right.n]) |p| try testing.expect(p.x >= 1 and p.y >= 1);
-    try testing.expectEqual(0, tri.clip(1, 0, 3).n);
+    try testing.expectEqual(0, tri.clip(.{ .x = 1, .y = 0, .z = 0 }, 3).n);
 }
 
 test "garbled bytes are errors" {

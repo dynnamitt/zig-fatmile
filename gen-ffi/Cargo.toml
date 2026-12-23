@@ -12,7 +12,7 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 apicult-desigual = { git = "https://github.com/dynnamitt/apicult-desigual-rs", rev = "ee7719ea6ae9ec4c852c26284ecfff68be31a8ff" }
-flora-core = { git = "https://github.com/dynnamitt/fractal-flora-rs", rev = "71e3513127fae3e7ecea364597a1d358dc58e49a" }
+flora-core = { git = "https://github.com/dynnamitt/fractal-flora-rs", rev = "29e15178fbf294d74bd0b5368fa37119c2519bfb" }
 glam = "0.30"
 hexx = "0.24"
 

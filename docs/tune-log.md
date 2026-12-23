@@ -47,7 +47,7 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 
 | knob | where | value | cost |
 |---|---|---|---|
-| tris per tree | `KINDS` in flora.rs: `form.depth` (5) | pine 1,576–3,244, broadleaf 1,336–2,980 | about two thirds is wood; one depth less is roughly a third fewer |
+| tris per tree | `KINDS` in flora.rs: `form.depth` (5) | pine 1,008–2,102, broadleaf 720–1,615 | flora sweeps one tube per axis, twigs with 3 sides; pines are about 40% wood, broadleaves 60% |
 | foliage | `KINDS` in flora.rs: `foliage` density, `perTip`; `widen` (7 for needles) | 4 tris a needle or leaf (a kite, both sides) | wider needles cost fragments only |
 | odds | `trees.grove_odds` | 0.7 | × the grove level, per small enough cell |
 | groves | `trees.grove_scale` (60 m), `trees.grove_levels` ({0.42, 0.6}) | | where trees grow at all |
@@ -111,6 +111,13 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | trees | — | not built yet (#1) | — | todo |
 
 ## Log
+
+### 2026-12-23: flora-core's leaner wood
+
+- flora-core 71e3513 → 29e1517: one tube per axis instead of one per branch, no spare rings,
+  pointed tips, 3-sided twigs. The same 12 seeds; foliage is unchanged, and is now the
+  larger part of a pine. Fixture chunk, 5 trees: 11,836 → 6,526 tris. The whole library:
+  30,324 → 18,322. The 19 chunks round the spawn point: 63 trees, 83,871 tris. Measured.
 
 ### 2026-12-23: the trunk's margin is a fraction
 

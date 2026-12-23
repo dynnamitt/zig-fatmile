@@ -9,19 +9,18 @@
 //!
 //! | part | layout (little-endian) |
 //! |---|---|
-//! | header (12 B) | `"FLTR"`, `u32 1`, `u32 n_trees` |
-//! | per tree | `u32 species`, `u32 n_vertices`, `u32 n_tris`, `u32 n_trunk_tris` |
+//! | header (12 B) | `"FLTR"`, `u32 2`, `u32 n_trees` |
+//! | per tree | `u32 species`, `u32 n_vertices`, `u32 n_tris`, `u32 n_trunk_tris`, `f32 fork` |
+//! | | `fork` is how high the trunk goes before anything grows from it |
 //! | vertices | `n_vertices × 3 f32`, Y up, the trunk's foot at the origin |
-//! | tris | `n_tris × {u16 a, u16 b, u16 c, u16 part}`, counter-clockwise from outside; the trunk's first; `part` is flora's `Part` (0 wood; 2 needle, 3 leaf, 4 bud: flat kites, to be drawn from both sides) |
+//! | tris | `n_tris × {u16 a, u16 b, u16 c, u16 part}`, counter-clockwise from outside; the trunk's first, one tube from the ground through the forks to its tip; `part` is flora's `Part` (0 wood; 2 needle, 3 leaf, 4 bud: flat kites, to be drawn from both sides) |
 
 use flora_core::growth::grow;
-use flora_core::mesh::{Mesh, card::Card, shapes::SIDES, tree::of_tree};
+use flora_core::mesh::{Mesh, card::Card, tree::of_tree};
 use flora_core::species::{Resolved, load};
 
 const MAGIC: &[u8; 4] = b"FLTR";
-const VERSION: u32 = 1;
-/// flora sweeps every branch as a tube: 2 tris a side for each step.
-const TRIS_PER_STEP: usize = 2 * SIDES;
+const VERSION: u32 = 2;
 
 /// A species the game grows, and which of its seeds make the library.
 struct Kind {
@@ -66,12 +65,14 @@ const SEEDS: u32 = 500;
 const MAX_REACH: f32 = 6.5;
 /// Fewest tris of a tree with a crown: some seeds lose their branches
 /// early and leave a bare stump.
-const MIN_TRIS: usize = 700;
+const MIN_TRIS: usize = 350;
 
 /// One grown tree, scaled to a trunk radius of 1.
 struct Grown {
     mesh: Mesh,
     trunk_tris: usize,
+    /// How high its trunk's first fork is.
+    fork: f32,
 }
 
 impl Kind {
@@ -93,7 +94,8 @@ impl Kind {
             && reach <= MAX_REACH
             && mesh.triangle_count() >= MIN_TRIS;
         suits.then(|| Grown {
-            trunk_tris: tree.nodes[0].steps() * TRIS_PER_STEP,
+            trunk_tris: first_tube(&mesh.indices),
+            fork: tree.nodes[0].end().position.y as f32 * scale,
             mesh: Mesh { positions, ..mesh },
         })
     }
@@ -110,6 +112,19 @@ impl Kind {
             })
             .take(PER_KIND)
     }
+}
+
+/// How many tris the first tube of flora's wood has: flora lists each tube
+/// ring by ring, so the next one starts at the first tri with only new corners.
+fn first_tube(indices: &[u32]) -> usize {
+    indices
+        .chunks_exact(3)
+        .scan(0, |seen, tri| {
+            let joined = tri.iter().any(|i| i <= seen);
+            *seen = tri.iter().fold(*seen, |most, &i| most.max(i));
+            joined.then_some(())
+        })
+        .count()
 }
 
 /// `mesh` with its needles and leaves `times` as wide.
@@ -146,7 +161,10 @@ fn encode(species: usize, tree: &Grown) -> Vec<u8> {
             .into_iter()
             .flat_map(u16::to_le_bytes)
     });
-    head.chain(vertices).chain(tris).collect()
+    head.chain(tree.fork.to_le_bytes())
+        .chain(vertices)
+        .chain(tris)
+        .collect()
 }
 
 /// The whole library (format in the module docs).
@@ -192,7 +210,7 @@ mod tests {
                 assert!(foot.iter().all(|p| p[1] == 0.0));
                 assert!(foot.iter().all(|p| (p[0].hypot(p[2]) - 1.0).abs() < 1e-5));
                 assert!((foot[0][2].abs()) < 1e-5, "a corner on +X, as the cells'");
-                assert!(t.mesh.triangle_count() < 4000, "low-poly");
+                assert!(t.mesh.triangle_count() < 2000, "low-poly");
             });
         });
     }

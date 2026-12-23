@@ -224,13 +224,14 @@ fn pit(h: Hex) f32 {
     return if (h.eql(.{ .q = 3, .r = 0 })) 0 else 36;
 }
 
-/// Every vertex and tri middle of `t` but its trunk's.
+/// Every vertex and tri middle of `t` but its trunk's up to the first fork.
 fn expectClear(library: *const TreeLibrary, field: *const CellField, t: Tree, clearance: f32) !void {
     const shape = library.of(t);
-    for (shape.tris[shape.n_trunk..]) |tri| {
+    for (shape.tris, 0..) |tri, i| {
         const c = shape.corners(tri);
         const mid = c[0].add(c[1]).add(c[2]).scale(1.0 / 3.0);
         for (c ++ [_]Vec3{mid}) |p| {
+            if (i < shape.n_trunk and p.y <= shape.trunk_height) continue;
             const w = t.toWorld(p);
             try testing.expect(w.y >= field.ceiling(w.x, w.z, 0) + clearance - 1e-3);
         }
