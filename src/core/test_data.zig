@@ -37,6 +37,9 @@ pub const Grower = struct {
     pub fn free(_: Grower, _: []const u8) void {}
 };
 
+/// Noise levels (`Fbm.level`) that every point is past: a full 1 everywhere.
+pub const everywhere: [2]f32 = .{ -1, -0.5 };
+
 /// The field round chunk `coord` of a made-up world.
 /// @param cellAt {fn (Hex) CellField.Cell} its cells, wherever they're seen from.
 pub fn field(coord: Hex, cellAt: fn (Hex) CellField.Cell) CellField {

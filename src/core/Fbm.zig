@@ -6,6 +6,8 @@
 const std = @import("std");
 const Fbm = @This();
 
+/// Each octave takes its own, counting up from this one: keep the seeds of two
+/// noises further apart than their octaves.
 seed: u32,
 /// Octaves summed, each at twice the frequency and half the amplitude.
 octaves: u32 = 3,

@@ -144,7 +144,7 @@ fn hills(h: Hex) CellField.Cell {
     return .{ .height = 15 + 3 * @sin(q * 0.6) + 2 * @cos(r * 0.9), .radius = 1.2 + 0.3 * @sin(q + 2 * r) };
 }
 
-const thick: trees.Settings = .{ .wood_levels = .{ 0, 0.01 }, .clump_levels = .{ 0, 0.01 }, .odds = 0.4 };
+const thick: trees.Settings = .{ .wood_levels = test_data.everywhere, .clump_levels = test_data.everywhere, .odds = 0.4 };
 
 /// Adds chunk `coord` of `hills` and grows all its trees.
 fn growAll(f: *Forest, coord: Hex) !void {

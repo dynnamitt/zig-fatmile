@@ -80,11 +80,10 @@ const world = @import("world.zig");
 pub const Settings = struct {
     /// Seeds every random draw.
     seed: u32 = world.tree_seed,
-    /// Where the woods are, and the clumps in them. `Fbm` seeds its octaves
-    /// one by one from its seed: these two share none.
+    /// Where the woods are, and the clumps in them.
     woods: Fbm = .{ .seed = world.tree_seed, .scale = wood_scale },
     wood_levels: [2]f32 = wood_levels,
-    clumps: Fbm = .{ .seed = world.tree_seed +% 100, .scale = clump_scale, .octaves = 2 },
+    clumps: Fbm = .{ .seed = world.tree_clump_seed, .scale = clump_scale, .octaves = 2 },
     clump_levels: [2]f32 = clump_levels,
     between_clumps: f32 = between_clumps,
     odds: f32 = wood_odds,
@@ -108,12 +107,23 @@ pub const Settings = struct {
     max_seeds: u32 = max_seeds,
     shade: [2]f32 = shade_range,
 
+    /// Whether cell `c` at `x`, `z`, which drew `u` in `0..1`, wants a tree.
+    fn wants(s: Settings, c: CellField.Cell, x: f32, z: f32, u: f32) bool {
+        // `oddsAt` gives no more than this: often no need to ask the noise.
+        return u < s.odds + s.lone_odds and u < s.oddsAt(c, x, z);
+    }
+
+    /// The species that grows on cell `c`, which drew `u` in `0..1`.
+    fn speciesAt(s: Settings, c: CellField.Cell, u: f32) TreeShape.Species {
+        return if (u < ramp(s.pine_heights, s.pine_odds, c.height)) .pine else .broadleaf;
+    }
+
     /// The odds that a cell `c` at `x`, `z` rolls a tree.
     fn oddsAt(s: Settings, c: CellField.Cell, x: f32, z: f32) f32 {
         const wood = ease(s.woods.level(s.wood_levels, x, z));
         // Most ground is open: no need to look for clumps there.
         const clump = if (wood > 0) ease(s.clumps.level(s.clump_levels, x, z)) else 0;
-        const top = std.math.lerp(1, s.wide_top_odds, between(s.tops, c.radius));
+        const top = ramp(s.tops, .{ 1, s.wide_top_odds }, c.radius);
         return top * (s.odds * wood * std.math.lerp(s.between_clumps, 1, clump) + s.lone_odds);
     }
 
@@ -146,9 +156,10 @@ comptime {
     std.debug.assert(TreeShape.trunk_lean * s.maxTrunk(1) <= s.margin);
 }
 
-/// How far `v` is from the first of `range` to the second, eased, in `0..1`.
-fn between(range: [2]f32, v: f32) f32 {
-    return ease(std.math.clamp((v - range[0]) / (range[1] - range[0]), 0, 1));
+/// From the first of `to` to the second, eased, as `v` goes from the first of
+/// `from` to the second.
+fn ramp(from: [2]f32, to: [2]f32, v: f32) f32 {
+    return std.math.lerp(to[0], to[1], ease(std.math.clamp((v - from[0]) / (from[1] - from[0]), 0, 1)));
 }
 
 /// `t` in `0..1`, flat at both ends: no edge shows where trees begin.
@@ -183,16 +194,15 @@ fn keeps(s: Settings, field: *const CellField, cell: Hex) bool {
 
 /// What a cell draws before anything else.
 const Draw = struct {
-    /// Below the odds, it wants a tree.
+    /// Whether it wants a tree (`Settings.wants`).
     want: f32,
     species: TreeShape.Species,
     /// Its rank among the cells that do.
     rank: u64,
 
-    fn of(s: Settings, cell: Hex, height: f32) Draw {
+    fn of(s: Settings, cell: Hex, c: CellField.Cell) Draw {
         var rng: Rng = .init(s.seed, cell, 0);
-        const pine = std.math.lerp(s.pine_odds[0], s.pine_odds[1], between(s.pine_heights, height));
-        return .{ .want = rng.unit(), .species = if (rng.unit() < pine) .pine else .broadleaf, .rank = rng.inner.next() };
+        return .{ .want = rng.unit(), .species = s.speciesAt(c, rng.unit()), .rank = rng.inner.next() };
     }
 };
 
@@ -200,11 +210,9 @@ const Draw = struct {
 fn roll(s: Settings, field: *const CellField, cell: Hex) ?Draw {
     const c = field.get(cell) orelse return null;
     if (cell.distance(.zero) <= s.spawn_rings) return null;
-    const draw: Draw = .of(s, cell, c.height);
-    // Often the draw alone decides, without the noise.
-    if (draw.want >= s.odds + s.lone_odds) return null;
+    const draw: Draw = .of(s, cell, c);
     const xz = cell.toWorld(world.hex_size);
-    return if (draw.want < s.oddsAt(c, xz[0], xz[1])) draw else null;
+    return if (s.wants(c, xz[0], xz[1], draw.want)) draw else null;
 }
 
 /// Grows seed number `attempt` of `cell`, one that `cellsOver` gave, and
@@ -219,7 +227,7 @@ pub fn plant(s: Settings, field: *const CellField, cell: Hex, attempt: u32, grow
     // What every attempt shares, then a stream for each.
     var rng: Rng = .init(s.seed, cell, 1);
     const shade = rng.range(s.shade);
-    const species = Draw.of(s, cell, c.height).species;
+    const species = Draw.of(s, cell, c).species;
     const height = std.math.lerp(s.height[0], s.height[1], std.math.pow(f32, rng.unit(), s.height_bias));
     rng = .init(s.seed, cell, @intCast(2 + attempt));
     const seed: u32 = @truncate(rng.inner.next());
@@ -391,71 +399,60 @@ test "a slope turns some trees away: the fit is what keeps them clear" {
     try testing.expect(turned_away > 0 and fitting > 0);
 }
 
-/// The cells that keep a tree over chunk 0,0, of `cellAt`'s ground.
-fn cellsOf(s: Settings, cellAt: anytype) ![]const Hex {
-    const f = test_data.field(.zero, cellAt);
+/// The cells of `cellsOver`, the caller's.
+fn cellsOf(s: Settings, field: *const CellField) ![]const Hex {
     var cells: std.ArrayListUnmanaged(Hex) = .empty;
     errdefer cells.deinit(testing.allocator);
-    try cellsOver(s, &f, testing.allocator, &cells);
+    try cellsOver(s, field, testing.allocator, &cells);
     return cells.toOwnedSlice(testing.allocator);
 }
 
 /// Woods everywhere, every cell in the thick of one.
-const all_wood: Settings = .{ .wood_levels = .{ -1, -0.5 }, .clump_levels = .{ -1, -0.5 } };
+const all_wood: Settings = .{ .wood_levels = test_data.everywhere, .clump_levels = test_data.everywhere };
 
 test "one species stands side by side, two keep their distance" {
-    const cells = try cellsOf(all_wood, plain);
+    const cells = try cellsOf(all_wood, &test_data.field(.zero, plain));
     defer testing.allocator.free(cells);
     var side_by_side: usize = 0;
     for (cells, 0..) |a, i| for (cells[i + 1 ..]) |b| {
-        const same = Draw.of(all_wood, a, 5).species == Draw.of(all_wood, b, 5).species;
+        const same = Draw.of(all_wood, a, plain(a)).species == Draw.of(all_wood, b, plain(b)).species;
         if (!same) try testing.expect(a.distance(b) > all_wood.spacing);
         side_by_side += @intFromBool(a.distance(b) == 1);
     };
     try testing.expect(side_by_side > 0);
 }
 
-test "pines take over with height, wide hex tops and open ground grow few trees" {
+test "pines take over with height" {
     var pines: [2]usize = @splat(0);
     var buf: [Hex.rangeCount(9)]Hex = undefined;
     for (Hex.zero.spiral(9, &buf)) |c| for (pine_heights, &pines) |y, *n| {
-        n.* += @intFromBool(Draw.of(.{}, c, y).species == .pine);
+        n.* += @intFromBool(Draw.of(.{}, c, .{ .height = y, .radius = 1 }).species == .pine);
     };
     try testing.expect(pines[1] > 2 * pines[0] and pines[0] > 0 and pines[1] < buf.len);
+}
 
-    // How many cells roll a tree, before any gives way to another.
-    const rolls = struct {
-        fn count(settings: Settings, radius: f32) usize {
-            var f = test_data.field(.zero, plain);
-            for (&f.cells) |*c| if (c.*) |*cell| {
-                cell.radius = radius;
-            };
-            var cells: [Hex.rangeCount(9)]Hex = undefined;
-            var n: usize = 0;
-            for (Hex.zero.spiral(9, &cells)) |c| n += @intFromBool(roll(settings, &f, c) != null);
-            return n;
-        }
-    }.count;
+test "wide hex tops and open ground take few of the odds" {
     var open = all_wood;
     open.wood_levels = .{ 1.5, 2 };
-    const thick = rolls(all_wood, hex_tops[0]);
-    const on_wide = rolls(all_wood, hex_tops[1]);
-    try testing.expect(on_wide > 0 and on_wide * 3 < thick);
-    try testing.expect(rolls(open, hex_tops[0]) * 10 < thick);
+    const full = wood_odds + lone_odds;
+    const small: CellField.Cell = .{ .height = 5, .radius = hex_tops[0] };
+    const wide: CellField.Cell = .{ .height = 5, .radius = hex_tops[1] };
+    try testing.expectApproxEqAbs(full, all_wood.oddsAt(small, 0, 0), 1e-6);
+    try testing.expectApproxEqAbs(full * wide_top_odds, all_wood.oddsAt(wide, 0, 0), 1e-6);
+    try testing.expectApproxEqAbs(lone_odds, open.oddsAt(small, 0, 0), 1e-6);
 }
 
 test "the fixture's trees: clear of the real ground, off the spawn cell" {
     const field: CellField = try .init(.zero, test_data.cells_round_bytes);
     const s: Settings = .{};
-    var cells: std.ArrayListUnmanaged(Hex) = .empty;
-    defer cells.deinit(testing.allocator);
-    try cellsOver(s, &field, testing.allocator, &cells);
+    const cells = try cellsOf(s, &field);
+    defer testing.allocator.free(cells);
     var terrain: Terrain = .init(testing.allocator, world.chunk_radius, world.hex_size);
     defer terrain.deinit();
     try terrain.insert(try Chunk.parse(test_data.chunk_bytes));
     var own: usize = 0;
     var n_planted: usize = 0;
-    for (cells.items, 0..) |cell, i| {
+    for (cells, 0..) |cell, i| {
         // Its own come first.
         if (cell.toLowerRes(world.chunk_radius).eql(.zero)) own += 1 else try testing.expect(i >= own);
         try testing.expect(cell.distance(.zero) > s.spawn_rings);
@@ -471,7 +468,7 @@ test "the fixture's trees: clear of the real ground, off the spawn cell" {
         }
     }
     try testing.expect(own >= 2 and own <= 12);
-    try testing.expect(n_planted * 2 > cells.items.len);
+    try testing.expect(n_planted * 2 > cells.len);
 }
 
 test "a grove: its trunks and what hangs low are in the way" {
