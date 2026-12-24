@@ -14,11 +14,8 @@
     canvas { position: fixed; inset: 0; display: block; width: 100vw; height: 100vh;
              border: 0; outline: none; image-rendering: auto;
              touch-action: none; /* a drag turns the view, never pans or zooms the page */ }
-    /* Overlays on the canvas; they never take mouse input from it. */
-    h1, #status { position: fixed; margin: 0; pointer-events: none; }
-    h1 { top: 12px; left: 16px; font-size: 16px; font-weight: 600; }
-    h1 span { color: #2e7e7e; font-weight: normal; }
-    #status { top: 50%; left: 50%; transform: translate(-50%, -50%); }
+    /* Over the canvas; it never takes mouse input from it. */
+    #status { position: fixed; pointer-events: none; top: 50%; left: 50%; transform: translate(-50%, -50%); }
     #status:empty { display: none; }
     /* A row of buttons over the canvas, bottom right; big enough for a thumb. */
     #buttons { position: fixed; right: 16px; bottom: 44px; display: flex; gap: 12px;
@@ -45,7 +42,6 @@
 </head>
 <body>
   <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
-  <h1>zig-fatmile <span>raylib + flecs</span></h1>
   <div id="status">loading…</div>
   <div id="buttons">
     <button id="dig" type="button" title="dig (F)" aria-hidden="true" tabindex="-1">dig</button>

@@ -15,9 +15,9 @@ const line_gap = 1;
 const buf_len = 64;
 
 /// Draws FPS, `stats` (mean/max CPU ms per frame), the loaded chunk count
-/// and how many terrain meshes were drawn after culling in the top-right corner
-/// while `info` is on; under them, always, "auto-walk" while on, and the
-/// debug camera lift while above the eye. Not rl.drawFPS: its lime/orange/red
+/// and how many meshes were drawn after culling, in the top-right corner while
+/// `info` is on; under them, always, "auto-walk" while on, and the debug
+/// camera lift while above the eye. Not rl.drawFPS: its lime/orange/red
 /// colours ignore the theme.
 pub fn drawStats(fonts: Fonts, info: bool, stats: core.FrameStats, chunks: usize, draws: usize, auto_walk: bool, lift: f32) void {
     var buf: [buf_len]u8 = undefined;
