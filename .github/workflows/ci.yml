@@ -34,6 +34,9 @@ jobs:
       - name: gen-ffi tests
         run: cargo test --locked --manifest-path gen-ffi/Cargo.toml
 
+      # All packages at once, cached and with retries.
+      - uses: ./.github/actions/zig-packages
+
       - name: Unit tests (headless)
         run: zig build test --summary all
 
@@ -73,6 +76,9 @@ jobs:
         with:
           path: ${{ steps.emsdk.outputs.path }}
           key: ${{ steps.emsdk.outputs.key }}
+
+      # All packages at once, cached and with retries.
+      - uses: ./.github/actions/zig-packages
 
       # wasm-ld only warns on a C/Zig extern signature mismatch, then makes the
       # call trap at runtime (zflecs' ecs_set_id did this), so fail on it here.

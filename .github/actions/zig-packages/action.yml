@@ -1,0 +1,46 @@
+name: Zig packages
+description: >
+  Fetches the Zig packages of the native and web builds, retrying, and
+  caches them, so a build doesn't depend on github.com and codeberg.org
+  answering each time.
+  Run it after setup-zig, which sets ZIG_GLOBAL_CACHE_DIR, and after
+  anything that restores into zig-pkg.
+
+runs:
+  using: composite
+  steps:
+    - id: zig
+      shell: bash
+      run: echo "version=$(zig version)" >> "$GITHUB_OUTPUT"
+
+    # Not left to setup-zig's own cache: that restores the newest run's, and
+    # a run whose fetch failed saves one with packages missing.
+    - id: cache
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ env.ZIG_GLOBAL_CACHE_DIR }}/p
+        key: zig-packages-${{ steps.zig.outputs.version }}-${{ hashFiles('build.zig.zon') }}
+
+    # Both targets, so the jobs can share one cache; not --fetch=all, which
+    # adds macOS ones from another host. A retry only fetches what is still
+    # missing. codeberg.org answers 429 when it has had too many requests,
+    # hence the growing waits.
+    - name: Fetch packages
+      shell: bash
+      run: |
+        for wait in 20 40 80 160 240 0; do
+          if zig build --fetch && zig build --fetch -Dtarget=wasm32-emscripten; then exit 0; fi
+          if [ "$wait" -gt 0 ]; then
+            echo "fetch failed; trying again in $wait s"
+            sleep "$wait"
+          fi
+        done
+        echo "::error::couldn't fetch the Zig packages"
+        exit 1
+
+    # At once, so a build that fails later doesn't lose them.
+    - if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ env.ZIG_GLOBAL_CACHE_DIR }}/p
+        key: ${{ steps.cache.outputs.cache-primary-key }}

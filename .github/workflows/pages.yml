@@ -53,6 +53,9 @@ jobs:
           path: ${{ steps.emsdk.outputs.path }}
           key: ${{ steps.emsdk.outputs.key }}
 
+      # All packages at once, cached and with retries.
+      - uses: ./.github/actions/zig-packages
+
       # Don't publish a main commit whose unit tests fail (headless, no X11 needed).
       - name: Unit tests
         run: zig build test --summary all
