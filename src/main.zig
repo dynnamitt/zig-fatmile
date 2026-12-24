@@ -11,6 +11,9 @@ const game = @import("game");
 const config = @import("config");
 const desktop = @import("platform/desktop.zig");
 const hud = @import("render/hud.zig");
+const pixels = @import("render/pixels.zig");
+const menu_view = @import("render/menu.zig");
+const Fonts = @import("render/Fonts.zig");
 const scene = @import("render/scene.zig");
 const Sky = @import("render/Sky.zig");
 const Shovel = @import("render/Shovel.zig");
@@ -32,13 +35,12 @@ const web_simulate_infinite_loop = 1;
 const mouse_sensitivity = 0.0025; // rad per pixel
 const turn_rate = 2.2; // rad/s, arrows and right stick at full tilt
 const stick_deadzone = 0.15;
-/// Switches the mouse between look (cursor locked, the default) and a free
-/// pointer that the shovel follows, looking by dragging.
-const key_free_mouse: rl.KeyboardKey = .m;
-/// Switches the look of the outline round the prop in focus, to compare them.
-const key_outline: rl.KeyboardKey = .o;
 /// Gamepad button that digs, as F and right-click do.
 const pad_dig: rl.GamepadButton = .right_trigger_2;
+/// Gamepad button that opens and closes the menu, as Escape does (Start).
+const pad_menu: rl.GamepadButton = .middle_right;
+/// Gamepad button that picks the menu's selected item (A).
+const pad_pick: rl.GamepadButton = .right_face_down;
 // Debug camera lift (E up, Q down, never below the eye): climb speed in m/s
 // is lift_base_rate + lift_gain × the current lift, so it speeds up with height.
 const lift_base_rate = 20;
@@ -55,6 +57,7 @@ var stream: TerrainStream = undefined;
 var sky: Sky = undefined;
 var shovel: Shovel = undefined;
 var outline: Outline = undefined;
+var fonts: Fonts = undefined;
 var around: game.player.Surroundings = undefined;
 var clock: core.FixedClock = .{};
 /// Walk forward without holding anything: R toggles it (web: the page's
@@ -65,6 +68,14 @@ var drag: core.Drag = .{};
 /// Whether the shovel follows the mouse or sits at the centre; whether the
 /// mouse looks or points.
 var aim: core.Aim = .{};
+/// The pause menu: while it is open the world stands still.
+var menu: core.Menu = .{};
+/// The FPS, CPU and draw count readout is shown.
+var show_info = false;
+/// The controls hint is shown.
+var show_hint = false;
+/// The menu's "End game" was picked: the loop drivers in `main` stop.
+var ended = false;
 var stats: core.FrameStats = .{};
 /// Debug: metres the camera floats above the player's eye. No upper limit.
 var lift: f32 = 0;
@@ -78,15 +89,18 @@ pub fn main() !void {
     rl.setConfigFlags(.{ .window_resizable = true });
     rl.initWindow(width, height, "zig-fatmile");
     defer rl.closeWindow();
+    rl.setExitKey(.null); // Escape opens the menu, which ends the game
     if (builtin.os.tag != .emscripten) desktop.fitWindow(); // on the web the canvas fills the page
     // Mouse look by default: the cursor is locked and the shovel sits at the
     // centre (`core.Aim`). With a free mouse the shovel is the pointer.
-    rl.disableCursor();
+    updateCursor();
 
     sky = try .load();
     defer sky.unload();
     shovel = try .load();
     defer shovel.unload();
+    fonts = try .load();
+    defer fonts.unload();
     outline = try .load(std.heap.c_allocator);
     defer outline.unload();
     world = ecs.init();
@@ -98,41 +112,47 @@ pub fn main() !void {
     game.register(world, &around);
     if (config.threads > 0) ecs.set_threads(world, config.threads); // -Dthreads, native only
 
-    // Everything round the spawn point loads before the first frame, so the
-    // player starts on the ground.
-    stream.update(0, 0, .all);
-    const spawn_y = stream.terrain.heightAt(0, 0) orelse return error.NoGroundAtSpawn;
-    player = game.player.spawn(world, .{ .x = 0, .y = spawn_y, .z = 0 }, 0);
+    player = game.player.spawn(world, loadSpawn() orelse return error.NoGroundAtSpawn, 0);
 
     if (builtin.os.tag == .emscripten) {
         // raylib's web pacing (WindowShouldClose's emscripten_sleep, SetTargetFPS's
         // WaitTime) isn't vsync-aligned and needs Asyncify. Never returns, so
         // the defers above don't run.
-        std.os.emscripten.emscripten_set_main_loop(frame, web_loop_fps, web_simulate_infinite_loop);
+        std.os.emscripten.emscripten_set_main_loop(webFrame, web_loop_fps, web_simulate_infinite_loop);
     } else {
         rl.setTargetFPS(60);
-        while (!rl.windowShouldClose()) frame();
+        while (!ended and !rl.windowShouldClose()) frame();
     }
 }
 
-fn frame() callconv(.c) void {
+/// Loads everything round the spawn point at once, so the player starts on
+/// the ground.
+/// @returns {?core.Vec3} the spawn point on the ground as it is now; null if
+///   its chunk didn't load.
+fn loadSpawn() ?core.Vec3 {
+    stream.update(0, 0, .all);
+    return .{ .x = 0, .y = stream.terrain.heightAt(0, 0) orelse return null, .z = 0 };
+}
+
+/// The web's loop driver. There is no window to close, so ending the game
+/// stops the loop, and the page says so (`fatmile_ended`).
+fn webFrame() callconv(.c) void {
+    if (ended) return std.os.emscripten.emscripten_cancel_main_loop();
+    frame();
+}
+
+fn frame() void {
     const work_start = rl.getTime();
-    // The shovel follows the last input (`core.Aim`): after the mouse (free)
-    // it digs the cell under the mouse, else the cell the view looks at, from
-    // the screen centre.
-    const shovel_at = vec2(readInput(ecs.get_mut(world, player, game.player.Intent).?));
-    // Fixed steps, never raylib's raw dt: one long frame would otherwise
-    // apply a huge step, and dt=0 (first frame) makes flecs measure its own clock.
-    for (0..clock.advance(rl.getFrameTime())) |_| _ = ecs.progress(world, core.FixedClock.step_dt);
-    lift = @max(0, lift + axis(.e, .q) * (lift_base_rate + lift_gain * lift) * rl.getFrameTime());
+    if (rl.isKeyPressed(.escape) or rl.isGamepadButtonPressed(0, pad_menu)) toggleMenu();
+    for (core.Menu.items) |item| if (item.key()) |key| {
+        if (rl.isKeyPressed(@fromBackingInt(key))) pick(item);
+    };
+    // With the menu open the world stands still: no input, no steps, no aim.
+    const shovel_at: ?rl.Vector2 = if (menu.open) null else step();
+    if (shovel_at == null) menuInput();
     var view = game.player.view(world, player, clock.alpha());
     view.eye.y += lift;
-    // The aim is within reach of the camera (the debug lift can put everything
-    // out of reach). A stone or shroom the ray meets first takes the focus,
-    // and the ray then aims at no cell: only bare ground can be dug.
-    const ray = scene.viewThrough(view, shovel_at);
-    const target = stream.targetAlong(ray.eye, ray.dir, game.player.reach);
-    game.focus.set(world, if (target == .prop) target.prop else null);
+    const target: TerrainStream.Target = if (shovel_at) |p| aimAt(view, p) else .nothing;
     const cell = if (target == .cell) target.cell else null;
     verdict = if (cell) |c| stream.canDig(c) else .no_cell;
     // Between steps, never during one: systems read the terrain. The dig
@@ -170,9 +190,130 @@ fn frame() callconv(.c) void {
     // the mean, not one frame.
     rl.gl.rlDrawRenderBatchActive();
     stats.add(rl.getFrameTime(), @floatCast(rl.getTime() - work_start));
-    hud.drawStats(stats, stream.loaded.len, draws, auto_walk, lift);
-    hud.drawHint(aim.free);
-    shovel.draw(shovel_at, target == .prop, verdict);
+    hud.drawStats(fonts, show_info, stats, stream.loaded.len, draws, auto_walk, lift);
+    if (show_hint) hud.drawHint(fonts, aim.free);
+    if (shovel_at) |p| shovel.draw(p, target == .prop, verdict) else menu_view.draw(menu, .{
+        .free_mouse = aim.free,
+        .auto_walk = auto_walk,
+        .outline = @tagName(outline.look),
+        .fullscreen = rl.isWindowState(.{ .borderless_windowed_mode = true }),
+        .info = show_info,
+        .hint = show_hint,
+    }, fonts);
+}
+
+/// Takes the player's input and runs the world's steps for this frame.
+/// @returns {rl.Vector2} where the shovel's blade tip goes. It follows the
+///   last input (`core.Aim`): after the mouse (free) it digs the cell under
+///   the mouse, else the cell the view looks at, from the screen centre.
+fn step() rl.Vector2 {
+    const shovel_at = vec2(readInput(ecs.get_mut(world, player, game.player.Intent).?));
+    // Fixed steps, never raylib's raw dt: one long frame would otherwise
+    // apply a huge step, and dt=0 (first frame) makes flecs measure its own clock.
+    for (0..clock.advance(rl.getFrameTime())) |_| _ = ecs.progress(world, core.FixedClock.step_dt);
+    lift = @max(0, lift + axis(.e, .q) * (lift_base_rate + lift_gain * lift) * rl.getFrameTime());
+    return shovel_at;
+}
+
+/// What the view ray through `at` on screen meets, within reach of the camera
+/// (the debug lift can put everything out of reach). A stone or shroom it
+/// meets first takes the focus, and the ray then aims at no cell: only bare
+/// ground can be dug.
+fn aimAt(view: game.player.View, at: rl.Vector2) TerrainStream.Target {
+    const ray = scene.viewThrough(view, at);
+    const target = stream.targetAlong(ray.eye, ray.dir, game.player.reach);
+    game.focus.set(world, if (target == .prop) target.prop else null);
+    return target;
+}
+
+/// Opens or closes the menu.
+fn toggleMenu() void {
+    menu.toggle();
+    updateCursor();
+}
+
+/// Does what a menu item does, picked in the menu or by its key.
+fn pick(item: core.Menu.Item) void {
+    switch (item) {
+        .@"resume" => toggleMenu(),
+        .free_mouse => {
+            aim.free = !aim.free;
+            updateCursor();
+        },
+        .auto_walk => auto_walk = !auto_walk,
+        .outline => outline.look = outline.look.next(),
+        .fullscreen => {
+            // On the web the page makes itself fullscreen, buttons and all,
+            // where raylib would only take the canvas (web/shell.html).
+            rl.toggleBorderlessWindowed();
+        },
+        .info => show_info = !show_info,
+        .hint => show_hint = !show_hint,
+        .back_to_spawn => {
+            if (menu.open) toggleMenu();
+            auto_walk = false;
+            lift = 0;
+            // What was dug stays dug. Without ground there, stay here:
+            // the next `update` loads it again.
+            if (loadSpawn()) |at| game.player.place(world, player, at, 0) else std.log.err("no ground at the spawn point", .{});
+        },
+        .end_game => ended = true,
+    }
+}
+
+/// The open menu's own input: arrows, W/S or the D-pad select and Enter,
+/// Space or A pick; the mouse selects by moving over an item and picks by a
+/// click, which a tap also is on the web.
+fn menuInput() void {
+    if (rl.isKeyPressed(.up) or rl.isKeyPressed(.w) or rl.isGamepadButtonPressed(0, .left_face_up)) menu.move(-1);
+    if (rl.isKeyPressed(.down) or rl.isKeyPressed(.s) or rl.isGamepadButtonPressed(0, .left_face_down)) menu.move(1);
+    if (rl.isKeyPressed(.enter) or rl.isKeyPressed(.kp_enter) or rl.isKeyPressed(.space) or
+        rl.isGamepadButtonPressed(0, pad_pick)) return pick(menu.selected);
+    _ = updateAim(); // for `mouse_own`: the cursor's jump as the menu opens isn't a move
+    const click = rl.isMouseButtonPressed(.left);
+    const delta = rl.getMouseDelta();
+    const moved = aim.mouse_own and (delta.x != 0 or delta.y != 0);
+    if (!click and !moved) return; // a resting mouse leaves the keys' selection
+    const layout: core.Menu.Layout = .init(pixels.screen());
+    menu.selected = layout.itemAt(xy(rl.getMousePosition())) orelse return;
+    if (click) pick(menu.selected);
+}
+
+/// Sets the cursor for the mouse's job: seen over the menu, hidden with a
+/// free mouse (the shovel is the pointer), else locked. Call it when that
+/// changes. The aim starts over, as the cursor's lock and release move it.
+fn updateCursor() void {
+    aim.recentre();
+    drag = .{};
+    if (menu.open or aim.free) {
+        rl.enableCursor();
+        if (menu.open) rl.showCursor() else rl.hideCursor();
+    } else {
+        rl.showCursor(); // seen while unlocked (web), to click with
+        rl.disableCursor();
+    }
+}
+
+/// Whether the menu is open, for the web page to hide its buttons.
+export fn fatmile_menu_open() bool {
+    return menu.open;
+}
+
+/// Whether the mouse looks, with the cursor locked. The web page reads it
+/// when the browser drops that lock, which is all that Escape then does: it
+/// presses Escape for the game, so the menu opens.
+export fn fatmile_mouse_locked() bool {
+    return !menu.open and !aim.free;
+}
+
+/// Whether auto-walk is on, for the web page's button.
+export fn fatmile_auto_walk() bool {
+    return auto_walk;
+}
+
+/// Whether the game was ended from the menu, for the web page to say so.
+export fn fatmile_ended() bool {
+    return ended;
 }
 
 /// Whether `digPressed` would dig now. The web page (web/shell.html)
@@ -198,9 +339,6 @@ fn digPressed() bool {
 /// as mouse look either (`Aim.mouse_own`).
 /// @returns {[2]f32} where the shovel's blade tip goes, px.
 fn readInput(intent: *game.player.Intent) [2]f32 {
-    if (rl.isKeyPressed(.r)) auto_walk = !auto_walk;
-    if (rl.isKeyPressed(key_outline)) outline.look = outline.look.next();
-
     // Finger 0 by its id (a lifted first finger hands index 0 to the next);
     // natively there are no touches. Else a free mouse, while its left
     // button is held.
@@ -210,32 +348,16 @@ fn readInput(intent: *game.player.Intent) [2]f32 {
         .{ .by = .mouse, .at = xy(rl.getMousePosition()) }
     else
         null);
-    const shovel_at = aim.update(.{
-        .screen = .{ @floatFromInt(rl.getScreenWidth()), @floatFromInt(rl.getScreenHeight()) },
-        .mouse = xy(rl.getMousePosition()),
-        .touched = rl.getTouchPointCount() > 0,
-        .touch_id = rl.getTouchPointId(0),
-        .dragging = drag.held != null,
-        .sticks = sticks(),
-        .pad_button = padPressed(),
-    });
+    const shovel_at = updateAim();
     const m: [2]f32 = if (!aim.free and aim.mouse_own) xy(rl.getMouseDelta()) else .{ 0, 0 };
     intent.look_delta[0] -= (d[0] + m[0]) * mouse_sensitivity;
     intent.look_delta[1] -= (d[1] + m[1]) * mouse_sensitivity;
 
-    // After the delta is read: locking and releasing move the cursor.
-    if (rl.isKeyPressed(key_free_mouse)) {
-        aim.toggleFree();
-        if (aim.free) {
-            rl.enableCursor();
-            rl.hideCursor(); // the shovel is the pointer
-        } else {
-            rl.showCursor(); // seen while unlocked (web), to click with
-            rl.disableCursor();
-        }
-    } else if (!aim.free and aim.mouse_own and rl.isMouseButtonPressed(.left)) {
-        // The browser drops the lock on Escape (the mouse then turns the
-        // view unlocked); a click takes it back. Natively it is still held.
+    // After the delta is read: locking moves the cursor.
+    if (!aim.free and aim.mouse_own and rl.isMouseButtonPressed(.left)) {
+        // The browser locks the cursor only after a click or key, and not at
+        // once after Escape (the mouse then turns the view unlocked); a
+        // click takes it. Natively it is still held.
         rl.disableCursor();
         aim.last_mouse = null; // the cursor jumps to the centre
     }
@@ -252,6 +374,21 @@ fn readInput(intent: *game.player.Intent) [2]f32 {
     intent.walk = walk;
     intent.look_rate = .{ turn[0] * turn_rate, turn[1] * turn_rate };
     return shovel_at;
+}
+
+/// Gives `aim` this frame's input.
+/// @returns {[2]f32} where the shovel's blade tip goes, px.
+fn updateAim() [2]f32 {
+    return aim.update(.{
+        .screen = pixels.screen(),
+        .mouse = xy(rl.getMousePosition()),
+        .touched = rl.getTouchPointCount() > 0,
+        .touch_id = rl.getTouchPointId(0),
+        .dragging = drag.held != null,
+        .sticks = sticks(),
+        .pad_button = padPressed(),
+        .dt = rl.getFrameTime(),
+    });
 }
 
 /// Gamepad 0's sticks (left x, y, right x, y), zero inside the deadzone or

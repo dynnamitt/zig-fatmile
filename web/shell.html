@@ -11,21 +11,20 @@
     /* The canvas takes the whole viewport. raylib (FLAG_WINDOW_RESIZABLE)
        sizes its drawing buffer to window.innerWidth × innerHeight, so CSS
        pixels map 1:1 to it and mouse coordinates stay right. */
-    canvas { position: fixed; inset: 0; display: block; width: 100vw; height: 100vh;
+    canvas { position: fixed; inset: 0; display: block; width: 100vw !important; /* raylib unsets it in fullscreen */
+             height: 100vh;
              border: 0; outline: none; image-rendering: auto;
              touch-action: none; /* a drag turns the view, never pans or zooms the page */ }
-    /* Overlays on the canvas; they never take mouse input from it. */
-    h1, #status { position: fixed; margin: 0; pointer-events: none; }
-    h1 { top: 12px; left: 16px; font-size: 16px; font-weight: 600; }
-    h1 span { color: #2e7e7e; font-weight: normal; }
-    #status { top: 50%; left: 50%; transform: translate(-50%, -50%); }
+    /* Over the canvas; it never takes mouse input from it. */
+    #status { position: fixed; pointer-events: none; top: 50%; left: 50%; transform: translate(-50%, -50%); }
     #status:empty { display: none; }
     /* A row of buttons over the canvas, bottom right; big enough for a thumb. */
-    #buttons { position: fixed; right: 16px; bottom: 44px; display: flex; gap: 12px;
+    #buttons { position: fixed; right: 16px; bottom: 12px; display: flex; gap: 12px;
                pointer-events: none; }
-    #buttons button { padding: 12px 18px; font: 600 16px system-ui, sans-serif;
-                      color: #0e1414; background: #c8a878; border: 0; border-radius: 8px;
-                      opacity: 0.85; touch-action: manipulation; pointer-events: auto; }
+    [hidden] { display: none !important; }
+    button { padding: 12px 18px; font: 600 16px system-ui, sans-serif;
+             color: #0e1414; background: #c8a878; border: 0; border-radius: 8px; }
+    #buttons button { opacity: 0.85; touch-action: manipulation; pointer-events: auto; }
     #autowalk[aria-pressed="true"] { background: #2e7e7e; color: #c8a878; }
     /* Beside auto-walk; it pops in while a diggable cell is under the
        shovel (the game's fatmile_can_dig) and is gone
@@ -33,41 +32,91 @@
     #buttons #dig { transform: scale(0); opacity: 0; pointer-events: none;
                     transition: transform 120ms ease-out, opacity 120ms ease-out; }
     #buttons #dig.ready { transform: scale(1); opacity: 0.85; pointer-events: auto; }
+    /* A hamburger: three bars. */
+    #menu { display: flex; flex-direction: column; justify-content: center; gap: 4px; }
+    #menu i { width: 20px; height: 3px; background: currentColor; border-radius: 1px; }
+    #ended { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 16px;
+             align-items: center; justify-content: center; background: #0e1414; }
   </style>
 </head>
 <body>
   <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
-  <h1>zig-fatmile <span>raylib + flecs</span></h1>
   <div id="status">loading…</div>
   <div id="buttons">
     <button id="dig" type="button" title="dig (F)" aria-hidden="true" tabindex="-1">dig</button>
     <button id="autowalk" type="button" aria-pressed="false" title="auto-walk (R)">auto-walk</button>
+    <button id="menu" type="button" title="menu (Esc)" aria-label="menu"><i></i><i></i><i></i></button>
+  </div>
+  <div id="ended" hidden>
+    <div>game ended</div>
+    <button type="button" onclick="location.reload()">play again</button>
   </div>
   <script>
     var started = false;
     var Module = {
       canvas: document.getElementById("canvas"),
-      onRuntimeInitialized: function () { started = true; requestAnimationFrame(showDig); },
+      onRuntimeInitialized: function () {
+        started = true;
+        Module.requestFullscreen = pageFullscreen; // what raylib calls
+        requestAnimationFrame(follow);
+      },
       setStatus: function (text) { document.getElementById("status").textContent = text; },
       print: function (text) { console.log(text); },
       printErr: function (text) { console.error(text); },
     };
-    // The buttons press the game's own keys (R toggles auto-walk, F digs),
-    // so the game needs no web-only input path. GLFW reads keyCode, which a
-    // synthetic KeyboardEvent can't set, hence defineProperty. The key is
-    // held for 60 ms: a press and release inside one frame would go unseen.
-    function sendKey(type, letter) {
-      var e = new KeyboardEvent(type, { key: letter.toLowerCase(), code: "Key" + letter, bubbles: true });
-      Object.defineProperty(e, "keyCode", { get: function () { return letter.charCodeAt(0); } });
+    // Makes the whole page fullscreen, so the buttons stay; emscripten's own
+    // would take only the canvas. A browser allows it only just after a
+    // click, key or lifted finger, and the menu picks as the finger lands,
+    // so then it waits for the lift.
+    function pageFullscreen() {
+      function request() {
+        var root = document.documentElement;
+        if (!root.requestFullscreen) return refused(); // iPhones have none
+        root.requestFullscreen().catch(refused);
+      }
+      // raylib already counts itself fullscreen. It takes the first change
+      // event as its own and at the second looks at how things are.
+      function refused() {
+        for (var i = 0; i < 2; i++) window.dispatchEvent(new Event("fullscreenchange"));
+      }
+      if (navigator.userActivation && !navigator.userActivation.isActive)
+        window.addEventListener("touchend", request, { once: true, capture: true });
+      else request();
+    }
+    // The buttons press the game's own keys (R toggles auto-walk, F digs,
+    // Escape opens and closes the menu), so the game needs no web-only input
+    // path. GLFW reads keyCode, which a synthetic KeyboardEvent can't set,
+    // hence defineProperty. The key is held for 60 ms: a press and release
+    // inside one frame would go unseen.
+    var keys = { R: { key: "r", code: "KeyR", keyCode: 82 }, F: { key: "f", code: "KeyF", keyCode: 70 },
+                 Escape: { key: "Escape", code: "Escape", keyCode: 27 } };
+    function sendKey(type, name) {
+      var k = keys[name];
+      var e = new KeyboardEvent(type, { key: k.key, code: k.code, bubbles: true });
+      Object.defineProperty(e, "keyCode", { get: function () { return k.keyCode; } });
       window.dispatchEvent(e);
     }
-    function pressKey(letter) {
-      sendKey("keydown", letter);
-      setTimeout(function () { sendKey("keyup", letter); }, 60);
+    function pressKey(name) {
+      sendKey("keydown", name);
+      setTimeout(function () { sendKey("keyup", name); }, 60);
     }
-    document.getElementById("autowalk").addEventListener("click", function () {
-      pressKey("R");
-      this.setAttribute("aria-pressed", this.getAttribute("aria-pressed") !== "true");
+    // A clicked button gives up the focus, or Enter and Space in the game's
+    // menu would click it again.
+    function onClick(button, name) {
+      button.addEventListener("click", function () { button.blur(); pressKey(name); });
+    }
+    var autowalk = document.getElementById("autowalk");
+    onClick(autowalk, "R");
+    onClick(document.getElementById("menu"), "Escape");
+    // While the mouse is locked, Escape only makes the browser unlock it;
+    // the game never sees the key. So a lock lost while the game still
+    // wants it (also by leaving the window) opens the menu. Only a lock that
+    // was held: a refused request can report a change too.
+    var locked = false;
+    document.addEventListener("pointerlockchange", function () {
+      var lost = locked && !document.pointerLockElement;
+      locked = !!document.pointerLockElement;
+      if (lost && Module._fatmile_mouse_locked()) pressKey("Escape");
     });
     // The mouse over the buttons isn't the game's: GLFW follows mousemove
     // on the window (in its capture phase, registered after this script),
@@ -81,17 +130,25 @@
     // at the screen centre (drag the view to aim it), as it does with mouse
     // look; with a free mouse (M) it follows the mouse (core.Aim).
     var dig = document.getElementById("dig");
-    dig.addEventListener("click", function () { pressKey("F"); });
-    // The game says each frame whether a cell is diggable; the button
-    // follows it.
-    function showDig() {
+    onClick(dig, "F");
+    // The game says each frame whether a cell is diggable, whether auto-walk
+    // is on (R and the menu switch it too), whether the menu is open (it
+    // hides the buttons) and whether the game has ended; the page follows it.
+    function follow() {
+      if (Module._fatmile_ended()) {
+        document.getElementById("ended").hidden = false;
+        return;
+      }
+      var open = Module._fatmile_menu_open() !== 0, walking = Module._fatmile_auto_walk() !== 0;
+      if (open !== buttons.hidden) buttons.hidden = open;
+      if (walking !== (autowalk.getAttribute("aria-pressed") === "true")) autowalk.setAttribute("aria-pressed", walking);
       var ready = Module._fatmile_can_dig() !== 0;
       if (ready !== dig.classList.contains("ready")) {
         dig.classList.toggle("ready", ready);
         dig.setAttribute("aria-hidden", !ready);
         dig.tabIndex = ready ? 0 : -1;
       }
-      requestAnimationFrame(showDig);
+      requestAnimationFrame(follow);
     }
     // Only startup failures replace the canvas status; later errors just log.
     window.onerror = function () { if (!started) Module.setStatus("failed to start — see the console"); };

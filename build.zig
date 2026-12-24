@@ -144,8 +144,8 @@ fn addWebBuild(
     // (requestAnimationFrame), so nothing needs to unwind the stack per frame.
     var settings = emsdk.emccDefaultSettings(b.allocator, .{ .optimize = optimize });
     try settings.put("STACK_SIZE", web_stack_size);
-    // What web/shell.html calls besides main: main.zig's `fatmile_can_dig`.
-    try settings.put("EXPORTED_FUNCTIONS", "_main,_fatmile_can_dig");
+    // What web/shell.html calls besides main: main.zig's exported getters.
+    try settings.put("EXPORTED_FUNCTIONS", "_main,_fatmile_can_dig,_fatmile_menu_open,_fatmile_mouse_locked,_fatmile_auto_walk,_fatmile_ended");
     const emcc_step = try emsdk.emccStep(b, &.{}, &.{ raylib_lib, app }, .{
         .optimize = optimize,
         .flags = emsdk.emccDefaultFlags(b.allocator, .{ .optimize = optimize, .asyncify = false }),
