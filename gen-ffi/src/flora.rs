@@ -83,7 +83,7 @@ const KINDS: [Kind; 2] = [
         form: r#"{"class":"conifer",
             "form":{"trunkLen":10},
             "noise":{"death":0.08,"wobble":0.05},
-            "foliage":{"density":1,"years":2,"fascicle":1,"len":7,"spread":55,"buds":false}}"#,
+            "foliage":{"density":1,"years":3,"fascicle":1,"len":7,"spread":55,"buds":false}}"#,
         habits: &[
             // A young pine: whorls of level branches, shorter towards the top.
             Habit {

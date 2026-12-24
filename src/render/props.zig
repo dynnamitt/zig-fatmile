@@ -112,6 +112,7 @@ pub const Material = struct {
     view_pos: c_int,
     show_range: c_int,
     has_cards: c_int,
+    needles: c_int,
     arrows: arrows.Locs,
 
     /// Call after the window opens.
@@ -124,17 +125,25 @@ pub const Material = struct {
         const gone = core.PropMesh.far_distance;
         const dissolve: [2]f32 = .{ gone - core.PropMesh.dissolve_distance, gone };
         rl.setShaderValue(shader, rl.getShaderLocation(shader, "dissolve"), &dissolve, .vec2);
-        const needles: [3]f32 = .{ core.tree_mesh.near_distance, core.tree_mesh.least_width, core.tree_mesh.far_needles };
-        rl.setShaderValue(shader, rl.getShaderLocation(shader, "needles"), &needles, .vec3);
         var material = try rl.loadMaterialDefault();
         material.shader = shader;
-        return .{
+        const m: Material = .{
             .material = material,
             .view_pos = rl.getShaderLocation(shader, "viewPos"),
             .show_range = rl.getShaderLocation(shader, "showRange"),
             .has_cards = rl.getShaderLocation(shader, "hasCards"),
+            .needles = rl.getShaderLocation(shader, "needles"),
             .arrows = .load(shader, arrows.rock_alpha),
         };
+        m.setNeedles(.near);
+        return m;
+    }
+
+    /// Sets the needles' widths up close for trees whose near meshes are at
+    /// level `lod` (`core.tree_mesh.needleWidth`).
+    pub fn setNeedles(m: Material, lod: core.tree_mesh.Lod) void {
+        const v: [3]f32 = .{ core.tree_mesh.near_distance, core.tree_mesh.leastWidth(lod), core.tree_mesh.far_needles };
+        rl.setShaderValue(m.material.shader, m.needles, &v, .vec3);
     }
 
     pub fn unload(m: Material) void {

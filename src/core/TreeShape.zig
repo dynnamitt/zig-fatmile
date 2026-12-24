@@ -35,10 +35,11 @@ pub const Card = extern struct {
     /// How wide it is at its widest; for a needle, its tuft at the tips.
     width: f32,
     part: enum(u8) { needle = 2, leaf = 3, bud = 4, _ },
-    /// A needle's age.
+    /// A needle's age: 0 for this year's.
     year: u8,
     /// A random number of its own.
     shade: u8,
+    /// 1 for an old needle about to drop.
     fading: u8,
 
     /// How far along its line it is widest, `0..1`: a leaf or bud as flora
@@ -75,17 +76,13 @@ pub const Card = extern struct {
         /// A random number of its own, `0..1`.
         own: f32,
 
-        /// Needle `rank`; the first few are spread as evenly as all of them.
-        pub fn needle(t: Tuft, rank: usize) struct { tip: Vec3, tone: f32 } {
+        /// The tip of needle `rank`; the first few are spread as evenly as all of them.
+        pub fn needle(t: Tuft, rank: usize) Vec3 {
             const n: f32 = @floatFromInt(rank + 1);
-            const turn = @mod(t.own + n * golden, 1);
-            const angle = std.math.tau * turn;
+            const angle = std.math.tau * @mod(t.own + n * golden, 1);
             const out = t.sides[0].scale(@cos(angle)).add(t.sides[1].scale(@sin(angle)));
-            return .{
-                .tip = t.base.add(t.line.scale(1 - 0.2 * @mod(n * std.math.sqrt2, 1)))
-                    .add(out.scale(0.5 + 0.5 * @mod(n * golden, 1))),
-                .tone = turn,
-            };
+            return t.base.add(t.line.scale(1 - 0.2 * @mod(n * std.math.sqrt2, 1)))
+                .add(out.scale(0.5 + 0.5 * @mod(n * golden, 1)));
         }
     };
 
@@ -434,7 +431,7 @@ test "the fixture's trees: both species, trunk first, a hexagon for a foot" {
         for (s.near.tris[s.n_trunk..]) |t| for (s.near.corners(t)) |c| try testing.expect(c.y >= s.lowest.y);
         for (s.cards) |c| for (facing(c, .{ .x = 3, .y = 1, .z = -2 })) |p| try testing.expect(p.y >= s.lowest.y - 1e-4);
         if (s.species == .pine) for (s.cards) |c| for (0..20) |rank| {
-            const tip = c.tuft().needle(rank).tip;
+            const tip = c.tuft().needle(rank);
             try testing.expect(tip.y >= s.lowest.y - 1e-4);
             // Within the tuft's cone.
             const along = c.tip.sub(c.base).normalize();

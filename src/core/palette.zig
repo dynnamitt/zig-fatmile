@@ -60,7 +60,10 @@ pub const shroom_pores = [4]u32{ 0xF0E8CCFF, 0xEDE3C0FF, 0xD8C060FF, 0x9A9A48FF 
 /// Trees (`tree_mesh`), by `TreeShape.Species`: the pine, the broadleaf.
 /// Bark a shade off the stones' plum; needles deep green, leaves rust.
 pub const tree_bark = [2]u32{ 0x6B4636FF, 0x77685EFF };
-pub const tree_foliage = [2]u32{ 0x4A7350FF, 0xB8632EFF };
+pub const tree_leaves: u32 = 0xB8632EFF; // the broadleaf's
+/// The pine's needles by age in years: new, grown, old; then those about to drop.
+pub const needles = [3]u32{ 0x7DA35CFF, 0x2F5B43FF, 0xC29A3AFF };
+pub const needle_dying: u32 = 0xA5432BFF;
 
 /// Ground colour at `t` = height / max height (clamped to 0..1).
 pub fn ground(t: f32) u32 {
