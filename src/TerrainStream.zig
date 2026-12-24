@@ -159,6 +159,9 @@ stale: bool = false,
 refresh_failure_logged: bool = false,
 /// Likewise for near and infant meshes that failed to build.
 near_failure_logged: bool = false,
+/// Whether pines near the eye grow all their needles in
+/// (`core.tree_mesh.near_needles`); set by `setFullNeedles`.
+full_needles: bool = false,
 material: terrain_render.Material,
 prop_material: props_render.Material,
 
@@ -259,6 +262,15 @@ fn refresh(s: *TerrainStream) error{OutOfMemory}!void {
     }
     if (!complete) return error.OutOfMemory;
     s.stale = false;
+}
+
+/// Sets `full_needles`. The next `update` rebuilds the trees' near meshes.
+pub fn setFullNeedles(s: *TerrainStream, on: bool) void {
+    s.full_needles = on;
+    for (s.loaded.items(.trees)) |*p| if (p.near) |m| {
+        rl.unloadMesh(m);
+        p.near = null;
+    };
 }
 
 /// Builds each chunk's near meshes while an eye at `x`, `z` is within the
@@ -450,7 +462,7 @@ fn nearMesh(s: *TerrainStream, coord: core.Hex, parent: ecs.entity_t, kind: Kind
         .trees => {
             s.planted_buf.clearRetainingCapacity();
             const own = try s.forest.over(coord, s.gpa, &s.planted_buf);
-            return core.tree_mesh.build(s.gpa, s.planted_buf.items[0..own], .near, style);
+            return core.tree_mesh.build(s.gpa, s.planted_buf.items[0..own], if (s.full_needles) .near_full else .near, style);
         },
         .stones => {
             try s.collect(parent, core.Stone, &s.stone_buf);

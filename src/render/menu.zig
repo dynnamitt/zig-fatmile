@@ -19,6 +19,7 @@ pub const State = struct {
     auto_walk: bool,
     /// The outline look's name.
     outline: []const u8,
+    full_needles: bool,
     fullscreen: bool,
     info: bool,
     hint: bool,
@@ -55,6 +56,7 @@ fn label(buf: []u8, item: Item, state: State) [:0]const u8 {
         .free_mouse => .{ "Free mouse", onOff(state.free_mouse) },
         .auto_walk => .{ "Auto-walk", onOff(state.auto_walk) },
         .outline => .{ "Outline style", state.outline },
+        .full_needles => .{ "Full pine needles", onOff(state.full_needles) },
         .fullscreen => .{ "Fullscreen", onOff(state.fullscreen) },
         .info => .{ "GPU/CPU/frames info", onOff(state.info) },
         .hint => .{ "Controls hint", onOff(state.hint) },
