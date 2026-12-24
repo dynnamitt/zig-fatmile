@@ -99,10 +99,16 @@ pub fn update(a: *Aim, in: Input) [2]f32 {
     return a.pointer;
 }
 
-/// Switches `free`, back at the centre, forgetting the last mouse position:
-/// the cursor's lock or release moves it, which mustn't free the shovel.
+/// Switches `free`, back at the centre.
 pub fn toggleFree(a: *Aim) void {
     a.free = !a.free;
+    a.recentre();
+}
+
+/// Back at the centre, forgetting the last mouse position: call it when the
+/// cursor is locked or released, or after frames without `update` (the
+/// menu). That moves the mouse, which mustn't free the shovel or turn the view.
+pub fn recentre(a: *Aim) void {
     a.mode = .centre;
     a.last_mouse = null;
 }

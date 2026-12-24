@@ -1,4 +1,4 @@
-//! How big one drawn pixel of the overlay (the HUD's pixel font, the
+//! How big one drawn pixel of the overlay (the HUD's text, the
 //! shovel) is on screen, so it keeps its size relative to the window.
 const rl = @import("raylib");
 

@@ -1,0 +1,10 @@
+fragile-bombers.otf  Fragile Bombers Regular 4.002, by Ray Larabie (Typodermic Fonts)
+golden-girdle.otf    Golden Girdle Regular 4.002, by Ray Larabie (Typodermic Fonts)
+
+Unmodified, from Typodermic's public domain collection (2024-04), also at
+https://www.1001fonts.com/fragile-bombers-font.html
+https://www.1001fonts.com/golden-girdle-font.html
+
+Both files say: "This font has been released under a no rights reserved
+Creative Commons Zero license."
+https://creativecommons.org/publicdomain/zero/1.0/

@@ -19,7 +19,9 @@ zig build -Dtarget=wasm32-emscripten -Doptimize=ReleaseSmall   # browser build �
 
 A low-poly first-person hex-terrain world: walk, dig with a shovel, clear pines and giant mushrooms, and eventually ride bikes. The plan is in [issue #1](https://github.com/dynnamitt/zig-fatmile/issues/1).
 
-Today you can walk the hex terrain: move the mouse to look (the cursor is locked; M frees it, and then you look by dragging with the left button and the shovel follows the mouse; on the web, click to lock it again after Escape), drag one finger to look on a touchscreen, R or the page's **auto-walk** button to walk on without holding anything, WASD or the left stick to walk, arrows or the right stick to turn. For debugging, E raises the camera above you and Q lowers it again, with no upper limit; the speed grows with height. You can't climb slopes steeper than 45°, but you can always go down them. Chunks load around you as you walk; the readout in the corner counts them.
+Today you can walk the hex terrain: move the mouse to look (the cursor is locked; M frees it, and then you look by dragging with the left button and the shovel follows the mouse; on the web, click to lock it again after the menu), drag one finger to look on a touchscreen, R or the page's **auto-walk** button to walk on without holding anything, WASD or the left stick to walk, arrows or the right stick to turn. For debugging, E raises the camera above you and Q lowers it again, with no upper limit; the speed grows with height. You can't climb slopes steeper than 45°, but you can always go down them. Chunks load around you as you walk; the readout in the corner counts them.
+
+Escape, the gamepad's Start or the page's **☰** button pauses the game and opens the menu: Resume, free mouse (M), auto-walk (R), outline style (O), GPU/CPU/frames info (I), controls hint (H) and End game. Pick with the arrows and Enter, the D-pad and A, the mouse or a tap; the keys in brackets work without the menu too.
 
 ## Terrain
 
@@ -40,4 +42,4 @@ Live demo, redeployed from `main` on every push: https://dynnamitt.github.io/zig
 
 ## License
 
-GNU General Public License v3.0: see [LICENSE](LICENSE).
+GNU General Public License v3.0: see [LICENSE](LICENSE). The fonts, Fragile Bombers and Golden Girdle by Ray Larabie (Typodermic), are CC0: see [src/render/fonts/LICENSE.txt](src/render/fonts/LICENSE.txt).
