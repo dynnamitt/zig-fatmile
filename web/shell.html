@@ -11,15 +11,17 @@
     /* The canvas takes the whole viewport. raylib (FLAG_WINDOW_RESIZABLE)
        sizes its drawing buffer to window.innerWidth × innerHeight, so CSS
        pixels map 1:1 to it and mouse coordinates stay right. */
-    canvas { position: fixed; inset: 0; display: block; width: 100vw; height: 100vh;
+    canvas { position: fixed; inset: 0; display: block; width: 100vw !important; /* raylib unsets it in fullscreen */
+             height: 100vh;
              border: 0; outline: none; image-rendering: auto;
              touch-action: none; /* a drag turns the view, never pans or zooms the page */ }
     /* Over the canvas; it never takes mouse input from it. */
     #status { position: fixed; pointer-events: none; top: 50%; left: 50%; transform: translate(-50%, -50%); }
     #status:empty { display: none; }
     /* A row of buttons over the canvas, bottom right; big enough for a thumb. */
-    #buttons { position: fixed; right: 16px; bottom: 44px; display: flex; gap: 12px;
+    #buttons { position: fixed; right: 16px; bottom: 12px; display: flex; gap: 12px;
                pointer-events: none; }
+    #buttons[hidden] { display: none; }
     #buttons button { padding: 12px 18px; font: 600 16px system-ui, sans-serif;
                       color: #0e1414; background: #c8a878; border: 0; border-radius: 8px;
                       opacity: 0.85; touch-action: manipulation; pointer-events: auto; }
@@ -56,11 +58,34 @@
     var started = false;
     var Module = {
       canvas: document.getElementById("canvas"),
-      onRuntimeInitialized: function () { started = true; requestAnimationFrame(follow); },
+      onRuntimeInitialized: function () {
+        started = true;
+        Module.requestFullscreen = pageFullscreen; // what raylib calls
+        requestAnimationFrame(follow);
+      },
       setStatus: function (text) { document.getElementById("status").textContent = text; },
       print: function (text) { console.log(text); },
       printErr: function (text) { console.error(text); },
     };
+    // Makes the whole page fullscreen, so the buttons stay; emscripten's own
+    // would take only the canvas. A browser allows it only just after a
+    // click, key or lifted finger, and the menu picks as the finger lands,
+    // so then it waits for the lift.
+    function pageFullscreen() {
+      function request() {
+        var root = document.documentElement;
+        if (!root.requestFullscreen) return refused(); // iPhones have none
+        root.requestFullscreen().catch(refused);
+      }
+      // raylib already counts itself fullscreen. It takes the first change
+      // event as its own and at the second looks at how things are.
+      function refused() {
+        for (var i = 0; i < 2; i++) window.dispatchEvent(new Event("fullscreenchange"));
+      }
+      if (navigator.userActivation && !navigator.userActivation.isActive)
+        window.addEventListener("touchend", request, { once: true, capture: true });
+      else request();
+    }
     // The buttons press the game's own keys (R toggles auto-walk, F digs, Escape
     // opens and closes the menu),
     // so the game needs no web-only input path. GLFW reads keyCode, which a
@@ -110,13 +135,14 @@
     var dig = document.getElementById("dig");
     onClick(dig, "F");
     // The game says each frame whether a cell is diggable, whether auto-walk
-    // is on (R and the menu switch it too) and whether it has ended; the
-    // page follows it.
+    // is on (R and the menu switch it too), whether the menu is open (it
+    // hides the buttons) and whether the game has ended; the page follows it.
     function follow() {
       if (Module._fatmile_ended()) {
         document.getElementById("ended").hidden = false;
         return;
       }
+      buttons.hidden = Module._fatmile_menu_open() !== 0;
       autowalk.setAttribute("aria-pressed", Module._fatmile_auto_walk() !== 0);
       var ready = Module._fatmile_can_dig() !== 0;
       if (ready !== dig.classList.contains("ready")) {

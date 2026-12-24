@@ -21,7 +21,7 @@ A low-poly first-person hex-terrain world: walk, dig with a shovel, clear pines 
 
 Today you can walk the hex terrain: move the mouse to look (the cursor is locked; M frees it, and then you look by dragging with the left button and the shovel follows the mouse; on the web, click to lock it again after the menu), drag one finger to look on a touchscreen, R or the page's **auto-walk** button to walk on without holding anything, WASD or the left stick to walk, arrows or the right stick to turn. For debugging, E raises the camera above you and Q lowers it again, with no upper limit; the speed grows with height. You can't climb slopes steeper than 45°, but you can always go down them. Chunks load around you as you walk; the info readout (I) counts them.
 
-Escape, the gamepad's Start or the page's **☰** button pauses the game and opens the menu: Resume, free mouse (M), auto-walk (R), outline style (O), GPU/CPU/frames info (I) and controls hint (H), both off at first, and End game. Pick with the arrows and Enter, the D-pad and A, the mouse or a tap; the keys in brackets work without the menu too.
+Escape, the gamepad's Start or the page's **☰** button pauses the game and opens the menu: Resume, free mouse (M), auto-walk (R), outline style (O), fullscreen (L), GPU/CPU/frames info (I) and controls hint (H), both off at first, back to spawn (B) and End game. Pick with the arrows and Enter, the D-pad and A, the mouse or a tap; the keys in brackets work without the menu too.
 
 ## Terrain
 

@@ -73,13 +73,19 @@ pub fn register(world: *ecs.world_t, around: *const Surroundings) void {
 pub fn spawn(world: *ecs.world_t, at: Vec3, yaw: f32) ecs.entity_t {
     const e = ecs.new_id(world);
     ecs.add(world, e, Player);
+    place(world, e, at, yaw);
+    return e;
+}
+
+/// Puts the player down standing still at `at` (on the ground), looking
+/// level along `yaw`, with no trace of where they were: the eye doesn't glide.
+pub fn place(world: *ecs.world_t, e: ecs.entity_t, at: Vec3, yaw: f32) void {
     flecs.set(world, e, Position, .{ .at = at });
     flecs.set(world, e, Velocity, .{});
     flecs.set(world, e, Look, .{ .yaw = yaw });
     flecs.set(world, e, Eye, .{ .y = at.y + eye_height });
     flecs.set(world, e, Previous, .{ .at = at, .eye_y = at.y + eye_height });
     flecs.set(world, e, Intent, .{});
-    return e;
 }
 
 /// What the player sees: eye position and unit view direction.
@@ -190,6 +196,22 @@ test "dropping down a step is allowed; the eye follows smoothly" {
     try testing.expect(eye1 < eye_height and eye1 > eye_height - 1); // part way down
     for (0..120) |_| _ = ecs.progress(world, step_dt);
     try testing.expectApproxEqAbs(eye_height - 1, ecs.get(world, e, Eye).?.y, 1e-3);
+}
+
+test "placed anew: there at once, still and level" {
+    const s: Step = .{ .step = 0 };
+    const g = s.around();
+    const world = testWorld(&g);
+    defer _ = ecs.fini(world);
+    const e = spawn(world, .{ .x = -10, .y = 0, .z = 0 }, 1);
+    ecs.get_mut(world, e, Intent).?.* = .{ .walk = .{ 0, 1 }, .look_delta = .{ 0, 0.5 } };
+    for (0..10) |_| _ = ecs.progress(world, step_dt);
+    place(world, e, .{ .x = -50, .y = 0, .z = 3 }, 0);
+    for ([_]f32{ 0, 1 }) |alpha|
+        try testing.expectEqual(Vec3{ .x = -50, .y = eye_height, .z = 3 }, view(world, e, alpha).eye);
+    _ = ecs.progress(world, step_dt);
+    try testing.expectEqual(Vec3{ .x = -50, .y = 0, .z = 3 }, ecs.get(world, e, Position).?.at);
+    try testing.expectEqual(Look{}, ecs.get(world, e, Look).?.*);
 }
 
 test "look: delta applied once, rate per second, pitch clamped" {

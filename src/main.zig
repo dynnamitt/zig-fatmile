@@ -40,7 +40,7 @@ const pad_dig: rl.GamepadButton = .right_trigger_2;
 const pad_menu: rl.GamepadButton = .middle_right;
 /// Gamepad button that picks the menu's selected item (A).
 const pad_pick: rl.GamepadButton = .right_face_down;
-/// How long mouse motion is ignored after `updateCursor`, s: locking and
+/// How long mouse motion is ignored by `settleMouse`, s: locking and
 /// releasing the cursor make it jump, and a browser takes a while to lock it.
 const cursor_settle = 0.2;
 // Debug camera lift (E up, Q down, never below the eye): climb speed in m/s
@@ -117,11 +117,7 @@ pub fn main() !void {
     game.register(world, &around);
     if (config.threads > 0) ecs.set_threads(world, config.threads); // -Dthreads, native only
 
-    // Everything round the spawn point loads before the first frame, so the
-    // player starts on the ground.
-    stream.update(0, 0, .all);
-    const spawn_y = stream.terrain.heightAt(0, 0) orelse return error.NoGroundAtSpawn;
-    player = game.player.spawn(world, .{ .x = 0, .y = spawn_y, .z = 0 }, 0);
+    player = game.player.spawn(world, loadSpawn() orelse return error.NoGroundAtSpawn, 0);
 
     if (builtin.os.tag == .emscripten) {
         // raylib's web pacing (WindowShouldClose's emscripten_sleep, SetTargetFPS's
@@ -132,6 +128,15 @@ pub fn main() !void {
         rl.setTargetFPS(60);
         while (!ended and !rl.windowShouldClose()) frame();
     }
+}
+
+/// Loads everything round the spawn point at once, so the player starts on
+/// the ground.
+/// @returns {?core.Vec3} the spawn point on the ground as it is now; null if
+///   its chunk didn't load.
+fn loadSpawn() ?core.Vec3 {
+    stream.update(0, 0, .all);
+    return .{ .x = 0, .y = stream.terrain.heightAt(0, 0) orelse return null, .z = 0 };
 }
 
 /// The web's loop driver. There is no window to close, so ending the game
@@ -218,6 +223,7 @@ fn frame() void {
         .free_mouse = aim.free,
         .auto_walk = auto_walk,
         .outline = @tagName(outline.look),
+        .fullscreen = rl.isWindowState(.{ .borderless_windowed_mode = true }),
         .info = show_info,
         .hint = show_hint,
     }, fonts);
@@ -239,8 +245,22 @@ fn pick(item: core.Menu.Item) void {
         },
         .auto_walk => auto_walk = !auto_walk,
         .outline => outline.look = outline.look.next(),
+        .fullscreen => {
+            // On the web the page makes itself fullscreen, buttons and all,
+            // where raylib would only take the canvas (web/shell.html).
+            rl.toggleBorderlessWindowed();
+            settleMouse();
+        },
         .info => show_info = !show_info,
         .hint => show_hint = !show_hint,
+        .back_to_spawn => {
+            if (menu.open) toggleMenu();
+            auto_walk = false;
+            lift = 0;
+            // What was dug stays dug. Without ground there, stay here:
+            // the next `update` loads it again.
+            if (loadSpawn()) |at| game.player.place(world, player, at, 0) else std.log.err("no ground at the spawn point", .{});
+        },
         .end_game => ended = true,
     }
 }
@@ -266,9 +286,7 @@ fn menuInput() void {
 /// free mouse (the shovel is the pointer), else locked. Call it when that
 /// changes. The aim starts over, as the cursor's lock and release move it.
 fn updateCursor() void {
-    aim.recentre();
-    drag = .{};
-    mouse_from = rl.getTime() + cursor_settle;
+    settleMouse();
     if (menu.open or aim.free) {
         rl.enableCursor();
         if (menu.open) rl.showCursor() else rl.hideCursor();
@@ -276,6 +294,19 @@ fn updateCursor() void {
         rl.showCursor(); // seen while unlocked (web), to click with
         rl.disableCursor();
     }
+}
+
+/// Forgets where the mouse was and ignores its motion for `cursor_settle`:
+/// it is about to jump.
+fn settleMouse() void {
+    aim.recentre();
+    drag = .{};
+    mouse_from = rl.getTime() + cursor_settle;
+}
+
+/// Whether the menu is open, for the web page to hide its buttons.
+export fn fatmile_menu_open() bool {
+    return menu.open;
 }
 
 /// Whether the mouse looks, with the cursor locked. The web page reads it

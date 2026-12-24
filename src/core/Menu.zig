@@ -10,8 +10,10 @@ pub const Item = enum {
     free_mouse,
     auto_walk,
     outline,
+    fullscreen,
     info,
     hint,
+    back_to_spawn,
     end_game,
 
     /// The key that does the same without the menu, as its upper-case
@@ -22,8 +24,10 @@ pub const Item = enum {
             .free_mouse => 'M',
             .auto_walk => 'R',
             .outline => 'O',
+            .fullscreen => 'L',
             .info => 'I',
             .hint => 'H',
+            .back_to_spawn => 'B',
         };
     }
 };
