@@ -21,10 +21,10 @@
     /* A row of buttons over the canvas, bottom right; big enough for a thumb. */
     #buttons { position: fixed; right: 16px; bottom: 12px; display: flex; gap: 12px;
                pointer-events: none; }
-    #buttons[hidden] { display: none; }
-    #buttons button { padding: 12px 18px; font: 600 16px system-ui, sans-serif;
-                      color: #0e1414; background: #c8a878; border: 0; border-radius: 8px;
-                      opacity: 0.85; touch-action: manipulation; pointer-events: auto; }
+    [hidden] { display: none !important; }
+    button { padding: 12px 18px; font: 600 16px system-ui, sans-serif;
+             color: #0e1414; background: #c8a878; border: 0; border-radius: 8px; }
+    #buttons button { opacity: 0.85; touch-action: manipulation; pointer-events: auto; }
     #autowalk[aria-pressed="true"] { background: #2e7e7e; color: #c8a878; }
     /* Beside auto-walk; it pops in while a diggable cell is under the
        shovel (the game's fatmile_can_dig) and is gone
@@ -37,9 +37,6 @@
     #menu i { width: 20px; height: 3px; background: currentColor; border-radius: 1px; }
     #ended { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 16px;
              align-items: center; justify-content: center; background: #0e1414; }
-    #ended[hidden] { display: none; }
-    #ended button { padding: 12px 18px; font: 600 16px system-ui, sans-serif;
-                    color: #0e1414; background: #c8a878; border: 0; border-radius: 8px; }
   </style>
 </head>
 <body>
@@ -86,11 +83,11 @@
         window.addEventListener("touchend", request, { once: true, capture: true });
       else request();
     }
-    // The buttons press the game's own keys (R toggles auto-walk, F digs, Escape
-    // opens and closes the menu),
-    // so the game needs no web-only input path. GLFW reads keyCode, which a
-    // synthetic KeyboardEvent can't set, hence defineProperty. The key is
-    // held for 60 ms: a press and release inside one frame would go unseen.
+    // The buttons press the game's own keys (R toggles auto-walk, F digs,
+    // Escape opens and closes the menu), so the game needs no web-only input
+    // path. GLFW reads keyCode, which a synthetic KeyboardEvent can't set,
+    // hence defineProperty. The key is held for 60 ms: a press and release
+    // inside one frame would go unseen.
     var keys = { R: { key: "r", code: "KeyR", keyCode: 82 }, F: { key: "f", code: "KeyF", keyCode: 70 },
                  Escape: { key: "Escape", code: "Escape", keyCode: 27 } };
     function sendKey(type, name) {
@@ -142,8 +139,9 @@
         document.getElementById("ended").hidden = false;
         return;
       }
-      buttons.hidden = Module._fatmile_menu_open() !== 0;
-      autowalk.setAttribute("aria-pressed", Module._fatmile_auto_walk() !== 0);
+      var open = Module._fatmile_menu_open() !== 0, walking = Module._fatmile_auto_walk() !== 0;
+      if (open !== buttons.hidden) buttons.hidden = open;
+      if (walking !== (autowalk.getAttribute("aria-pressed") === "true")) autowalk.setAttribute("aria-pressed", walking);
       var ready = Module._fatmile_can_dig() !== 0;
       if (ready !== dig.classList.contains("ready")) {
         dig.classList.toggle("ready", ready);

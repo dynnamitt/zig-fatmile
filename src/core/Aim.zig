@@ -28,6 +28,10 @@ pub const Mode = enum {
     mouse,
 };
 
+/// How long mouse motion is ignored after `recentre` or a change of screen
+/// size, s: both make the cursor jump, and a browser takes a while to lock it.
+const settle_time = 0.2;
+
 /// One frame's input, as far as the aim cares.
 pub const Input = struct {
     /// Screen size, px.
@@ -44,19 +48,25 @@ pub const Input = struct {
     sticks: [4]f32 = @splat(0),
     /// A gamepad button went down this frame.
     pad_button: bool = false,
+    /// The frame's length, s.
+    dt: f32 = 0,
 };
 
 /// Whether the mouse moving frees the shovel; off, it stays at the centre.
 free: bool = false,
 mode: Mode = .centre,
 /// This frame's mouse motion is the mouse's own: no touch this frame or
-/// last moved its position, and there was a last frame to move from (null
-/// `last_mouse` also after the cursor was locked or released).
+/// last moved its position, there was a last frame to move from, and the
+/// cursor isn't settling.
 mouse_own: bool = false,
 /// Where the shovel is drawn in `.mouse` mode, px.
 pointer: [2]f32 = .{ 0, 0 },
 /// Last frame's mouse position; null before the first frame.
 last_mouse: ?[2]f32 = null,
+/// Mouse motion is ignored for this long yet, s (`settle_time`).
+settle: f32 = 0,
+/// Last frame's screen size; null before the first frame.
+last_screen: ?[2]f32 = null,
 /// Last frame's touch id; null before the first frame.
 last_touch_id: ?i32 = null,
 /// A finger was on the screen last frame.
@@ -68,7 +78,12 @@ sticks_last: [4]bool = @splat(false),
 /// @returns {[2]f32} where the shovel's blade tip goes on screen, px: the
 ///   mouse (held still while dragging) in `.mouse` mode, else the centre.
 pub fn update(a: *Aim, in: Input) [2]f32 {
-    const last = a.last_mouse;
+    if (a.last_screen) |s| if (!std.meta.eql(s, in.screen)) {
+        a.settle = settle_time;
+    };
+    a.last_screen = in.screen;
+    const last = if (a.settle > 0) null else a.last_mouse;
+    a.settle = @max(0, a.settle - in.dt);
     const touched = in.touched or
         (if (a.last_touch_id) |id| id != in.touch_id else false);
     const touched_last = a.touched_last;
@@ -99,18 +114,12 @@ pub fn update(a: *Aim, in: Input) [2]f32 {
     return a.pointer;
 }
 
-/// Switches `free`, back at the centre.
-pub fn toggleFree(a: *Aim) void {
-    a.free = !a.free;
-    a.recentre();
-}
-
-/// Back at the centre, forgetting the last mouse position: call it when the
-/// cursor is locked or released, or after frames without `update` (the
-/// menu). That moves the mouse, which mustn't free the shovel or turn the view.
+/// Back at the centre, ignoring the mouse until it has settled: call it when
+/// the cursor is locked or released, or `free` changes. That moves the mouse,
+/// which mustn't free the shovel or turn the view.
 pub fn recentre(a: *Aim) void {
     a.mode = .centre;
-    a.last_mouse = null;
+    a.settle = settle_time;
 }
 
 fn onScreen(at: [2]f32, screen_size: [2]f32) [2]f32 {
@@ -209,13 +218,23 @@ test "not free: the mouse never moves it; a touch's jump isn't the mouse's own" 
     try testing.expect(a.mouse_own);
 }
 
-test "toggleFree goes back to the centre and ignores the cursor's jump" {
+test "recentre goes back to the centre and ignores the cursor's jump, also a late one" {
     var a: Aim = .{ .free = true };
     _ = a.update(.{ .screen = screen, .mouse = .{ 0, 0 } });
     _ = a.update(.{ .screen = screen, .mouse = .{ 5, 0 } });
-    a.toggleFree();
-    try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 90, 90 } }));
-    a.toggleFree();
-    try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 400, 225 } }));
+    a.recentre();
+    try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 90, 90 }, .dt = settle_time / 2.0 }));
+    try testing.expectEqual(centre, a.update(.{ .screen = screen, .mouse = .{ 400, 225 }, .dt = settle_time / 2.0 }));
+    try testing.expect(!a.mouse_own);
     try testing.expectEqual([2]f32{ 401, 225 }, a.update(.{ .screen = screen, .mouse = .{ 401, 225 } }));
+    try testing.expect(a.mouse_own);
+}
+
+test "a new screen size makes the mouse settle" {
+    var a: Aim = .{};
+    _ = a.update(.{ .screen = .{ 640, 400 }, .mouse = .{ 0, 0 } });
+    _ = a.update(.{ .screen = screen, .mouse = .{ 50, 0 }, .dt = settle_time });
+    try testing.expect(!a.mouse_own);
+    _ = a.update(.{ .screen = screen, .mouse = .{ 50, 0 } });
+    try testing.expect(a.mouse_own);
 }

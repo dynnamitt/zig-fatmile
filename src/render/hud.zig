@@ -36,9 +36,9 @@ pub fn drawStats(fonts: Fonts, info: bool, stats: core.FrameStats, chunks: usize
 /// @param {bool} free - a free mouse (drag looks, the shovel follows the
 ///   mouse), else mouse look
 pub fn drawHint(fonts: Fonts, free: bool) void {
-    const common = [_][:0]const u8{ "WASD: walk", "R: auto-walk", "F/right-click/RT: dig", "O: outline style", "Esc/Start: menu" };
-    const free_lines = [_][:0]const u8{ "drag: look", "mouse: aim", "M: mouse look" } ++ common;
-    const look_lines = [_][:0]const u8{ "mouse: look", "M: free mouse" } ++ common;
+    const common = [_][:0]const u8{ "WASD: walk", keyHint(.auto_walk, "auto-walk"), "F/right-click/RT: dig", keyHint(.outline, "outline style"), "Esc/Start: menu" };
+    const free_lines = [_][:0]const u8{ "drag: look", "mouse: aim", keyHint(.free_mouse, "mouse look") } ++ common;
+    const look_lines = [_][:0]const u8{ "mouse: look", keyHint(.free_mouse, "free mouse") } ++ common;
     const lines: []const [:0]const u8 = if (free) &free_lines else &look_lines;
     const px = pixels.scale();
     const bottom = rl.getScreenHeight() - (margin + font_size) * px;
@@ -46,6 +46,11 @@ pub fn drawHint(fonts: Fonts, free: bool) void {
         const up: i32 = @intCast(lines.len - 1 - i);
         drawOutlined(fonts, text, margin * px, bottom - up * (font_size + line_gap) * px, px);
     }
+}
+
+/// A menu item's key and what it does.
+fn keyHint(comptime item: core.Menu.Item, comptime does: []const u8) [:0]const u8 {
+    return std.fmt.comptimePrint("{c}: {s}", .{ comptime item.key().?, does });
 }
 
 /// One right-aligned line; `line` 0 is the top, and goes on to the next.

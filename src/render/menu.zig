@@ -4,6 +4,7 @@ const std = @import("std");
 const rl = @import("raylib");
 const core = @import("core");
 const Fonts = @import("Fonts.zig");
+const pixels = @import("pixels.zig");
 const Item = core.Menu.Item;
 
 // Alpha of the dark over the world, and of an item's bar over that.
@@ -27,10 +28,9 @@ pub const State = struct {
 pub fn draw(menu: core.Menu, state: State, fonts: Fonts) void {
     const dark = rl.getColor(core.palette.background);
     const sand = rl.getColor(core.palette.sand);
-    const w = rl.getScreenWidth();
-    const h = rl.getScreenHeight();
-    rl.drawRectangle(0, 0, w, h, rl.fade(dark, dim));
-    const layout: core.Menu.Layout = .init(.{ @floatFromInt(w), @floatFromInt(h) });
+    const screen = pixels.screen();
+    rl.drawRectangleV(.init(0, 0), .init(screen[0], screen[1]), rl.fade(dark, dim));
+    const layout: core.Menu.Layout = .init(screen);
 
     // As big as fits its rectangle.
     const title = layout.title();
@@ -46,12 +46,12 @@ pub fn draw(menu: core.Menu, state: State, fonts: Fonts) void {
     }
 }
 
-/// An item's text: its name, its key in brackets, then its state.
+/// An item's text: its name, its key in brackets, then any state.
 fn label(buf: []u8, item: Item, state: State) [:0]const u8 {
-    const name, const value = switch (item) {
+    const name, const value: []const u8 = switch (item) {
         .@"resume" => return "Resume (Esc)",
         .end_game => return "End game",
-        .back_to_spawn => return "Back to spawn (B)",
+        .back_to_spawn => .{ "Back to spawn", "" },
         .free_mouse => .{ "Free mouse", onOff(state.free_mouse) },
         .auto_walk => .{ "Auto-walk", onOff(state.auto_walk) },
         .outline => .{ "Outline style", state.outline },
@@ -59,7 +59,7 @@ fn label(buf: []u8, item: Item, state: State) [:0]const u8 {
         .info => .{ "GPU/CPU/frames info", onOff(state.info) },
         .hint => .{ "Controls hint", onOff(state.hint) },
     };
-    return std.fmt.bufPrintSentinel(buf, "{s} ({c}): {s}", .{ name, item.key().?, value }, 0) catch "?";
+    return std.fmt.bufPrintSentinel(buf, "{s} ({c}){s}{s}", .{ name, item.key().?, if (value.len > 0) ": " else "", value }, 0) catch "?";
 }
 
 fn onOff(on: bool) []const u8 {

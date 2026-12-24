@@ -71,9 +71,6 @@ pub const Layout = struct {
     const height = title_height + title_gap + @as(comptime_float, items.len) * (item_height + item_gap) - item_gap;
     // Kept free round it, in units.
     const margin = 1;
-    /// A unit is at most this part of the screen's height, so the menu
-    /// doesn't fill a big window.
-    const max_unit = 1.0 / 22.0;
 
     /// Text size of an item, px.
     unit: f32,
@@ -83,10 +80,7 @@ pub const Layout = struct {
 
     /// @param screen {[2]f32} the window's size, px.
     pub fn init(screen: [2]f32) Layout {
-        const unit = @max(1, @floor(@min(
-            screen[1] * max_unit,
-            @min(screen[0] / (width + 2 * margin), screen[1] / (height + 2 * margin)),
-        )));
+        const unit = @max(1, @floor(@min(screen[0] / (width + 2 * margin), screen[1] / (height + 2 * margin))));
         return .{
             .unit = unit,
             .x = @floor((screen[0] - width * unit) / 2),

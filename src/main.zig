@@ -11,6 +11,7 @@ const game = @import("game");
 const config = @import("config");
 const desktop = @import("platform/desktop.zig");
 const hud = @import("render/hud.zig");
+const pixels = @import("render/pixels.zig");
 const menu_view = @import("render/menu.zig");
 const Fonts = @import("render/Fonts.zig");
 const scene = @import("render/scene.zig");
@@ -40,9 +41,6 @@ const pad_dig: rl.GamepadButton = .right_trigger_2;
 const pad_menu: rl.GamepadButton = .middle_right;
 /// Gamepad button that picks the menu's selected item (A).
 const pad_pick: rl.GamepadButton = .right_face_down;
-/// How long mouse motion is ignored by `settleMouse`, s: locking and
-/// releasing the cursor make it jump, and a browser takes a while to lock it.
-const cursor_settle = 0.2;
 // Debug camera lift (E up, Q down, never below the eye): climb speed in m/s
 // is lift_base_rate + lift_gain × the current lift, so it speeds up with height.
 const lift_base_rate = 20;
@@ -72,9 +70,6 @@ var drag: core.Drag = .{};
 var aim: core.Aim = .{};
 /// The pause menu: while it is open the world stands still.
 var menu: core.Menu = .{};
-/// `rl.getTime()` from which mouse motion counts again (`cursor_settle`), so
-/// the cursor's jump neither turns the view nor moves the menu's selection.
-var mouse_from: f64 = 0;
 /// The FPS, CPU and draw count readout is shown.
 var show_info = false;
 /// The controls hint is shown.
@@ -153,48 +148,26 @@ fn frame() void {
         if (rl.isKeyPressed(@fromBackingInt(key))) pick(item);
     };
     // With the menu open the world stands still: no input, no steps, no aim.
-    const playing = !menu.open;
-    var shovel_at: rl.Vector2 = undefined;
-    if (playing) {
-        // The shovel follows the last input (`core.Aim`): after the mouse (free)
-        // it digs the cell under the mouse, else the cell the view looks at, from
-        // the screen centre.
-        shovel_at = vec2(readInput(ecs.get_mut(world, player, game.player.Intent).?));
-        // Fixed steps, never raylib's raw dt: one long frame would otherwise
-        // apply a huge step, and dt=0 (first frame) makes flecs measure its own clock.
-        for (0..clock.advance(rl.getFrameTime())) |_| _ = ecs.progress(world, core.FixedClock.step_dt);
-        lift = @max(0, lift + axis(.e, .q) * (lift_base_rate + lift_gain * lift) * rl.getFrameTime());
-    } else menuInput();
+    const shovel_at: ?rl.Vector2 = if (menu.open) null else step();
+    if (shovel_at == null) menuInput();
     var view = game.player.view(world, player, clock.alpha());
     view.eye.y += lift;
-    // What the aim ray meets: at most one of the two.
-    var on_prop = false;
-    var cell: ?core.Hex = null;
-    verdict = .no_cell;
-    if (playing) {
-        // The aim is within reach of the camera (the debug lift can put everything
-        // out of reach). A stone or shroom the ray meets first takes the focus,
-        // and the ray then aims at no cell: only bare ground can be dug.
-        const ray = scene.viewThrough(view, shovel_at);
-        const target = stream.targetAlong(ray.eye, ray.dir, game.player.reach);
-        game.focus.set(world, if (target == .prop) target.prop else null);
-        on_prop = target == .prop;
-        cell = if (target == .cell) target.cell else null;
-        verdict = if (cell) |c| stream.canDig(c) else .no_cell;
-        // Between steps, never during one: systems read the terrain. The dig
-        // goes first, so `update`'s refresh covers the chunks it rebuilds.
-        if (cell) |c| if (digPressed()) {
-            const old_rim = stream.dig(c) catch blk: {
-                std.log.err("out of memory: couldn't dig cell {d},{d}", .{ c.q, c.r });
-                break :blk null;
-            };
-            // The old top bursts out as the cell drops; a new seed per dig.
-            if (old_rim) |rim| {
-                _ = game.burst.spawn(world, .init(rim, TerrainStream.style.flatColor(rim[0].y), burst_seed.next()));
-                verdict = stream.canDig(c); // the shovel and dig button show the dug cell's new state
-            }
+    const target: TerrainStream.Target = if (shovel_at) |p| aimAt(view, p) else .nothing;
+    const cell = if (target == .cell) target.cell else null;
+    verdict = if (cell) |c| stream.canDig(c) else .no_cell;
+    // Between steps, never during one: systems read the terrain. The dig
+    // goes first, so `update`'s refresh covers the chunks it rebuilds.
+    if (cell) |c| if (digPressed()) {
+        const old_rim = stream.dig(c) catch blk: {
+            std.log.err("out of memory: couldn't dig cell {d},{d}", .{ c.q, c.r });
+            break :blk null;
         };
-    }
+        // The old top bursts out as the cell drops; a new seed per dig.
+        if (old_rim) |rim| {
+            _ = game.burst.spawn(world, .init(rim, TerrainStream.style.flatColor(rim[0].y), burst_seed.next()));
+            verdict = stream.canDig(c); // the shovel and dig button show the dug cell's new state
+        }
+    };
     const at = ecs.get(world, player, game.player.Position).?.at;
     stream.update(at.x, at.z, .{});
     outline.update(world, TerrainStream.style);
@@ -219,7 +192,7 @@ fn frame() void {
     stats.add(rl.getFrameTime(), @floatCast(rl.getTime() - work_start));
     hud.drawStats(fonts, show_info, stats, stream.loaded.len, draws, auto_walk, lift);
     if (show_hint) hud.drawHint(fonts, aim.free);
-    if (playing) shovel.draw(shovel_at, on_prop, verdict) else menu_view.draw(menu, .{
+    if (shovel_at) |p| shovel.draw(p, target == .prop, verdict) else menu_view.draw(menu, .{
         .free_mouse = aim.free,
         .auto_walk = auto_walk,
         .outline = @tagName(outline.look),
@@ -227,6 +200,30 @@ fn frame() void {
         .info = show_info,
         .hint = show_hint,
     }, fonts);
+}
+
+/// Takes the player's input and runs the world's steps for this frame.
+/// @returns {rl.Vector2} where the shovel's blade tip goes. It follows the
+///   last input (`core.Aim`): after the mouse (free) it digs the cell under
+///   the mouse, else the cell the view looks at, from the screen centre.
+fn step() rl.Vector2 {
+    const shovel_at = vec2(readInput(ecs.get_mut(world, player, game.player.Intent).?));
+    // Fixed steps, never raylib's raw dt: one long frame would otherwise
+    // apply a huge step, and dt=0 (first frame) makes flecs measure its own clock.
+    for (0..clock.advance(rl.getFrameTime())) |_| _ = ecs.progress(world, core.FixedClock.step_dt);
+    lift = @max(0, lift + axis(.e, .q) * (lift_base_rate + lift_gain * lift) * rl.getFrameTime());
+    return shovel_at;
+}
+
+/// What the view ray through `at` on screen meets, within reach of the camera
+/// (the debug lift can put everything out of reach). A stone or shroom it
+/// meets first takes the focus, and the ray then aims at no cell: only bare
+/// ground can be dug.
+fn aimAt(view: game.player.View, at: rl.Vector2) TerrainStream.Target {
+    const ray = scene.viewThrough(view, at);
+    const target = stream.targetAlong(ray.eye, ray.dir, game.player.reach);
+    game.focus.set(world, if (target == .prop) target.prop else null);
+    return target;
 }
 
 /// Opens or closes the menu.
@@ -240,7 +237,7 @@ fn pick(item: core.Menu.Item) void {
     switch (item) {
         .@"resume" => toggleMenu(),
         .free_mouse => {
-            aim.toggleFree();
+            aim.free = !aim.free;
             updateCursor();
         },
         .auto_walk => auto_walk = !auto_walk,
@@ -249,7 +246,6 @@ fn pick(item: core.Menu.Item) void {
             // On the web the page makes itself fullscreen, buttons and all,
             // where raylib would only take the canvas (web/shell.html).
             rl.toggleBorderlessWindowed();
-            settleMouse();
         },
         .info => show_info = !show_info,
         .hint => show_hint = !show_hint,
@@ -273,11 +269,12 @@ fn menuInput() void {
     if (rl.isKeyPressed(.down) or rl.isKeyPressed(.s) or rl.isGamepadButtonPressed(0, .left_face_down)) menu.move(1);
     if (rl.isKeyPressed(.enter) or rl.isKeyPressed(.kp_enter) or rl.isKeyPressed(.space) or
         rl.isGamepadButtonPressed(0, pad_pick)) return pick(menu.selected);
+    _ = updateAim(); // for `mouse_own`: the cursor's jump as the menu opens isn't a move
     const click = rl.isMouseButtonPressed(.left);
     const delta = rl.getMouseDelta();
-    const moved = rl.getTime() >= mouse_from and (delta.x != 0 or delta.y != 0);
+    const moved = aim.mouse_own and (delta.x != 0 or delta.y != 0);
     if (!click and !moved) return; // a resting mouse leaves the keys' selection
-    const layout: core.Menu.Layout = .init(.{ @floatFromInt(rl.getScreenWidth()), @floatFromInt(rl.getScreenHeight()) });
+    const layout: core.Menu.Layout = .init(pixels.screen());
     menu.selected = layout.itemAt(xy(rl.getMousePosition())) orelse return;
     if (click) pick(menu.selected);
 }
@@ -286,7 +283,8 @@ fn menuInput() void {
 /// free mouse (the shovel is the pointer), else locked. Call it when that
 /// changes. The aim starts over, as the cursor's lock and release move it.
 fn updateCursor() void {
-    settleMouse();
+    aim.recentre();
+    drag = .{};
     if (menu.open or aim.free) {
         rl.enableCursor();
         if (menu.open) rl.showCursor() else rl.hideCursor();
@@ -294,14 +292,6 @@ fn updateCursor() void {
         rl.showCursor(); // seen while unlocked (web), to click with
         rl.disableCursor();
     }
-}
-
-/// Forgets where the mouse was and ignores its motion for `cursor_settle`:
-/// it is about to jump.
-fn settleMouse() void {
-    aim.recentre();
-    drag = .{};
-    mouse_from = rl.getTime() + cursor_settle;
 }
 
 /// Whether the menu is open, for the web page to hide its buttons.
@@ -358,16 +348,8 @@ fn readInput(intent: *game.player.Intent) [2]f32 {
         .{ .by = .mouse, .at = xy(rl.getMousePosition()) }
     else
         null);
-    const shovel_at = aim.update(.{
-        .screen = .{ @floatFromInt(rl.getScreenWidth()), @floatFromInt(rl.getScreenHeight()) },
-        .mouse = xy(rl.getMousePosition()),
-        .touched = rl.getTouchPointCount() > 0,
-        .touch_id = rl.getTouchPointId(0),
-        .dragging = drag.held != null,
-        .sticks = sticks(),
-        .pad_button = padPressed(),
-    });
-    const m: [2]f32 = if (!aim.free and aim.mouse_own and rl.getTime() >= mouse_from) xy(rl.getMouseDelta()) else .{ 0, 0 };
+    const shovel_at = updateAim();
+    const m: [2]f32 = if (!aim.free and aim.mouse_own) xy(rl.getMouseDelta()) else .{ 0, 0 };
     intent.look_delta[0] -= (d[0] + m[0]) * mouse_sensitivity;
     intent.look_delta[1] -= (d[1] + m[1]) * mouse_sensitivity;
 
@@ -392,6 +374,21 @@ fn readInput(intent: *game.player.Intent) [2]f32 {
     intent.walk = walk;
     intent.look_rate = .{ turn[0] * turn_rate, turn[1] * turn_rate };
     return shovel_at;
+}
+
+/// Gives `aim` this frame's input.
+/// @returns {[2]f32} where the shovel's blade tip goes, px.
+fn updateAim() [2]f32 {
+    return aim.update(.{
+        .screen = pixels.screen(),
+        .mouse = xy(rl.getMousePosition()),
+        .touched = rl.getTouchPointCount() > 0,
+        .touch_id = rl.getTouchPointId(0),
+        .dragging = drag.held != null,
+        .sticks = sticks(),
+        .pad_button = padPressed(),
+        .dt = rl.getFrameTime(),
+    });
 }
 
 /// Gamepad 0's sticks (left x, y, right x, y), zero inside the deadzone or
