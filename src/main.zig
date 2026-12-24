@@ -76,9 +76,9 @@ var menu: core.Menu = .{};
 /// the cursor's jump neither turns the view nor moves the menu's selection.
 var mouse_from: f64 = 0;
 /// The FPS, CPU and draw count readout is shown.
-var show_info = true;
+var show_info = false;
 /// The controls hint is shown.
-var show_hint = true;
+var show_hint = false;
 /// The menu's "End game" was picked: the loop drivers in `main` stop.
 var ended = false;
 var stats: core.FrameStats = .{};
