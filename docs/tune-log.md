@@ -71,6 +71,7 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | trunk margin | `trees.trunk_margin` | at least 0.2 of the top's radius left bare | only the thickest trunks feel it |
 | far wood | `KINDS` in flora.rs: `far_twig` | branches from 0.3 (pine) and 0.25 (broadleaf) of the trunk's radius up | 0.35 for the broadleaf saves about 300 tris a tree, but limbs in view pop at the switch |
 | dissolve | `PropMesh.dissolve_distance` | the last 15 m before the fog's end | 0 tris; a dither test per pixel of every prop, and `discard` in its shader. Must stay above 0 |
+| near trees a frame | `TerrainStream.near_trees_per_frame` | 1 chunk | CPU and upload per frame, not tris; the others wait at the far level |
 | level of detail | `tree_mesh.near_distance` | 30 m | nearer: fewer full trees; the far wood is short of thin branches only |
 
 ## Shrooms (`core.shroom_mesh`, `core.shrooms`, `core.Species`)
@@ -139,7 +140,8 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
   round the spawn point 60,317 / 77,141. The 19 chunks: 367,793 by default if all were near.
   Far: fixture chunk 3,915 → 4,050, the 19 chunks 188,935 → 190,474. Measured.
 - CPU: building that fullest chunk's near mesh takes 6.3 ms natively, 7.8 with full needles.
-  Measured. The toggle rebuilds every near tree mesh in one frame.
+  Measured. At most one chunk's a frame (`TerrainStream.near_trees_per_frame`), nearest first,
+  so neither walking into thick woods nor the toggle builds several at once.
 
 ### 2026-12-24: pines have needles
 
