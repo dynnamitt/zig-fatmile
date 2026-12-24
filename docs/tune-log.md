@@ -29,8 +29,9 @@ The fixture chunk, measured on 2026-12-02; stones and infants on 2026-12-21
 |---|---|---|---|---|
 | terrain, own tris | 14 per cell | 127 cells | 1,778 | always, to the fog |
 | terrain, seam tris | — | 118 in the ring, a drawn subset | ≤ 118 | always |
-| trees, far | 315–2,268 (916 on average here) | 3 | 2,749 | always, to the fog |
-| trees, near | 2,101 on average here | 3 | 6,302 | within 30 m (+8 m kept) |
+| trees, far | 1,350 on average here | 3 | 4,050 | always, to the fog |
+| trees, near | 3,162 on average here | 3 | 9,487 | within 30 m (+8 m kept) |
+| trees, near, full pine needles on | 3,790 on average here | 3 | 11,371 | instead of the above |
 | stones, far | 16 | 595 | 9,520 | sent to the fog; each shown to 250 × its reach |
 | stones, near | 28 | 595 | 16,660 | within 20 m (+8 m kept) |
 | shrooms, far (youth to ancient) | 48 | 7 | 336 | always, to the fog |
@@ -48,12 +49,16 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 
 | knob | where | value | cost |
 |---|---|---|---|
-| tris per tree | `KINDS` in flora.rs: each habit's `form.depth`, `kids` and above all `minR` (the thinnest twig, 0.18–0.3) | near about 2,400 on average, far 1,524 in the middle | flora sweeps one tube per axis, twigs with 3 sides; a thicker `minR` ends the branches sooner. Dead stubs are cut out |
+| tris per tree | `KINDS` in flora.rs: each habit's `form.depth`, `kids` and above all `minR` (the thinnest twig, 0.18–0.3) | near about 3,200 on average (3,800 with full pine needles), far 1,670 | flora sweeps one tube per axis, twigs with 3 sides; a thicker `minR` ends the branches sooner. Dead stubs are cut out |
 | droop | `KINDS` in flora.rs: `gravity` | 0.1–0.3 | 0 tris; more droop and fewer pines fit the ground |
 | crown | `trees.max_crown` | 16 m | wider than this and the seed is dropped; the most `CellField` allows |
 | seeds a cell | `trees.max_seeds` | 24 | CPU: 2.5 are tried on average; 1 of 503 cells stayed bare |
 | seeds a frame | `TerrainStream.tree_seeds_per_frame` | 2 | CPU: at most 0.9 ms a seed natively. In the thickest woods a chunk waits up to 47 frames for its trees, still past the fog |
-| foliage | `KINDS` in flora.rs: `foliage` density, `perTip`; `widen` (28 for needles, 1.5 for leaves) | 1 tri a needle, 2 a leaf, turned to the eye by the shader (`PropMesh.asides`, 16 B a vertex) | wider needles cost fragments only |
+| foliage | `KINDS` in flora.rs: `foliage` density, `perTip`; `widen` (45 for needles: how wide a tuft opens; 1.5 for leaves) | a tuft a needle card, 2 tris a leaf, turned to the eye by the shader (`PropMesh.asides`, 16 B a vertex) | `widen` costs fragments only, and a wider tuft needs more room over the ground |
+| needles a tuft | `tree_mesh.far_needles` (3), `near_needles` (6), `full_needles` (9) | 1 tri each | about 430 tufts a pine: each step of `far_needles` is 430 tris a pine to the fog, of the others 430 within 30 m, sent whole at any distance |
+| full pine needles | `TerrainStream.full_needles` (menu, N) | off | on: up to `full_needles` a tuft within 30 m (`tree_mesh.Lod.near_full`), else up to `near_needles` |
+| needle years | `KINDS` in flora.rs: `foliage` `years` | 3 | the third year is the old, yellow and red ones near the trunk: about 7% of a pine's tufts |
+| needle width | `tree_mesh.needle_width` (0.22 of the tuft), narrowed by `tree_mesh.needleWidth` | full at `near_distance`, down to `tree_mesh.leastWidth` of it: half from 15 m in, a third from 10 m in with full needles | 0 tris; a few operations a vertex |
 | odds | `trees.wood_odds` | 0.55 | per cell in the thick of a wood; the main knob for how dense woods get |
 | woods | `trees.wood_scale` (220 m), `trees.wood_levels` ({0.49, 0.6}) | | a lower first level: less open ground, more trees everywhere |
 | clumps | `trees.clump_scale` (25 m), `trees.clump_levels` ({0.45, 0.6}), `trees.between_clumps` (0.06) | | more between the clumps: fuller woods |
@@ -66,6 +71,7 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | trunk margin | `trees.trunk_margin` | at least 0.2 of the top's radius left bare | only the thickest trunks feel it |
 | far wood | `KINDS` in flora.rs: `far_twig` | branches from 0.3 (pine) and 0.25 (broadleaf) of the trunk's radius up | 0.35 for the broadleaf saves about 300 tris a tree, but limbs in view pop at the switch |
 | dissolve | `PropMesh.dissolve_distance` | the last 15 m before the fog's end | 0 tris; a dither test per pixel of every prop, and `discard` in its shader. Must stay above 0 |
+| near trees a frame | `TerrainStream.near_trees_per_frame` | 1 chunk | CPU and upload per frame, not tris; the others wait at the far level |
 | level of detail | `tree_mesh.near_distance` | 30 m | nearer: fewer full trees; the far wood is short of thin branches only |
 
 ## Shrooms (`core.shroom_mesh`, `core.shrooms`, `core.Species`)
@@ -123,6 +129,35 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | trees | — | not built yet (#1) | — | todo |
 
 ## Log
+
+### 2026-12-24: full pine needles are a choice, and old needles
+
+- Up close a tuft now grows from 3 to 6 needles by default (`tree_mesh.near_needles`). The last
+  step, to 9 (`full_needles`), is the menu's "Full pine needles" (N), off at first.
+- Pines keep a third year of needles (`years` 2 → 3 in flora.rs), so there are old ones to colour
+  yellow and red: about 7% more tufts.
+- Near tris, default / full needles: fixture chunk 9,487 / 11,371; the fullest of the 19 chunks
+  round the spawn point 60,317 / 77,141. The 19 chunks: 367,793 by default if all were near.
+  Far: fixture chunk 3,915 → 4,050, the 19 chunks 188,935 → 190,474. Measured.
+- CPU: building that fullest chunk's near mesh takes 6.3 ms natively, 7.8 with full needles.
+  Measured. At most one chunk's a frame (`TerrainStream.near_trees_per_frame`), nearest first,
+  so neither walking into thick woods nor the toggle builds several at once.
+
+### 2026-12-24: pines have needles
+
+- A pine's needle card was one wide wedge and read as a leaf. It is now a tuft of slivers
+  pointed at both ends, 1 tri each: 3 from afar (`tree_mesh.far_needles`), and up close as many
+  as 9 (`near_needles`) that the prop shader grows in one after the other from 30 m to 10 m,
+  narrowing all of them alike, so a tuft covers as much and a needle is as wide on screen all
+  the way. At 30 m the near mesh's needles are the far mesh's: no pop.
+- Fixture chunk, 3 trees: 2,749 → 3,915 tris far, 6,302 → 10,966 near. The 19 chunks round
+  the spawn point, 114 trees of which 45 pines: 151,566 → 188,935 far, and 275,827 → 424,952 if
+  all were near. The fullest of them: 18,116 → 23,967 far, 33,171 → 75,068 near. Same draw
+  calls, same bytes a vertex. Measured.
+- CPU: building that fullest chunk's near mesh, in one frame, takes 8.5 ms natively, up from 3.2.
+  On the web, 24 s of auto-walk from the spawn point (which ends at a trunk) in headless
+  Chromium: 0.4 ms a frame in the middle as before, 14.7 to 17.6 ms in the worst one over two
+  runs, against 16.0. Not measured: the web in thick pine woods, and GPU time.
 
 ### 2026-12-23: props dissolve at the fog's end
 

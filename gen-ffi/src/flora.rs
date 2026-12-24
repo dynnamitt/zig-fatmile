@@ -13,7 +13,7 @@
 //! | | `bare` is how high the bare trunk goes up over its foot |
 //! | near wood | `n_vertices × 3 f32`, Y up, the trunk's foot at the origin; `n_tris × 3 u16`, counter-clockwise from outside; the trunk's first, one tube from the ground through the forks to its tip |
 //! | far wood | likewise, without the thin branches that foliage hides from afar (`Kind::far_twig`) |
-//! | cards | `n_cards` needles, leaves or buds, 32 B each as flora's `Card` lays them out: `3 f32 base`, `3 f32 tip`, `f32 width`, `u8 part` (2 needle, 3 leaf, 4 bud), `u8 year`, `u8 shade`, `u8 fading`. The game's shader widens each so it faces the camera |
+//! | cards | `n_cards` needles, leaves or buds, 32 B each as flora's `Card` lays them out: `3 f32 base`, `3 f32 tip`, `f32 width`, `u8 part` (2 needle, 3 leaf, 4 bud), `u8 year`, `u8 shade`, `u8 fading`. The game's shader widens a leaf so it faces the camera; a needle is drawn as a tuft (`core.TreeShape.Card.tuft`) |
 
 use flora_core::foliage::cards_of;
 use flora_core::growth::{Node, Tree, grow};
@@ -61,7 +61,8 @@ struct Kind {
     /// Each as likely as the next.
     habits: &'static [Habit],
     /// How many times wider than flora's its needles or leaves are: few
-    /// stand in for thousands.
+    /// stand in for thousands. A needle's is how wide the tuft gets that the
+    /// game draws for it (`core.TreeShape.Card.tuft`).
     widen: f32,
     /// Farthest a crown may reach, over the tree's height.
     max_reach: f32,
@@ -82,7 +83,7 @@ const KINDS: [Kind; 2] = [
         form: r#"{"class":"conifer",
             "form":{"trunkLen":10},
             "noise":{"death":0.08,"wobble":0.05},
-            "foliage":{"density":1,"years":2,"fascicle":1,"len":7,"spread":55,"buds":false}}"#,
+            "foliage":{"density":1,"years":3,"fascicle":1,"len":7,"spread":55,"buds":false}}"#,
         habits: &[
             // A young pine: whorls of level branches, shorter towards the top.
             Habit {
@@ -130,7 +131,7 @@ const KINDS: [Kind; 2] = [
                 prune: [0.24, 0.34],
             },
         ],
-        widen: 28.0,
+        widen: 45.0,
         max_reach: 0.5,
         far_twig: 0.3,
     },

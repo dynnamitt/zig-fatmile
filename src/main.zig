@@ -196,6 +196,7 @@ fn frame() void {
         .free_mouse = aim.free,
         .auto_walk = auto_walk,
         .outline = @tagName(outline.look),
+        .full_needles = stream.full_needles,
         .fullscreen = rl.isWindowState(.{ .borderless_windowed_mode = true }),
         .info = show_info,
         .hint = show_hint,
@@ -242,6 +243,7 @@ fn pick(item: core.Menu.Item) void {
         },
         .auto_walk => auto_walk = !auto_walk,
         .outline => outline.look = outline.look.next(),
+        .full_needles => stream.setFullNeedles(!stream.full_needles),
         .fullscreen => {
             // On the web the page makes itself fullscreen, buttons and all,
             // where raylib would only take the canvas (web/shell.html).

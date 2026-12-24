@@ -36,14 +36,19 @@ pub const prop_loads_per_frame = 1;
 /// chunk's trees stand takes about as long as a seed, and counts as one. A
 /// chunk gets its props once all trees that reach over it are grown.
 pub const tree_seeds_per_frame = 2;
+/// Most chunks whose trees get their near mesh per frame: in thick woods one
+/// takes up to half a frame. The trees that wait show at the far level, which
+/// looks the same where a near mesh is first needed.
+pub const near_trees_per_frame = 1;
 /// What `update` may do in one call.
 pub const Budget = struct {
     chunks: usize = loads_per_frame,
     props: usize = prop_loads_per_frame,
     tree_seeds: usize = tree_seeds_per_frame,
+    near_trees: usize = near_trees_per_frame,
 
     /// Everything in range at once, for before the first frame.
-    pub const all: Budget = .{ .chunks = std.math.maxInt(usize), .props = std.math.maxInt(usize), .tree_seeds = std.math.maxInt(usize) };
+    pub const all: Budget = .{ .chunks = std.math.maxInt(usize), .props = std.math.maxInt(usize), .tree_seeds = std.math.maxInt(usize), .near_trees = std.math.maxInt(usize) };
 };
 
 const Loaded = struct {
@@ -159,6 +164,9 @@ stale: bool = false,
 refresh_failure_logged: bool = false,
 /// Likewise for near and infant meshes that failed to build.
 near_failure_logged: bool = false,
+/// Whether pines near the eye go up to their finest needles
+/// (`core.tree_mesh.full_needles`); set by `setFullNeedles`.
+full_needles: bool = false,
 material: terrain_render.Material,
 prop_material: props_render.Material,
 
@@ -223,7 +231,7 @@ pub fn update(s: *TerrainStream, x: f32, z: f32, budget: Budget) void {
             break;
         };
     }
-    s.updateCloseMeshes(x, z);
+    s.updateCloseMeshes(x, z, budget.near_trees);
     if (!s.stale) return;
     if (s.refresh()) {
         s.refresh_failure_logged = false;
@@ -261,37 +269,82 @@ fn refresh(s: *TerrainStream) error{OutOfMemory}!void {
     s.stale = false;
 }
 
+/// The level of the trees' near meshes.
+fn nearTrees(s: *const TerrainStream) core.tree_mesh.Lod {
+    return if (s.full_needles) .near_full else .near;
+}
+
+/// Sets `full_needles`. The next `update`s rebuild the trees' near
+/// meshes, `near_trees_per_frame` at a time.
+pub fn setFullNeedles(s: *TerrainStream, on: bool) void {
+    s.full_needles = on;
+    s.prop_material.setNeedles(s.nearTrees());
+    for (s.loaded.items(.trees)) |*p| if (p.near) |m| {
+        rl.unloadMesh(m);
+        p.near = null;
+    };
+}
+
 /// Builds each chunk's near meshes while an eye at `x`, `z` is within the
-/// piece's `near_to`, and frees those it has moved away from. A chunk whose
+/// piece's `near_to`, and frees those it has moved away from. Of the trees',
+/// which cost the most, it builds at most `max_trees`, nearest first. A chunk whose
 /// near mesh can't be built shows those props at the far level (or, for
 /// infants, not at all), and tries again next frame; the first of a run of
 /// failing frames is logged.
-fn updateCloseMeshes(s: *TerrainStream, x: f32, z: f32) void {
+fn updateCloseMeshes(s: *TerrainStream, x: f32, z: f32, max_trees: usize) void {
     var failed = false;
     defer {
         if (failed and !s.near_failure_logged) std.log.err("out of memory: some near props show at the far level; retrying each frame", .{});
         s.near_failure_logged = failed;
     }
     for (std.enums.values(Kind)) |kind| {
-        for (s.loaded.items(.coord), s.loaded.items(.props), kind.pieces(s)) |coord, maybe_parent, *p| {
-            const parent = maybe_parent orelse continue;
-            const near_to = p.near_to orelse continue;
-            if (p.bounds.isEmpty()) continue;
-            const want = core.PropMesh.wanted(p.bounds, x, z, near_to, p.near != null);
-            if (want == (p.near != null)) continue;
+        for (kind.pieces(s), 0..) |*p, i| {
+            if (!s.nearIsWrong(i, p.*, x, z)) continue;
             if (p.near) |m| {
                 rl.unloadMesh(m);
                 p.near = null;
-                continue;
-            }
-            const cpu = s.nearMesh(coord, parent, kind) catch {
+            } else if (kind != .trees) s.buildNear(i, kind) catch {
                 failed = true;
-                continue;
             };
-            defer cpu.deinit(s.gpa);
-            p.near = props_render.upload(cpu);
         }
     }
+    for (0..max_trees) |_| {
+        const i = s.nearestWithoutNearTrees(x, z) orelse break;
+        s.buildNear(i, .trees) catch {
+            failed = true;
+            break;
+        };
+    }
+}
+
+/// Whether `p`, a piece of loaded chunk `i`, lacks a near mesh that an eye at
+/// `x`, `z` needs, or has one it no longer does.
+fn nearIsWrong(s: *const TerrainStream, i: usize, p: props_render.Piece, x: f32, z: f32) bool {
+    if (s.loaded.items(.props)[i] == null or p.bounds.isEmpty()) return false;
+    const near_to = p.near_to orelse return false;
+    return core.PropMesh.wanted(p.bounds, x, z, near_to, p.near != null) != (p.near != null);
+}
+
+/// The loaded chunk nearest `x`, `z` whose trees lack the near mesh they need.
+fn nearestWithoutNearTrees(s: *const TerrainStream, x: f32, z: f32) ?usize {
+    var best: ?usize = null;
+    var best_d: f32 = std.math.inf(f32);
+    for (s.loaded.items(.trees), 0..) |p, i| {
+        if (p.near != null or !s.nearIsWrong(i, p, x, z)) continue;
+        const d = p.bounds.distanceXz(x, z);
+        if (d < best_d) {
+            best = i;
+            best_d = d;
+        }
+    }
+    return best;
+}
+
+/// Builds the near mesh of loaded chunk `i`'s props of `kind`, which are spawned.
+fn buildNear(s: *TerrainStream, i: usize, kind: Kind) error{OutOfMemory}!void {
+    const cpu = try s.nearMesh(s.loaded.items(.coord)[i], s.loaded.items(.props)[i].?, kind);
+    defer cpu.deinit(s.gpa);
+    kind.pieces(s)[i].near = props_render.upload(cpu);
 }
 
 /// The loaded chunk nearest world point `x`, `z` whose props aren't spawned
@@ -334,7 +387,7 @@ fn addProps(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     const trees = try core.tree_mesh.build(s.gpa, s.planted_buf.items[0..own], .far, style);
     defer trees.deinit(s.gpa);
     try s.farMeshes(i);
-    s.loaded.items(.trees)[i] = .{ .bounds = trees.bounds(), .far = props_render.upload(trees), .near_to = core.tree_mesh.near_distance };
+    s.loaded.items(.trees)[i] = .{ .bounds = core.tree_mesh.bounds(s.planted_buf.items[0..own], trees), .far = props_render.upload(trees), .near_to = core.tree_mesh.near_distance };
     s.loaded.items(.props)[i] = parent;
 }
 
@@ -450,7 +503,7 @@ fn nearMesh(s: *TerrainStream, coord: core.Hex, parent: ecs.entity_t, kind: Kind
         .trees => {
             s.planted_buf.clearRetainingCapacity();
             const own = try s.forest.over(coord, s.gpa, &s.planted_buf);
-            return core.tree_mesh.build(s.gpa, s.planted_buf.items[0..own], .near, style);
+            return core.tree_mesh.build(s.gpa, s.planted_buf.items[0..own], s.nearTrees(), style);
         },
         .stones => {
             try s.collect(parent, core.Stone, &s.stone_buf);

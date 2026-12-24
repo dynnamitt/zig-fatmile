@@ -51,6 +51,8 @@ centers: []f32,
 /// 4 floats per vertex (a GPU tangent), or none if it has no cards
 /// (`Writer.card`): the way along its card, as long as the vertex lies to the
 /// side of it, so a shader can turn the card to the eye. Zero for the rest.
+/// The last is `rank` + 1 of a needle that thins out up close
+/// (`tree_mesh.needleWidth`), else 0.
 asides: []f32,
 
 pub fn vertexCount(m: PropMesh) usize {
@@ -166,42 +168,59 @@ pub const Writer = struct {
         w.lit(v, colors, v[1].sub(v[0]).cross(v[2].sub(v[0])).normalize());
     }
 
-    /// Tris `card` takes for one widest at `widest` along it.
-    pub fn cardTris(widest: f32) usize {
-        return if (widest > 0) 2 else 1;
+    /// Tris `card` takes.
+    pub const card_tris = 2;
+
+    /// A needle: a sliver pointed at both ends, one tri, one side of it the
+    /// line from `base` to `tip` and its third corner `width` off that, turned
+    /// to the eye by the shader. Only in a mesh of `initCards`.
+    /// @param rank {?usize} its place in its tuft, if it thins out up close
+    ///   (`tree_mesh.needleWidth`); null keeps it at `width`, for a mesh without
+    ///   the needles that would grow in to make up for it.
+    pub fn needle(w: *Writer, base: Vec3, tip: Vec3, width: f32, rank: ?usize, color: u32) void {
+        const along = tip.sub(base).normalize();
+        w.aside(.{ .zero, along.scale(width), .zero }, if (rank) |r| @floatFromInt(r + 1) else 0);
+        w.lit(.{ base, base.lerp(tip, needle_widest), tip }, @splat(color), skyward(along));
+    }
+
+    /// How far along a needle it is widest.
+    const needle_widest = 0.4;
+
+    /// The normal of a card along `along` that faces the sky as far as it can.
+    fn skyward(along: Vec3) Vec3 {
+        const normal = Vec3.up.sub(along.scale(along.y));
+        return if (normal.length() > 1e-3) normal.normalize() else .{ .x = 1, .y = 0, .z = 0 };
     }
 
     /// A flat kite round the line from `base` to `tip`, turned to the eye by
-    /// the shader, `width` wide where it's `widest` (`0..1` along the line; at
-    /// 0 it is one tri). Lit as if it faced the sky, as far as its line lets
-    /// it. Only in a mesh of `initCards`.
+    /// the shader, `width` wide where it's `widest` (`0..1` along the line).
+    /// Lit as if it faced the sky, as far as its line lets it. Only in a mesh of `initCards`.
     pub fn card(w: *Writer, base: Vec3, tip: Vec3, width: f32, widest: f32, color: u32) void {
         const along = tip.sub(base).normalize();
-        const normal = Vec3.up.sub(along.scale(along.y));
-        const lit_by = if (normal.length() > 1e-3) normal.normalize() else Vec3{ .x = 1, .y = 0, .z = 0 };
+        const lit_by = skyward(along);
         const middle = base.lerp(tip, widest);
         const right = along.scale(width / 2);
         const left = right.scale(-1);
         // Counter-clockwise as the eye sees them.
-        w.aside(.{ left, right, .zero });
+        w.aside(.{ left, right, .zero }, 0);
         w.lit(.{ middle, middle, tip }, @splat(color), lit_by);
-        if (cardTris(widest) == 1) return;
-        w.aside(.{ left, .zero, right });
+        w.aside(.{ left, .zero, right }, 0);
         w.lit(.{ middle, base, middle }, @splat(color), lit_by);
     }
 
-    /// Sets how far aside the next tri's corners lie (`asides`).
-    fn aside(w: *Writer, by: [3]Vec3) void {
-        for (by, 0..) |a, k| w.mesh.asides[(w.n * 3 + k) * 4 ..][0..4].* = .{ a.x, a.y, a.z, 0 };
+    /// Sets how far aside the next tri's corners lie, and its `last` (`asides`).
+    fn aside(w: *Writer, by: [3]Vec3, last: f32) void {
+        for (by, 0..) |a, k| w.mesh.asides[(w.n * 3 + k) * 4 ..][0..4].* = .{ a.x, a.y, a.z, last };
     }
 
     /// One tri, each vertex's colour lit by `normal`.
     fn lit(w: *Writer, v: [3]Vec3, colors: [3]u32, normal: Vec3) void {
         const light = w.style.light(normal) * w.shade;
+        const first = palette.shade(colors[0], light); // most tris have one colour
         for (v, colors, 0..) |p, color, k| {
             const i = w.n * 3 + k;
             w.mesh.positions[i * 3 ..][0..3].* = .{ p.x, p.y, p.z };
-            std.mem.writeInt(u32, w.mesh.colors[i * 4 ..][0..4], palette.shade(color, light), .big); // RGBA byte order
+            std.mem.writeInt(u32, w.mesh.colors[i * 4 ..][0..4], if (color == colors[0]) first else palette.shade(color, light), .big); // RGBA byte order
             w.mesh.colors[i * 4 + 3] = w.alpha;
             w.mesh.centers[i * 2 ..][0..2].* = .{ w.center.x, w.center.z };
         }
@@ -245,11 +264,10 @@ test "a writer lights each tri, tags it with its prop, and fills the mesh exactl
 }
 
 test "a card: its line, its corners aside, and room for them in the bounds" {
-    const n = Writer.cardTris(0) + Writer.cardTris(0.4);
-    try testing.expectEqual(3, n);
+    const n = 1 + Writer.card_tris;
     var w: Writer = try .initCards(testing.allocator, n + 1, .{});
     w.prop(.zero, 1, null);
-    w.card(.zero, .{ .x = 0, .y = 2, .z = 0 }, 0.5, 0, palette.sand);
+    w.needle(.zero, .{ .x = 0, .y = 2, .z = 0 }, 0.5, 4, palette.sand);
     w.card(.zero, .{ .x = 0, .y = 2, .z = 0 }, 1, 0.4, palette.sand);
     w.tri(.{ .zero, .up, .{ .x = 0, .y = 0, .z = 1 } }, palette.sand);
     const m = w.finish();
@@ -270,6 +288,7 @@ test "a card: its line, its corners aside, and room for them in the bounds" {
         }
         try testing.expectApproxEqAbs(0.5 * 2 / 2.0 + 1 * 2 / 2.0, area, 1e-3);
     }
+    for (0..n * 3) |v| try testing.expectEqual(if (v < 3) @as(f32, 5) else 0, m.asides[v * 4 + 3]);
     for (m.asides[n * 12 ..]) |a| try testing.expectEqual(0, a);
     const b = m.bounds();
     try testing.expectApproxEqAbs(-0.5, b.min.x, 1e-6);
