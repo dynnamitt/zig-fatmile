@@ -42,14 +42,6 @@ pub fn wanted(box: Aabb, x: f32, z: f32, distance: f32, has: bool) bool {
     return box.distanceXz(x, z) < distance + if (has) hysteresis else 0;
 }
 
-/// How wide a needle is `distance` from the eye, over its width at `full`
-/// metres and past them: narrower the nearer, so it's as wide on screen all
-/// the way, while more of its tuft show to cover as much.
-/// @param least {f32} the narrowest it gets.
-pub fn needleShare(distance: f32, full: f32, least: f32) f32 {
-    return std.math.clamp(distance / full, least, 1);
-}
-
 /// 3 floats per vertex.
 positions: []f32,
 /// RGBA bytes per vertex; the alpha byte is its prop's size (`Writer.prop`).
@@ -59,8 +51,8 @@ centers: []f32,
 /// 4 floats per vertex (a GPU tangent), or none if it has no cards
 /// (`Writer.card`): the way along its card, as long as the vertex lies to the
 /// side of it, so a shader can turn the card to the eye. Zero for the rest.
-/// The last is `rank` + 1 of a needle that thins out up close (`needleShare`),
-/// else 0.
+/// The last is `rank` + 1 of a needle that thins out up close
+/// (`tree_mesh.needleWidth`), else 0.
 asides: []f32,
 
 pub fn vertexCount(m: PropMesh) usize {
@@ -182,8 +174,9 @@ pub const Writer = struct {
     /// A needle: a sliver pointed at both ends, one tri, one side of it the
     /// line from `base` to `tip` and its third corner `width` off that, turned
     /// to the eye by the shader. Only in a mesh of `initCards`.
-    /// @param rank {?usize} its place in its tuft, if it thins out and may
-    ///   vanish by `needleShare`; null keeps it at `width`.
+    /// @param rank {?usize} its place in its tuft, if it thins out up close
+    ///   (`tree_mesh.needleWidth`); null keeps it at `width`, for a mesh without
+    ///   the needles that would grow in to make up for it.
     pub fn needle(w: *Writer, base: Vec3, tip: Vec3, width: f32, rank: ?usize, color: u32) void {
         const along = tip.sub(base).normalize();
         w.aside(.{ .zero, along.scale(width), .zero }, if (rank) |r| @floatFromInt(r + 1) else 0);
@@ -200,8 +193,8 @@ pub const Writer = struct {
     }
 
     /// A flat kite round the line from `base` to `tip`, turned to the eye by
-    /// the shader, `width` wide where it's `widest` (`0..1` along the line). Lit as if it faced the sky, as far as its line lets
-    /// it. Only in a mesh of `initCards`.
+    /// the shader, `width` wide where it's `widest` (`0..1` along the line).
+    /// Lit as if it faced the sky, as far as its line lets it. Only in a mesh of `initCards`.
     pub fn card(w: *Writer, base: Vec3, tip: Vec3, width: f32, widest: f32, color: u32) void {
         const along = tip.sub(base).normalize();
         const lit_by = skyward(along);

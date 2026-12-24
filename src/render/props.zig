@@ -50,15 +50,15 @@ const vs_body =
     \\    // it (core.PropMesh.asides); zero for all else.
     \\    vec3 p = vertexPosition;
     \\    float aside = hasCards * length(vertexTangent.xyz);
-    \\    // A tuft's needles (core.PropMesh.needleShare): the nearer, the
-    \\    // narrower, and the more of them grow in. By the tree's distance too,
-    \\    // so all of it meets the far mesh as it is there.
-    \\    if (vertexTangent.w > 0.0) {
-    \\        float share = clamp(max(d, length(viewPos - p)) / needles.x, needles.y, 1.0);
-    \\        aside *= share * clamp(needles.z / share - (vertexTangent.w - 1.0), 0.0, 1.0);
-    \\    }
     \\    if (aside > 0.0) {
-    \\        vec3 side = cross(vertexTangent.xyz, viewPos - p);
+    \\        vec3 eye = viewPos - p;
+    \\        // core.tree_mesh.needleWidth, for a near tuft's needles. By the
+    \\        // tree's distance too, so all of it meets the far mesh as it is there.
+    \\        if (vertexTangent.w > 0.0) {
+    \\            float share = clamp(max(d, length(eye)) / needles.x, needles.y, 1.0);
+    \\            aside *= share * clamp(needles.z / share - (vertexTangent.w - 1.0), 0.0, 1.0);
+    \\        }
+    \\        vec3 side = cross(vertexTangent.xyz, eye);
     \\        p += side * (aside / max(length(side), 1e-6));
     \\    }
     \\    gl_Position = show ? mvp * vec4(p, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
@@ -124,8 +124,7 @@ pub const Material = struct {
         const gone = core.PropMesh.far_distance;
         const dissolve: [2]f32 = .{ gone - core.PropMesh.dissolve_distance, gone };
         rl.setShaderValue(shader, rl.getShaderLocation(shader, "dissolve"), &dissolve, .vec2);
-        const few: f32 = core.tree_mesh.far_needles;
-        const needles: [3]f32 = .{ core.tree_mesh.near_distance, few / core.tree_mesh.near_needles, few };
+        const needles: [3]f32 = .{ core.tree_mesh.near_distance, core.tree_mesh.least_width, core.tree_mesh.far_needles };
         rl.setShaderValue(shader, rl.getShaderLocation(shader, "needles"), &needles, .vec3);
         var material = try rl.loadMaterialDefault();
         material.shader = shader;

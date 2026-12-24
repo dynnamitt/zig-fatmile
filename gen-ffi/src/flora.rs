@@ -13,7 +13,7 @@
 //! | | `bare` is how high the bare trunk goes up over its foot |
 //! | near wood | `n_vertices × 3 f32`, Y up, the trunk's foot at the origin; `n_tris × 3 u16`, counter-clockwise from outside; the trunk's first, one tube from the ground through the forks to its tip |
 //! | far wood | likewise, without the thin branches that foliage hides from afar (`Kind::far_twig`) |
-//! | cards | `n_cards` needles, leaves or buds, 32 B each as flora's `Card` lays them out: `3 f32 base`, `3 f32 tip`, `f32 width`, `u8 part` (2 needle, 3 leaf, 4 bud), `u8 year`, `u8 shade`, `u8 fading`. The game's shader widens each so it faces the camera |
+//! | cards | `n_cards` needles, leaves or buds, 32 B each as flora's `Card` lays them out: `3 f32 base`, `3 f32 tip`, `f32 width`, `u8 part` (2 needle, 3 leaf, 4 bud), `u8 year`, `u8 shade`, `u8 fading`. The game's shader widens a leaf so it faces the camera; a needle is drawn as a tuft (`core.TreeShape.Card.tuft`) |
 
 use flora_core::foliage::cards_of;
 use flora_core::growth::{Node, Tree, grow};

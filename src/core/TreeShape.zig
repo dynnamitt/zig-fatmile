@@ -41,7 +41,8 @@ pub const Card = extern struct {
     shade: u8,
     fading: u8,
 
-    /// How far along its line it is widest, `0..1`, as flora has it.
+    /// How far along its line it is widest, `0..1`: a leaf or bud as flora
+    /// has it, a needle's tuft at its tips.
     pub fn widest(c: Card) f32 {
         return switch (c.part) {
             .leaf => 0.4,
@@ -77,12 +78,12 @@ pub const Card = extern struct {
         /// Needle `rank`; the first few are spread as evenly as all of them.
         pub fn needle(t: Tuft, rank: usize) struct { tip: Vec3, tone: f32 } {
             const n: f32 = @floatFromInt(rank + 1);
-            const turn = fraction(t.own + n * golden);
+            const turn = @mod(t.own + n * golden, 1);
             const angle = std.math.tau * turn;
             const out = t.sides[0].scale(@cos(angle)).add(t.sides[1].scale(@sin(angle)));
             return .{
-                .tip = t.base.add(t.line.scale(1 - 0.2 * fraction(n * std.math.sqrt2)))
-                    .add(out.scale(0.5 + 0.5 * fraction(n * golden))),
+                .tip = t.base.add(t.line.scale(1 - 0.2 * @mod(n * std.math.sqrt2, 1)))
+                    .add(out.scale(0.5 + 0.5 * @mod(n * golden, 1))),
                 .tone = turn,
             };
         }
@@ -90,10 +91,6 @@ pub const Card = extern struct {
 
     /// Steps of this share of a circle never line up.
     const golden = std.math.phi - 1;
-
-    fn fraction(v: f32) f32 {
-        return v - @floor(v);
-    }
 
     /// How far its edge may hang below its line, whichever way it is turned.
     fn hang(c: Card) f32 {

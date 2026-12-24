@@ -8,7 +8,7 @@
 //!   foliage; see `docs/tune-log.md` for the figures.
 //! - `near`: with all of its wood, within `near_distance`. A tuft starts there
 //!   as the far one; coming closer, more of its `near_needles` grow in while
-//!   all get narrower (`PropMesh.needleShare`), so it covers as much.
+//!   all get narrower (`needleWidth`), so it covers as much.
 const std = @import("std");
 const ChunkMesh = @import("ChunkMesh.zig");
 const PropMesh = @import("PropMesh.zig");
@@ -23,6 +23,9 @@ pub const near_distance: f32 = 30;
 /// Needles a tuft, from afar and at the most up close.
 pub const far_needles = 3;
 pub const near_needles = 9;
+/// The narrowest a needle gets up close, over its width from afar: with all of
+/// its tuft shown, that covers as much.
+pub const least_width = @as(f32, far_needles) / near_needles;
 /// How wide a needle is from afar, over its tuft's width.
 const needle_width: f32 = 0.22;
 /// How far needles and leaves stray from their colour, as a fraction, so a
@@ -41,6 +44,15 @@ fn needles(lod: PropMesh.Lod) usize {
         .near => near_needles,
         .far => far_needles,
     };
+}
+
+/// How wide the near mesh's needle `rank` is `distance` from the eye, over its
+/// width from afar: narrower the nearer, so it's as wide on screen all the way,
+/// while more of its tuft grow in, one by one, to cover as much. The prop shader
+/// (`render/props.zig`) does the same: change both together.
+pub fn needleWidth(distance: f32, rank: usize) f32 {
+    const share = std.math.clamp(distance / near_distance, least_width, 1);
+    return share * std.math.clamp(far_needles / share - @as(f32, @floatFromInt(rank)), 0, 1);
 }
 
 /// The box round `trees` at both levels, for culling.
@@ -124,15 +136,12 @@ test "a tree's mesh: its wood and every card, round its foot, less of it from af
 }
 
 test "a tuft's needles cover as much at any distance, and are the far ones where the levels meet" {
-    const least = @as(f32, far_needles) / near_needles;
     for ([_]f32{ 1, 8, 10, 13.7, 22, near_distance, 60 }) |d| {
-        const share = PropMesh.needleShare(d, near_distance, least);
         var sum: f32 = 0;
-        // As the prop shader widens each.
         for (0..near_needles) |rank| {
-            const shown = std.math.clamp(far_needles / share - @as(f32, @floatFromInt(rank)), 0, 1);
-            if (d >= near_distance) try testing.expectEqual(@as(f32, if (rank < far_needles) 1 else 0), shown);
-            sum += share * shown;
+            const width = needleWidth(d, rank);
+            if (d >= near_distance) try testing.expectEqual(@as(f32, if (rank < far_needles) 1 else 0), width);
+            sum += width;
         }
         try testing.expectApproxEqAbs(far_needles, sum, 1e-4);
     }

@@ -55,7 +55,7 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | seeds a frame | `TerrainStream.tree_seeds_per_frame` | 2 | CPU: at most 0.9 ms a seed natively. In the thickest woods a chunk waits up to 47 frames for its trees, still past the fog |
 | foliage | `KINDS` in flora.rs: `foliage` density, `perTip`; `widen` (45 for needles: how wide a tuft opens; 1.5 for leaves) | a tuft a needle card, 2 tris a leaf, turned to the eye by the shader (`PropMesh.asides`, 16 B a vertex) | `widen` costs fragments only, and a wider tuft needs more room over the ground |
 | needles a tuft | `tree_mesh.far_needles` (3), `tree_mesh.near_needles` (9) | 1 tri each | about 400 tufts a pine: each step of `far_needles` is 400 tris a pine to the fog, of `near_needles` 400 within 30 m, sent whole at any distance |
-| needle width | `tree_mesh.needle_width` (0.22 of the tuft), narrowed by `PropMesh.needleShare` | full at `near_distance`, down to `far_needles / near_needles` of it from 10 m in | 0 tris; a few operations a vertex |
+| needle width | `tree_mesh.needle_width` (0.22 of the tuft), narrowed by `tree_mesh.needleWidth` | full at `near_distance`, down to `tree_mesh.least_width` of it from 10 m in | 0 tris; a few operations a vertex |
 | odds | `trees.wood_odds` | 0.55 | per cell in the thick of a wood; the main knob for how dense woods get |
 | woods | `trees.wood_scale` (220 m), `trees.wood_levels` ({0.49, 0.6}) | | a lower first level: less open ground, more trees everywhere |
 | clumps | `trees.clump_scale` (25 m), `trees.clump_levels` ({0.45, 0.6}), `trees.between_clumps` (0.06) | | more between the clumps: fuller woods |
