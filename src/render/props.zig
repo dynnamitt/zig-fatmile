@@ -30,6 +30,7 @@ const vs_body =
     \\uniform float sizeCull;
     \\uniform float hasCards;
     \\uniform vec2 dissolve;
+    \\uniform vec3 needles;
     \\OUT vec4 color;
     \\OUT float fog;
     \\OUT float shown;
@@ -49,6 +50,13 @@ const vs_body =
     \\    // it (core.PropMesh.asides); zero for all else.
     \\    vec3 p = vertexPosition;
     \\    float aside = hasCards * length(vertexTangent.xyz);
+    \\    // A tuft's needles (core.PropMesh.needleShare): the nearer, the
+    \\    // narrower, and the more of them grow in. By the tree's distance too,
+    \\    // so all of it meets the far mesh as it is there.
+    \\    if (vertexTangent.w > 0.0) {
+    \\        float share = clamp(max(d, length(viewPos - p)) / needles.x, needles.y, 1.0);
+    \\        aside *= share * clamp(needles.z / share - (vertexTangent.w - 1.0), 0.0, 1.0);
+    \\    }
     \\    if (aside > 0.0) {
     \\        vec3 side = cross(vertexTangent.xyz, viewPos - p);
     \\        p += side * (aside / max(length(side), 1e-6));
@@ -116,6 +124,9 @@ pub const Material = struct {
         const gone = core.PropMesh.far_distance;
         const dissolve: [2]f32 = .{ gone - core.PropMesh.dissolve_distance, gone };
         rl.setShaderValue(shader, rl.getShaderLocation(shader, "dissolve"), &dissolve, .vec2);
+        const few: f32 = core.tree_mesh.far_needles;
+        const needles: [3]f32 = .{ core.tree_mesh.near_distance, few / core.tree_mesh.near_needles, few };
+        rl.setShaderValue(shader, rl.getShaderLocation(shader, "needles"), &needles, .vec3);
         var material = try rl.loadMaterialDefault();
         material.shader = shader;
         return .{

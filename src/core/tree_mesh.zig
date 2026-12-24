@@ -1,20 +1,30 @@
 //! Trees' tris for the GPU: their shapes (`TreeShape`), scaled, turned and
 //! moved to where each stands, lit like every prop. Needles and leaves are
-//! cards that the shader turns to the eye, the same ones at both levels:
+//! cards that the shader turns to the eye. Leaves are the same at both
+//! levels; each needle card is a tuft of slivers (`TreeShape.Card.tuft`):
 //!
-//! - `near`: with all of its wood, within `near_distance`.
-//! - `far`: with its thick wood alone, from there out to the fog. The thin
-//!   branches are behind the foliage; see `docs/tune-log.md` for the figures.
+//! - `far`: with its thick wood alone and `far_needles` a tuft, from
+//!   `near_distance` out to the fog. The thin branches are behind the
+//!   foliage; see `docs/tune-log.md` for the figures.
+//! - `near`: with all of its wood, within `near_distance`. A tuft starts there
+//!   as the far one; coming closer, more of its `near_needles` grow in while
+//!   all get narrower (`PropMesh.needleShare`), so it covers as much.
 const std = @import("std");
 const ChunkMesh = @import("ChunkMesh.zig");
 const PropMesh = @import("PropMesh.zig");
 const TreeShape = @import("TreeShape.zig");
+const Aabb = @import("Aabb.zig");
 const palette = @import("palette.zig");
 const Planted = @import("trees.zig").Planted;
 
 /// Trees nearer the eye than this (horizontally, in metres) show their thin
 /// branches.
 pub const near_distance: f32 = 30;
+/// Needles a tuft, from afar and at the most up close.
+pub const far_needles = 3;
+pub const near_needles = 9;
+/// How wide a needle is from afar, over its tuft's width.
+const needle_width: f32 = 0.22;
 /// How far needles and leaves stray from their colour, as a fraction, so a
 /// crown isn't one flat patch.
 const foliage_spread: f32 = 0.14;
@@ -22,8 +32,26 @@ const foliage_spread: f32 = 0.14;
 /// Tris one tree of `shape` is drawn with at level `lod`.
 pub fn tris(shape: TreeShape, lod: PropMesh.Lod) usize {
     var n = woodOf(shape, lod).tris.len;
-    for (shape.cards) |c| n += PropMesh.Writer.cardTris(c.widest());
+    for (shape.cards) |c| n += if (c.part == .needle) needles(lod) else PropMesh.Writer.card_tris;
     return n;
+}
+
+fn needles(lod: PropMesh.Lod) usize {
+    return switch (lod) {
+        .near => near_needles,
+        .far => far_needles,
+    };
+}
+
+/// The box round `trees` at both levels, for culling.
+/// @param far {PropMesh} their far mesh: the near one's needles reach past it
+///   by no more than a tuft's width.
+pub fn bounds(trees: []const Planted, far: PropMesh) Aabb {
+    var widest: f32 = 0;
+    for (trees) |p| for (p.shape.cards) |c| {
+        if (c.part == .needle) widest = @max(widest, c.width * p.tree.radius);
+    };
+    return far.bounds().grown(widest);
 }
 
 fn woodOf(shape: TreeShape, lod: PropMesh.Lod) TreeShape.Wood {
@@ -49,12 +77,23 @@ pub fn build(gpa: std.mem.Allocator, trees: []const Planted, lod: PropMesh.Lod, 
             w.tri(v, palette.tree_bark[kind]);
         }
         for (planted.shape.cards) |c| {
-            const tone = @as(f32, @floatFromInt(c.shade)) / 127.5 - 1;
-            const color = palette.scale(palette.tree_foliage[kind], 1 + foliage_spread * tone);
-            w.card(t.toWorld(c.base), t.toWorld(c.tip), c.width * t.radius, c.widest(), color);
+            const base = t.toWorld(c.base);
+            if (c.part == .needle) {
+                const tuft = c.tuft();
+                for (0..needles(lod)) |rank| {
+                    const needle = tuft.needle(rank);
+                    w.needle(base, t.toWorld(needle.tip), needle_width * c.width * t.radius, if (lod == .near) rank else null, foliage(kind, needle.tone));
+                }
+            } else w.card(base, t.toWorld(c.tip), c.width * t.radius, c.widest(), foliage(kind, @as(f32, @floatFromInt(c.shade)) / 255));
         }
     }
     return w.finish();
+}
+
+/// The colour of a needle or leaf of species `kind`, `tone` (`0..1`) from dark
+/// to light.
+fn foliage(kind: usize, tone: f32) u32 {
+    return palette.scale(palette.tree_foliage[kind], 1 + foliage_spread * (2 * tone - 1));
 }
 
 const testing = std.testing;
@@ -65,19 +104,36 @@ test "a tree's mesh: its wood and every card, round its foot, less of it from af
         const shape = try TreeShape.parse(testing.allocator, test_data.trees[i]);
         defer shape.deinit(testing.allocator);
         const planted: Planted = .{ .tree = .forTest(20, -8, 1.5), .shape = shape };
-        var boxes: [2]@import("Aabb.zig") = undefined;
+        var boxes: [2]Aabb = undefined;
+        var whole: Aabb = undefined;
         for ([_]PropMesh.Lod{ .near, .far }, &boxes) |lod, *b| {
             const m = try build(testing.allocator, &.{ planted, planted }, lod, .{});
             defer m.deinit(testing.allocator);
             try testing.expectEqual(2 * 3 * tris(shape, lod), m.vertexCount());
             b.* = m.bounds();
+            if (lod == .far) whole = bounds(&.{planted}, m);
             try testing.expect(b.max.y >= shape.height * 1.5 - 1e-3);
             try testing.expect(b.max.x <= 20 + shape.reach * 1.5 + 2 and b.min.x >= 20 - shape.reach * 1.5 - 2);
             try testing.expectEqual(20, m.centers[0]);
             try testing.expectEqual(0xFF, m.colors[3]); // never size-culled
         }
         try testing.expect(tris(shape, .far) < tris(shape, .near));
-        // Culled by the far one's box alone, near mesh or not.
-        try testing.expectEqual(boxes[1], boxes[1].join(boxes[0]));
+        // Culled by one box, near mesh or not.
+        for (boxes) |b| try testing.expectEqual(whole, whole.join(b));
+    }
+}
+
+test "a tuft's needles cover as much at any distance, and are the far ones where the levels meet" {
+    const least = @as(f32, far_needles) / near_needles;
+    for ([_]f32{ 1, 8, 10, 13.7, 22, near_distance, 60 }) |d| {
+        const share = PropMesh.needleShare(d, near_distance, least);
+        var sum: f32 = 0;
+        // As the prop shader widens each.
+        for (0..near_needles) |rank| {
+            const shown = std.math.clamp(far_needles / share - @as(f32, @floatFromInt(rank)), 0, 1);
+            if (d >= near_distance) try testing.expectEqual(@as(f32, if (rank < far_needles) 1 else 0), shown);
+            sum += share * shown;
+        }
+        try testing.expectApproxEqAbs(far_needles, sum, 1e-4);
     }
 }

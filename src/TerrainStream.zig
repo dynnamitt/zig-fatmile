@@ -334,7 +334,7 @@ fn addProps(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     const trees = try core.tree_mesh.build(s.gpa, s.planted_buf.items[0..own], .far, style);
     defer trees.deinit(s.gpa);
     try s.farMeshes(i);
-    s.loaded.items(.trees)[i] = .{ .bounds = trees.bounds(), .far = props_render.upload(trees), .near_to = core.tree_mesh.near_distance };
+    s.loaded.items(.trees)[i] = .{ .bounds = core.tree_mesh.bounds(s.planted_buf.items[0..own], trees), .far = props_render.upload(trees), .near_to = core.tree_mesh.near_distance };
     s.loaded.items(.props)[i] = parent;
 }
 

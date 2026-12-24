@@ -61,7 +61,8 @@ struct Kind {
     /// Each as likely as the next.
     habits: &'static [Habit],
     /// How many times wider than flora's its needles or leaves are: few
-    /// stand in for thousands.
+    /// stand in for thousands. A needle's is how wide the tuft gets that the
+    /// game draws for it (`core.TreeShape.Card.tuft`).
     widen: f32,
     /// Farthest a crown may reach, over the tree's height.
     max_reach: f32,
@@ -130,7 +131,7 @@ const KINDS: [Kind; 2] = [
                 prune: [0.24, 0.34],
             },
         ],
-        widen: 28.0,
+        widen: 45.0,
         max_reach: 0.5,
         far_twig: 0.3,
     },

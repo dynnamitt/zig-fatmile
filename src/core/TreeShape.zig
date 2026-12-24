@@ -26,12 +26,13 @@ pub const Wood = struct {
     }
 };
 
-/// A needle, leaf or bud: a line with a width, as flora's `Card`. It is drawn
-/// as a kite round that line which faces the camera (`PropMesh.Writer.card`).
+/// A needle, leaf or bud: a line with a width, as flora's `Card`. A leaf or
+/// bud is drawn as a kite round that line which faces the camera
+/// (`PropMesh.Writer.card`), a needle as a tuft of thin ones (`tuft`).
 pub const Card = extern struct {
     base: Vec3,
     tip: Vec3,
-    /// How wide it is at its widest.
+    /// How wide it is at its widest; for a needle, its tuft at the tips.
     width: f32,
     part: enum(u8) { needle = 2, leaf = 3, bud = 4, _ },
     /// A needle's age.
@@ -45,8 +46,53 @@ pub const Card = extern struct {
         return switch (c.part) {
             .leaf => 0.4,
             .bud => 0.3,
-            else => 0,
+            else => 1,
         };
+    }
+
+    /// The tuft drawn for a needle card.
+    pub fn tuft(c: Card) Tuft {
+        const line = c.tip.sub(c.base);
+        const along = line.normalize();
+        const across = along.cross(if (@abs(along.y) < 0.9) .up else .{ .x = 1, .y = 0, .z = 0 }).normalize();
+        const r = c.width / 2;
+        return .{
+            .base = c.base,
+            .line = line,
+            .sides = .{ across.scale(r), along.cross(across).scale(r) },
+            .own = @as(f32, @floatFromInt(c.shade)) / 256,
+        };
+    }
+
+    /// Needles that all start at the card's base and open round its line,
+    /// within a cone as wide as the card at its tip.
+    pub const Tuft = struct {
+        base: Vec3,
+        line: Vec3,
+        /// Two ways out from the line, square to it, as long as the cone is wide.
+        sides: [2]Vec3,
+        /// A random number of its own, `0..1`.
+        own: f32,
+
+        /// Needle `rank`; the first few are spread as evenly as all of them.
+        pub fn needle(t: Tuft, rank: usize) struct { tip: Vec3, tone: f32 } {
+            const n: f32 = @floatFromInt(rank + 1);
+            const turn = fraction(t.own + n * golden);
+            const angle = std.math.tau * turn;
+            const out = t.sides[0].scale(@cos(angle)).add(t.sides[1].scale(@sin(angle)));
+            return .{
+                .tip = t.base.add(t.line.scale(1 - 0.2 * fraction(n * std.math.sqrt2)))
+                    .add(out.scale(0.5 + 0.5 * fraction(n * golden))),
+                .tone = turn,
+            };
+        }
+    };
+
+    /// Steps of this share of a circle never line up.
+    const golden = std.math.phi - 1;
+
+    fn fraction(v: f32) f32 {
+        return v - @floor(v);
     }
 
     /// How far its edge may hang below its line, whichever way it is turned.
@@ -67,7 +113,7 @@ pub const Card = extern struct {
         const tip = c.tip.sub(down);
         const middle = base.lerp(tip, c.widest());
         var out: Polygon = .of(.{ middle.sub(side), tip, middle.add(side) });
-        if (c.widest() > 0) out.push(base);
+        out.push(base);
         return out;
     }
 };
@@ -379,7 +425,7 @@ test "the fixture's trees: both species, trunk first, a hexagon for a foot" {
         defer s.deinit(testing.allocator);
         per[@backingInt(s.species)] += 1;
         try testing.expect(s.cards.len >= 200 and s.far.tris.len < s.near.tris.len);
-        for (s.cards) |c| try testing.expectEqual(if (s.species == .pine) @as(f32, 0) else 0.4, c.widest());
+        for (s.cards) |c| try testing.expectEqual(if (s.species == .pine) @as(f32, 1) else 0.4, c.widest());
         try testing.expect(s.trunk_height > 2 and s.trunk_height < s.height);
         // Its foot is a hexagon with a corner on +x, as the cells' tops are.
         for (s.near.vertices[0..6], s.far.vertices[0..6]) |v, w| {
@@ -390,6 +436,15 @@ test "the fixture's trees: both species, trunk first, a hexagon for a foot" {
         // What `trees.plant` turns misfits away by.
         for (s.near.tris[s.n_trunk..]) |t| for (s.near.corners(t)) |c| try testing.expect(c.y >= s.lowest.y);
         for (s.cards) |c| for (facing(c, .{ .x = 3, .y = 1, .z = -2 })) |p| try testing.expect(p.y >= s.lowest.y - 1e-4);
+        if (s.species == .pine) for (s.cards) |c| for (0..20) |rank| {
+            const tip = c.tuft().needle(rank).tip;
+            try testing.expect(tip.y >= s.lowest.y - 1e-4);
+            // Within the tuft's cone.
+            const along = c.tip.sub(c.base).normalize();
+            const d = tip.sub(c.base);
+            try testing.expect(d.sub(along.scale(d.dot(along))).length() <= c.width / 2 + 1e-4);
+            try testing.expect(d.dot(along) <= c.tip.sub(c.base).length() + 1e-4);
+        };
     }
     try testing.expect(per[0] >= 4 and per[1] >= 4);
 }
