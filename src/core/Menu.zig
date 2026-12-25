@@ -16,15 +16,16 @@ pub const Page = enum {
 
 /// Everything a page can list; `items` says which and in what order.
 pub const Item = enum {
-    /// Start at the title, else resume.
-    play,
+    start,
+    @"resume",
     back_to_spawn,
     display,
     seed,
     sound,
     controls,
-    /// Quit at the title, else end the game, which leads there.
-    leave,
+    /// Back to the title.
+    end_game,
+    quit,
 
     fullscreen,
     outline,
@@ -88,8 +89,9 @@ open: bool = true,
 /// A game is going on, else the title world lies behind the menu.
 playing: bool = false,
 page: Page = .root,
-selected: Item = .play,
-/// Up, down, left and right change the seed, not the selection.
+selected: Item = .start,
+/// Up, down, left and right change the seed, not the selection. Only while
+/// the digits are selected.
 editing: bool = false,
 /// The world the next game is played in.
 number: SeedEntry = .{},
@@ -98,9 +100,9 @@ number: SeedEntry = .{},
 pub fn items(m: Menu) []const Item {
     return switch (m.page) {
         .root => if (m.playing)
-            &.{ .play, .back_to_spawn, .display, .seed, .sound, .controls, .leave }
+            &.{ .@"resume", .back_to_spawn, .display, .seed, .sound, .controls, .end_game }
         else
-            &.{ .play, .display, .seed, .sound, .controls, .leave },
+            &.{ .start, .display, .seed, .sound, .controls, .quit },
         .display => &.{ .fullscreen, .outline, .full_needles, .back },
         // The number is fixed once its world is being played.
         .seed => if (m.playing) &.{.back} else &.{ .digits, .random_seed, .default_seed, .back },
@@ -119,9 +121,25 @@ pub fn lines(m: Menu) usize {
     };
 }
 
+/// The `n`th of those lines, but for the Controls page, which lists `controls`.
+/// @param buf {*[max_line]u8} may hold the text.
+pub fn line(m: *const Menu, n: usize, buf: *[max_line]u8) []const u8 {
+    return switch (m.page) {
+        .root, .display, .controls => unreachable,
+        .seed => switch (n) {
+            0 => std.fmt.bufPrint(buf, "This world is {s}", .{&m.number.digits}) catch unreachable,
+            1 => "End the game to change it",
+            else => unreachable,
+        },
+        .sound => "No sounds yet",
+    };
+}
+pub const max_line = 32;
+
 /// Starts or ends a game: closes the menu, or opens it at the title.
 pub fn enter(m: *Menu, playing: bool) void {
     m.* = .{ .open = !playing, .playing = playing, .number = m.number };
+    m.selected = m.items()[0];
 }
 
 /// Shows `page` with its first item selected; the root with the item that
@@ -140,9 +158,8 @@ pub fn show(m: *Menu, page: Page) void {
 /// root, to the game. At the title's root it does nothing.
 pub fn back(m: *Menu) void {
     if (!m.open) {
+        m.enter(true); // a closed menu means a game
         m.open = true;
-        m.page = .root;
-        m.selected = m.items()[0];
     } else if (m.editing) {
         m.editing = false;
     } else if (m.page != .root) {
@@ -152,22 +169,48 @@ pub fn back(m: *Menu) void {
     }
 }
 
-/// Moves the selection `by` items down (negative: up), wrapping round.
-pub fn move(m: *Menu, by: i32) void {
+/// Down by `by` (negative: up): changes the digit at the cursor while
+/// editing, else moves the selection, wrapping round.
+pub fn down(m: *Menu, by: i32) void {
+    if (m.editing) return m.number.step(-by);
     const all = m.items();
     const now: i32 = @intCast(std.mem.findScalar(Item, all, m.selected) orelse 0);
     m.selected = all[@intCast(@mod(now + by, @as(i32, @intCast(all.len))))];
+}
+
+/// Right by `by` (negative: left): moves the cursor over the selected digits.
+/// The first time it only shows it.
+pub fn right(m: *Menu, by: i32) void {
+    if (m.selected != .digits) return;
+    if (m.editing) m.number.move(by);
+    m.editing = true;
+}
+
+/// Types `digit` (`0..9`) into the seed, if the page has it.
+pub fn typeDigit(m: *Menu, digit: u8) void {
+    if (std.mem.findScalar(Item, m.items(), .digits) == null) return;
+    m.selected = .digits;
+    m.editing = true;
+    m.number.put(digit);
+}
+
+/// Selects what was clicked, and changes a digit.
+/// @returns {?Item} the item to pick; null for the digits.
+pub fn click(m: *Menu, hit: Layout.Hit) ?Item {
+    m.select(hit.item);
+    if (hit.item != .digits) return hit.item;
+    if (hit.digit) |d| {
+        m.editing = true;
+        m.number.cursor = d.n;
+        m.number.step(d.by);
+    }
+    return null;
 }
 
 /// Selects `item` of this page; any other than the digits ends their editing.
 pub fn select(m: *Menu, item: Item) void {
     m.selected = item;
     if (item != .digits) m.editing = false;
-}
-
-/// Whether the digits are on the page, to be changed.
-pub fn entersSeed(m: Menu) bool {
-    return m.open and std.mem.findScalar(Item, m.items(), .digits) != null;
 }
 
 /// A rectangle on screen, px.
@@ -193,8 +236,15 @@ pub const Layout = struct {
     const digits_height = 3.5;
     const line_height = 1.1;
     const gap = 0.25;
-    // The tallest page: a test holds every page to it.
-    const height = title_height + heading_height + 4 * (item_height + gap) + @as(comptime_float, controls.len) * line_height + gap;
+    // The tallest page's.
+    const height: f32 = blk: {
+        var most: f32 = 0;
+        for (every_page) |m| {
+            const last = m.items().len - 1;
+            most = @max(most, itemTop(m, last) + heightOf(m.items()[last]));
+        }
+        break :blk most;
+    };
     // Kept free round it, in units.
     const margin = 0.5;
     // Width of a digit's box.
@@ -234,23 +284,40 @@ pub const Layout = struct {
 
     /// The page's `n`th item.
     pub fn item(l: Layout, n: usize) Rect {
-        const all = l.menu.items();
+        return l.strip(itemTop(l.menu, n), heightOf(l.menu.items()[n]));
+    }
+
+    /// Where the page's `n`th item starts, in units: the last one under the text.
+    fn itemTop(m: Menu, n: usize) f32 {
+        const under_text = n == m.items().len - 1 and m.lines() > 0;
+        return stackTop(m, n) + if (under_text) textHeight(m) + gap else 0;
+    }
+
+    /// Where the page's first `n` items end, a gap further, in units.
+    fn stackTop(m: Menu, n: usize) f32 {
         var top: f32 = title_height + heading_height;
-        for (all[0..n]) |i| top += heightOf(i) + gap;
-        if (n == all.len - 1 and l.menu.lines() > 0) top += @as(f32, @floatFromInt(l.menu.lines())) * line_height + gap;
-        return l.strip(top, heightOf(all[n]));
+        for (m.items()[0..n]) |i| top += heightOf(i) + gap;
+        return top;
+    }
+
+    fn textHeight(m: Menu) f32 {
+        return @as(f32, @floatFromInt(m.lines())) * line_height;
     }
 
     fn heightOf(i: Item) f32 {
         return if (i == .digits) digits_height else item_height;
     }
 
+    /// The page's text, all of its lines; empty if it has none.
+    pub fn text(l: Layout) Rect {
+        return l.strip(stackTop(l.menu, l.menu.items().len - 1), textHeight(l.menu));
+    }
+
     /// The page's `n`th line of text.
-    pub fn line(l: Layout, n: usize) Rect {
-        const last = l.item(l.menu.items().len - 1);
-        const up: f32 = @floatFromInt(l.menu.lines() - n);
+    pub fn textLine(l: Layout, n: usize) Rect {
         const h = line_height * l.unit;
-        return .{ .x = l.x, .y = last.y - gap * l.unit - up * h, .w = last.w, .h = h };
+        const all = l.text();
+        return .{ .x = all.x, .y = all.y + @as(f32, @floatFromInt(n)) * h, .w = all.w, .h = h };
     }
 
     /// The box of the `n`th digit within the digits' item, `row`.
@@ -281,23 +348,24 @@ pub const Layout = struct {
     };
 };
 
-const testing = std.testing;
+/// Every page, at the title and in a game, its first item selected.
+const every_page = blk: {
+    const pages = std.enums.values(Page);
+    var out: [2 * pages.len]Menu = undefined;
+    for (&out, 0..) |*m, i| {
+        m.* = .{ .page = pages[i / 2], .playing = i % 2 == 1 };
+        m.selected = m.items()[0];
+    }
+    break :blk out;
+};
 
-/// Every page, at the title and in a game.
-fn testMenus() [2 * std.enums.values(Page).len]Menu {
-    var out: [2 * std.enums.values(Page).len]Menu = undefined;
-    for (std.enums.values(Page), 0..) |p, i| for ([_]bool{ false, true }, 0..) |playing, j| {
-        out[2 * i + j] = .{ .page = p, .playing = playing };
-        out[2 * i + j].selected = out[2 * i + j].items()[0];
-    };
-    return out;
-}
+const testing = std.testing;
 
 test "the game starts paused at the title, with Start selected" {
     const m: Menu = .{};
     try testing.expect(m.open and !m.playing);
-    try testing.expectEqual(Item.play, m.items()[0]);
-    try testing.expectEqual(Item.play, m.selected);
+    try testing.expectEqual(Item.start, m.items()[0]);
+    try testing.expectEqual(Item.start, m.selected);
 }
 
 test "back: out of the digits, to the root, then the game; never past the title" {
@@ -316,7 +384,7 @@ test "back: out of the digits, to the root, then the game; never past the title"
     m.enter(true);
     try testing.expect(!m.open);
     m.back();
-    try testing.expect(m.open and m.page == .root and m.selected == .play);
+    try testing.expect(m.open and m.page == .root and m.selected == .@"resume");
     m.back();
     try testing.expect(!m.open);
 }
@@ -325,33 +393,35 @@ test "a new game keeps the number; in it the number is fixed" {
     var m: Menu = .{};
     m.number.set(123_456);
     m.show(.seed);
-    try testing.expect(m.entersSeed());
     m.enter(true);
     try testing.expectEqual(123_456, m.number.value());
     m.back();
     m.show(.seed);
-    try testing.expect(!m.entersSeed());
+    m.typeDigit(9);
+    m.right(1);
+    try testing.expect(!m.editing);
+    try testing.expectEqual(123_456, m.number.value());
     m.enter(false);
     try testing.expect(m.open and !m.playing);
     try testing.expectEqual(123_456, m.number.value());
 }
 
 test "moving goes through every item of a page and wraps" {
-    for (testMenus()) |start| {
+    for (every_page) |start| {
         var m = start;
         for (m.items()) |i| {
             try testing.expectEqual(i, m.selected);
-            m.move(1);
+            m.down(1);
         }
         try testing.expectEqual(m.items()[0], m.selected);
-        m.move(-1);
+        m.down(-1);
         try testing.expectEqual(m.items()[m.items().len - 1], m.selected);
     }
 }
 
 test "every item is on some page, and none of a page's keys clash" {
     for (std.enums.values(Item)) |i| {
-        const found = for (testMenus()) |m| {
+        const found = for (every_page) |m| {
             if (std.mem.findScalar(Item, m.items(), i) != null) break true;
         } else false;
         try testing.expect(found);
@@ -362,22 +432,22 @@ test "every item is on some page, and none of a page's keys clash" {
 }
 
 test "every page stays on the screen, and a point finds its item" {
-    for (testMenus()) |m| for ([_][2]f32{ .{ 800, 450 }, .{ 390, 844 }, .{ 844, 390 }, .{ 2560, 1440 } }) |screen| {
+    for (every_page) |m| for ([_][2]f32{ .{ 800, 450 }, .{ 390, 844 }, .{ 844, 390 }, .{ 2560, 1440 } }) |screen| {
         const l: Layout = .init(m, screen);
         try testing.expect(l.title().x >= 0 and l.title().y >= 0);
         var under = l.heading().y + l.heading().h;
         for (m.items(), 0..) |i, n| {
             const r = l.item(n);
             if (n == m.items().len - 1) for (0..m.lines()) |k| {
-                try testing.expect(l.line(k).y >= under - 0.1);
-                under = l.line(k).y + l.line(k).h;
+                try testing.expect(l.textLine(k).y >= under - 0.1);
+                under = l.textLine(k).y + l.textLine(k).h;
             };
             try testing.expect(r.y >= under - 0.1);
             under = r.y + r.h;
             try testing.expectEqual(i, l.at(.{ r.x + r.w / 2, r.y + r.h / 2 }).?.item);
             try testing.expectEqual(null, l.at(.{ r.x + r.w / 2, r.y + r.h + 1 }));
         }
-        try testing.expect(under <= l.y + Layout.height * l.unit + 0.1 and under <= screen[1]);
+        try testing.expect(under <= screen[1]);
         try testing.expectEqual(null, l.at(.{ l.title().x + 1, l.title().y + 1 }));
     };
 }
@@ -392,4 +462,45 @@ test "a digit's upper half adds one, its lower half takes one off" {
     try testing.expectEqual(1, up.by);
     try testing.expectEqual(-1, l.at(.{ r.x + 1, r.y + r.h - 1 }).?.digit.?.by);
     try testing.expectEqual(null, l.at(.{ l.item(0).x + 1, r.y + 1 }).?.digit);
+}
+
+test "the digits: right shows the cursor, then moves it; up and down step" {
+    var m: Menu = .{};
+    m.right(1);
+    try testing.expect(!m.editing); // they aren't selected
+    m.show(.seed);
+    m.right(1);
+    try testing.expect(m.editing and m.number.cursor == 0);
+    m.right(1);
+    m.down(-1);
+    try testing.expectEqual(world_seed + 10_000, m.number.value());
+    try testing.expectEqual(Item.digits, m.selected);
+    m.back();
+    m.down(1);
+    try testing.expectEqual(Item.random_seed, m.selected);
+    m.right(1);
+    try testing.expect(!m.editing);
+    m.typeDigit(5); // from any item of the page
+    try testing.expect(m.editing and m.selected == .digits);
+    try testing.expectEqual(world_seed + 50_000, m.number.value());
+}
+const world_seed = @import("world.zig").default_seed;
+
+test "a click picks an item, or steps a digit" {
+    var m: Menu = .{};
+    m.show(.seed);
+    try testing.expectEqual(null, m.click(.{ .item = .digits }));
+    try testing.expect(!m.editing);
+    try testing.expectEqual(null, m.click(.{ .item = .digits, .digit = .{ .n = 0, .by = 1 } }));
+    try testing.expect(m.editing);
+    try testing.expectEqual(world_seed + 100_000, m.number.value());
+    try testing.expectEqual(Item.back, m.click(.{ .item = .back }).?);
+    try testing.expect(!m.editing);
+}
+
+test "every line of text fits its buffer" {
+    var buf: [max_line]u8 = undefined;
+    for (every_page) |m| if (m.page != .controls) for (0..m.lines()) |n| {
+        try testing.expect(m.line(n, &buf).len > 0);
+    };
 }

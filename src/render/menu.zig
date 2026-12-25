@@ -44,27 +44,24 @@ pub fn draw(menu: Menu, state: State, fonts: Fonts) void {
         rl.drawRectangleRec(rectangle(r), if (on) sand else rl.fade(dark, bar_alpha));
         const color = if (on) dark else sand;
         if (item == .digits) {
-            drawDigits(menu, layout, r, fonts, color);
+            drawDigits(layout, r, fonts, color);
             continue;
         }
         var buf: [buf_len]u8 = undefined;
         drawCentred(fonts.text, label(&buf, menu, item, state), r, layout.unit, color);
     }
 
-    if (menu.lines() > 0) {
-        const first = layout.line(0);
-        const last = layout.line(menu.lines() - 1);
-        rl.drawRectangleRec(.{ .x = first.x, .y = first.y, .width = first.w, .height = last.y + last.h - first.y }, rl.fade(dark, bar_alpha));
-    }
+    rl.drawRectangleRec(rectangle(layout.text()), rl.fade(dark, bar_alpha));
     for (0..menu.lines()) |n| {
-        const r = layout.line(n);
+        const r = layout.textLine(n);
         const size = layout.unit * line_size;
         if (menu.page == .controls) {
             for (Menu.controls[n], columns) |text, x| drawAt(fonts.text, text, r.x + r.w * x, r, size, if (n == 0) rl.fade(sand, 0.6) else sand);
             continue;
         }
+        var line: [Menu.max_line]u8 = undefined;
         var buf: [buf_len]u8 = undefined;
-        drawCentred(fonts.text, line(&buf, menu, n), r, size, sand);
+        drawCentred(fonts.text, print(&buf, "{s}", .{menu.line(n, &line)}), r, size, sand);
     }
 }
 
@@ -88,15 +85,16 @@ fn drawTitle(menu: Menu, fonts: Fonts) Menu.Layout {
 
 /// The seed's digits in the item's rectangle `row`, each between an arrow up
 /// and one down, with a frame round the one being edited.
-fn drawDigits(menu: Menu, layout: Menu.Layout, row: Menu.Rect, fonts: Fonts, color: rl.Color) void {
+fn drawDigits(layout: Menu.Layout, row: Menu.Rect, fonts: Fonts, color: rl.Color) void {
+    const menu = layout.menu;
+    const half = layout.unit * 0.35;
     for (menu.number.digits, 0..) |d, n| {
         const r = layout.digit(row, n);
         const text = [_:0]u8{d};
         drawCentred(fonts.text, &text, r, layout.unit * digit_size, color);
         const x = r.x + r.w / 2;
-        const half = layout.unit * 0.35;
-        const top = r.y + layout.unit * 0.35;
-        const bottom = r.y + r.h - layout.unit * 0.35;
+        const top = r.y + half;
+        const bottom = r.y + r.h - half;
         // Counter-clockwise on screen, as raylib wants them.
         rl.drawTriangle(.init(x, top), .init(x - half, top + half), .init(x + half, top + half), color);
         rl.drawTriangle(.init(x, bottom), .init(x + half, bottom - half), .init(x - half, bottom - half), color);
@@ -116,24 +114,15 @@ fn heading(page: Menu.Page) [:0]const u8 {
     };
 }
 
-/// The `n`th line of the page's text, but for the controls list.
-fn line(buf: []u8, menu: Menu, n: usize) [:0]const u8 {
-    return switch (menu.page) {
-        .seed => if (n == 0) print(buf, "This world is {s}", .{&menu.number.digits}) else "End the game to change it",
-        .sound => "No sounds yet",
-        .root, .display, .controls => "",
-    };
-}
-
 /// An item's text: its name, then any key in brackets and any state.
 fn label(buf: []u8, menu: Menu, item: Item, state: State) [:0]const u8 {
     const name, const value: []const u8 = switch (item) {
-        .play => return if (menu.playing) "Resume (Esc)" else "Start",
-        .leave => return if (menu.playing) "End game" else "Quit",
-        .display => return "Display",
-        .seed => return print(buf, "Seed: {s}", .{&menu.number.digits}),
-        .sound => return "Sound",
-        .controls => return "Controls",
+        .start => return "Start",
+        .@"resume" => return "Resume (Esc)",
+        .end_game => return "End game",
+        .quit => return "Quit",
+        .seed => return print(buf, "{s}: {s}", .{ heading(.seed), &menu.number.digits }),
+        .display, .sound, .controls => return heading(item.page().?),
         .random_seed => return "Random",
         .default_seed => return "Default",
         .back => return "Back",

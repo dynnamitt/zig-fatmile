@@ -16,9 +16,7 @@ digits: [len]u8 = digitsOf(world.default_seed),
 cursor: usize = 0,
 
 pub fn value(e: SeedEntry) u32 {
-    var v: u32 = 0;
-    for (e.digits) |d| v = v * 10 + (d - '0');
-    return v;
+    return std.fmt.parseInt(u32, &e.digits, 10) catch unreachable;
 }
 
 /// Shows `number`, below `world.seed_count`.
@@ -46,11 +44,7 @@ pub fn put(e: *SeedEntry, digit: u8) void {
 fn digitsOf(number: u32) [len]u8 {
     std.debug.assert(number < world.seed_count);
     var out: [len]u8 = undefined;
-    var v = number;
-    for (0..len) |i| {
-        out[len - 1 - i] = '0' + @as(u8, @intCast(v % 10));
-        v /= 10;
-    }
+    _ = std.fmt.printInt(&out, number, 10, .lower, .{ .width = len, .fill = '0' });
     return out;
 }
 

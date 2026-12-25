@@ -184,7 +184,7 @@ pub fn init(gpa: std.mem.Allocator, world: *ecs.world_t, number: u32) !TerrainSt
     const material = try terrain_render.loadMaterial();
     errdefer material.unload();
     return .{
-        .forest = .init(gpa, .seeded(seeds.tree, seeds.tree_clump)),
+        .forest = .init(gpa, .seeded(seeds)),
         .gpa = gpa,
         .world = world,
         .seeds = seeds,
@@ -221,7 +221,7 @@ pub fn reset(s: *TerrainStream, number: u32) void {
     s.edits.clear();
     s.forest.keepOnly(&.{});
     s.seeds = .of(number);
-    s.forest.settings = .seeded(s.seeds.tree, s.seeds.tree_clump);
+    s.forest.settings = .seeded(s.seeds);
 }
 
 /// Within `budget`: loads the missing chunks round world point `x`, `z` and frees

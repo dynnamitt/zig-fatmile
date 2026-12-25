@@ -78,9 +78,8 @@ const world = @import("world.zig");
 
 /// What placement goes by; the defaults are the tuning constants at the top.
 pub const Settings = struct {
-    /// Seeds every random draw.
-    seed: u32 = world.tree_seed,
-    /// Where the woods are, and the clumps in them.
+    /// Where the woods are, and the clumps in them. The woods' seed also
+    /// seeds every random draw.
     woods: Fbm = .{ .seed = world.tree_seed, .scale = wood_scale },
     wood_levels: [2]f32 = wood_levels,
     clumps: Fbm = .{ .seed = world.tree_clump_seed, .scale = clump_scale, .octaves = 2 },
@@ -107,11 +106,11 @@ pub const Settings = struct {
     max_seeds: u32 = max_seeds,
     shade: [2]f32 = shade_range,
 
-    /// The defaults, drawn from `seed`, the clumps from `clump_seed`.
-    pub fn seeded(seed: u32, clump_seed: u32) Settings {
-        var s: Settings = .{ .seed = seed };
-        s.woods.seed = seed;
-        s.clumps.seed = clump_seed;
+    /// The defaults, drawn from a world's `seeds`.
+    pub fn seeded(seeds: world.Seeds) Settings {
+        var s: Settings = .{};
+        s.woods.seed = seeds.tree;
+        s.clumps.seed = seeds.tree_clump;
         return s;
     }
 
@@ -209,7 +208,7 @@ const Draw = struct {
     rank: u64,
 
     fn of(s: Settings, cell: Hex, c: CellField.Cell) Draw {
-        var rng: Rng = .init(s.seed, cell, 0);
+        var rng: Rng = .init(s.woods.seed, cell, 0);
         return .{ .want = rng.unit(), .species = s.speciesAt(c, rng.unit()), .rank = rng.inner.next() };
     }
 };
@@ -233,11 +232,11 @@ pub fn plant(s: Settings, field: *const CellField, cell: Hex, attempt: u32, grow
     const c = field.get(cell) orelse return null;
     const xz = cell.toWorld(world.hex_size);
     // What every attempt shares, then a stream for each.
-    var rng: Rng = .init(s.seed, cell, 1);
+    var rng: Rng = .init(s.woods.seed, cell, 1);
     const shade = rng.range(s.shade);
     const species = Draw.of(s, cell, c).species;
     const height = std.math.lerp(s.height[0], s.height[1], std.math.pow(f32, rng.unit(), s.height_bias));
-    rng = .init(s.seed, cell, @intCast(2 + attempt));
+    rng = .init(s.woods.seed, cell, @intCast(2 + attempt));
     const seed: u32 = @truncate(rng.inner.next());
     const first_turn = rng.index(Tree.turns);
 

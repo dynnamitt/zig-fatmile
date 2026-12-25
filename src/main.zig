@@ -37,7 +37,7 @@ const turn_rate = 2.2; // rad/s, arrows and right stick at full tilt
 const stick_deadzone = 0.15;
 /// Gamepad button that digs, as F and right-click do.
 const pad_dig: rl.GamepadButton = .right_trigger_2;
-/// Gamepad button that opens and closes the menu, as Escape does (Start).
+/// Gamepad button that opens the menu and goes back in it, as Escape does (Start).
 const pad_menu: rl.GamepadButton = .middle_right;
 /// Gamepad button that goes one step back in the menu (B).
 const pad_back: rl.GamepadButton = .right_face_right;
@@ -75,9 +75,10 @@ var aim: core.Aim = .{};
 var menu: core.Menu = .{};
 /// Which way the title's view looks (`core.title`), rad.
 var title_yaw: f32 = 0;
-/// A game to start, or to end for the title, at the next frame's start:
-/// making its world holds up that frame, so this one says so first.
-var entering: ?enum { game, title } = null;
+/// A game starts, or the one going on ends, at the next frame's start:
+/// making its world, or the title's, holds up that frame, so this one says so
+/// first.
+var entering = false;
 /// The FPS, CPU and draw count readout is shown.
 var show_info = false;
 /// The controls hint is shown.
@@ -97,7 +98,7 @@ pub fn main() !void {
     rl.setConfigFlags(.{ .window_resizable = true });
     rl.initWindow(width, height, "zig-fatmile");
     defer rl.closeWindow();
-    rl.setExitKey(.null); // Escape opens the menu, which ends the game
+    rl.setExitKey(.null); // Escape opens the menu, which has Quit
     if (builtin.os.tag != .emscripten) desktop.fitWindow(); // on the web the canvas fills the page
     updateCursor();
 
@@ -140,28 +141,35 @@ fn loadSpawn() ?core.Vec3 {
     return core.ground.spawnPoint(stream.terrain.asGround(), &stream.blockers);
 }
 
+/// Puts the player down at the spawn point, standing still. Without ground
+/// there they stay where they are.
+/// @returns {bool} whether there was ground.
+fn respawn() bool {
+    auto_walk = false;
+    lift = 0;
+    const at = loadSpawn() orelse {
+        std.log.err("no ground at the spawn point", .{});
+        return false;
+    };
+    game.player.place(world, player, at, 0);
+    return true;
+}
+
 /// Leaves the world as it is, digs and all, for a fresh one: the entered
 /// seed's to play in, or the title's, with the menu over it.
 fn enter(playing: bool) void {
     game.burst.clear(world);
     game.focus.set(world, null);
     clock = .{};
-    lift = 0;
     title_yaw = 0;
-    if (!playing) auto_walk = false;
     stream.reset(if (playing) menu.number.value() else core.world.title_seed);
-    if (loadSpawn()) |at| {
-        game.player.place(world, player, at, 0);
-        menu.enter(playing);
-    } else {
-        std.log.err("no ground at the spawn point", .{});
-        // The title's world did load once, so this ends there.
-        if (playing) return enter(false);
+    if (respawn()) menu.enter(playing) else if (playing) {
+        return enter(false); // the title's world did load once, so this ends there
     }
     updateCursor();
 }
 
-/// The web's loop driver. There is no window to close, so ending the game
+/// The web's loop driver. There is no window to close, so quitting
 /// stops the loop, and the page says so (`fatmile_ended`).
 fn webFrame() callconv(.c) void {
     if (ended) return std.os.emscripten.emscripten_cancel_main_loop();
@@ -170,9 +178,9 @@ fn webFrame() callconv(.c) void {
 
 fn frame() void {
     const work_start = rl.getTime();
-    if (entering) |to| {
-        entering = null;
-        enter(to == .game);
+    if (entering) {
+        entering = false;
+        enter(!menu.playing);
     }
     if (rl.isKeyPressed(.escape) or rl.isGamepadButtonPressed(0, pad_menu) or
         (menu.open and rl.isGamepadButtonPressed(0, pad_back))) menuBack();
@@ -223,7 +231,7 @@ fn frame() void {
     stats.add(rl.getFrameTime(), @floatCast(rl.getTime() - work_start));
     hud.drawStats(fonts, show_info, stats, stream.loaded.len, draws, auto_walk, lift);
     if (show_hint) hud.drawHint(fonts, aim.free);
-    if (shovel_at) |p| shovel.draw(p, target == .prop, verdict) else if (entering != null) menu_view.drawLoading(fonts) else menu_view.draw(menu, .{
+    if (shovel_at) |p| shovel.draw(p, target == .prop, verdict) else if (entering) menu_view.drawLoading(fonts) else menu_view.draw(menu, .{
         .free_mouse = aim.free,
         .outline = @tagName(outline.look),
         .full_needles = stream.full_needles,
@@ -281,14 +289,9 @@ fn menuBack() void {
 /// Does what a menu item does, picked in the menu or by its key.
 fn pick(item: core.Menu.Item) void {
     switch (item) {
-        .play => if (menu.playing) menuBack() else {
-            entering = .game;
-        },
-        .leave => if (menu.playing) {
-            entering = .title;
-        } else {
-            ended = true;
-        },
+        .start, .end_game => entering = true,
+        .@"resume" => menuBack(),
+        .quit => ended = true,
         .display, .seed, .sound, .controls, .back => menu.show(item.page().?),
         .digits => menu.editing = !menu.editing,
         .random_seed => menu.number.set(@intCast(rl.getRandomValue(0, core.world.seed_count - 1))),
@@ -310,11 +313,9 @@ fn pick(item: core.Menu.Item) void {
             if (!menu.playing) return; // the title has no player
             menu.open = false;
             updateCursor();
-            auto_walk = false;
-            lift = 0;
-            // What was dug stays dug. Without ground there, stay here:
-            // the next `update` loads it again.
-            if (loadSpawn()) |at| game.player.place(world, player, at, 0) else std.log.err("no ground at the spawn point", .{});
+            // What was dug stays dug. If it fails, the next `update` loads
+            // the ground here again.
+            _ = respawn();
         },
     }
 }
@@ -326,24 +327,15 @@ fn pick(item: core.Menu.Item) void {
 /// they are picked again. Left, right and the number keys do that at once,
 /// and a click on a digit's upper or lower half steps it.
 fn menuInput() void {
-    const down = pressed(&.{ .down, .s }, .left_face_down) - pressed(&.{ .up, .w }, .left_face_up);
     const right = pressed(&.{ .right, .d }, .left_face_right) - pressed(&.{ .left, .a }, .left_face_left);
-    if (menu.entersSeed()) {
-        if (right != 0 and menu.selected == .digits) {
-            // The first press only shows the cursor.
-            if (menu.editing) menu.number.move(right);
-            menu.editing = true;
-        }
-        for (0..10) |n| {
-            const digit: c_int = @intCast(n);
-            if (!rl.isKeyPressed(@fromBackingInt(@backingInt(rl.KeyboardKey.zero) + digit)) and
-                !rl.isKeyPressed(@fromBackingInt(@backingInt(rl.KeyboardKey.kp_0) + digit))) continue;
-            menu.selected = .digits;
-            menu.editing = true;
-            menu.number.put(@intCast(n));
-        }
+    if (right != 0) menu.right(right);
+    for (0..10) |n| {
+        const digit: c_int = @intCast(n);
+        if (rl.isKeyPressed(@fromBackingInt(@backingInt(rl.KeyboardKey.zero) + digit)) or
+            rl.isKeyPressed(@fromBackingInt(@backingInt(rl.KeyboardKey.kp_0) + digit))) menu.typeDigit(@intCast(n));
     }
-    if (down != 0) if (menu.editing) menu.number.step(-down) else menu.move(down);
+    const down = pressed(&.{ .down, .s }, .left_face_down) - pressed(&.{ .up, .w }, .left_face_up);
+    if (down != 0) menu.down(down);
     if (pressed(&.{ .enter, .kp_enter, .space }, pad_pick) != 0) return pick(menu.selected);
     _ = updateAim(); // for `mouse_own`: the cursor's jump as the menu opens isn't a move
     const click = rl.isMouseButtonPressed(.left);
@@ -352,13 +344,8 @@ fn menuInput() void {
     if (!click and !moved) return; // a resting mouse leaves the keys' selection
     const layout: core.Menu.Layout = .init(menu, pixels.screen());
     const hit = layout.at(xy(rl.getMousePosition())) orelse return;
-    menu.select(hit.item);
-    if (!click) return;
-    if (hit.item != .digits) return pick(hit.item);
-    const digit = hit.digit orelse return;
-    menu.editing = true;
-    menu.number.cursor = digit.n;
-    menu.number.step(digit.by);
+    if (!click) return menu.select(hit.item);
+    if (menu.click(hit)) |item| pick(item);
 }
 
 /// 1 if one of `keys` or gamepad 0's `button` went down this frame, else 0.

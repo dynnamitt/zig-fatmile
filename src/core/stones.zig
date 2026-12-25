@@ -23,7 +23,7 @@
 //! clear of one already in its part, otherwise anywhere in it: tight groups
 //! with open ground between them.
 //!
-//! Every random draw is seeded from `Settings.seed` and the part (its cell
+//! Every random draw is seeded from `Settings.noise.seed` and the part (its cell
 //! and its index), so a chunk built again gives the same stones. Parts
 //! steeper than `max_slope` get none, nor do parts touching a cell with a
 //! stored edit, and `dropNearEdits` drops stones hanging over ground an edit
@@ -45,9 +45,8 @@ const Vec3 = @import("vec.zig").Vec3;
 const world = @import("world.zig");
 
 pub const Settings = struct {
-    /// Seeds every random draw.
-    seed: u32 = world.stone_seed,
-    /// How much of a part its stones cover, by its centroid.
+    /// How much of a part its stones cover, by its centroid. Its seed also
+    /// seeds every random draw.
     noise: Fbm = .{ .seed = world.stone_seed, .scale = 16 },
     /// Hex size of the terrain (centre to corner), to find the cells a part touches.
     hex_size: f32 = world.hex_size,
@@ -90,7 +89,7 @@ pub const Settings = struct {
 
     /// The defaults, drawn from `seed`.
     pub fn seeded(seed: u32) Settings {
-        var s: Settings = .{ .seed = seed };
+        var s: Settings = .{};
         s.noise.seed = seed;
         return s;
     }
@@ -212,7 +211,7 @@ pub fn forPart(s: Settings, part: Part, cell: Hex, index: u8, gpa: std.mem.Alloc
     if (2 * area / part.perimeter() < s.inside * s.min_reach) return;
     const target = cover(s, part) * area;
     if (!(target > 0)) return;
-    var rng = Rng.init(s.seed, cell, index);
+    var rng = Rng.init(s.noise.seed, cell, index);
     var placer: Placer = .{ .s = &s, .cell = cell, .index = index, .gpa = gpa, .out = out, .first = out.items.len };
     try scatter.fill(&part, up, &rng, target, s.attempts, s.clump, &placer);
 }
