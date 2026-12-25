@@ -90,6 +90,13 @@ pub const Settings = struct {
     stem_margin: f32 = 0.1,
     /// Ground kept between two caps, and below a cap over something else.
     cap_margin: f32 = 0.15,
+
+    /// The defaults, drawn from `seed`.
+    pub fn seeded(seed: u32) Settings {
+        var s: Settings = .{ .seed = seed };
+        s.noise.seed = seed;
+        return s;
+    }
 };
 
 /// How a stem strays from a regular hexagon, but for the age's own jitter.
@@ -533,7 +540,7 @@ const Built = struct {
     fn of(chunk: Chunk, edits: anytype) !Built {
         var b: Built = .{};
         errdefer b.deinit();
-        try @import("props.zig").forChunk(chunk, edits, .none, testing.allocator, &b.stones, &b.shrooms);
+        try @import("props.zig").forChunk(.{}, chunk, edits, .none, testing.allocator, &b.stones, &b.shrooms);
         return b;
     }
 

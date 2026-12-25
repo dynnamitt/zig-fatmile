@@ -38,6 +38,58 @@ pub const tree_seed: u32 = 613;
 /// Seeds the clumps within the woods.
 pub const tree_clump_seed: u32 = 713;
 
+/// The number that names the world of the seeds above. The menu's Seed page
+/// starts on it.
+pub const default_seed: u32 = 43;
+/// One more than the highest number a player can enter (`SeedEntry`).
+pub const seed_count: u32 = 1_000_000;
+/// The world behind the title: no player can enter it.
+pub const title_seed: u32 = seed_count;
+
+/// Every seed of one world.
+pub const Seeds = struct {
+    height: u32 = height_seed,
+    radius: u32 = radius_seed,
+    relief: u32 = relief_seed,
+    stone: u32 = stone_seed,
+    shroom: u32 = shroom_seed,
+    tree: u32 = tree_seed,
+    tree_clump: u32 = tree_clump_seed,
+
+    /// The seeds of world `number`: those above, all moved by the same mixed
+    /// amount, 0 for `default_seed`. They stay as far apart as they are, which
+    /// noises whose octaves count up from their seed need, and the mix keeps
+    /// the worlds of neighbouring numbers from sharing octaves.
+    pub fn of(number: u32) Seeds {
+        const by = mix(number -% default_seed);
+        var s: Seeds = .{};
+        inline for (@typeInfo(Seeds).@"struct".field_names) |name| @field(s, name) +%= by;
+        return s;
+    }
+
+    /// MurmurHash3's finalizer: one-to-one, and 0 stays 0.
+    fn mix(v: u32) u32 {
+        var h = v;
+        h ^= h >> 16;
+        h *%= 0x85EBCA6B;
+        h ^= h >> 13;
+        h *%= 0xC2B2AE35;
+        return h ^ h >> 16;
+    }
+};
+
+test "the default number gives the seeds above; others move them all" {
+    const std = @import("std");
+    try std.testing.expectEqual(Seeds{}, Seeds.of(default_seed));
+    for ([_]u32{ 0, default_seed + 1, seed_count - 1, title_seed }) |n| {
+        const s: Seeds = .of(n);
+        try std.testing.expect(s.height != height_seed);
+        try std.testing.expectEqual(tree_seed -% height_seed, s.tree -% s.height);
+        // Further from the default's than any noise has octaves.
+        try std.testing.expect(@min(s.height -% height_seed, height_seed -% s.height) > 1000);
+    }
+}
+
 comptime {
     @import("std").debug.assert(min_height <= plain_height and plain_height <= max_height);
 }

@@ -8,6 +8,8 @@
 const std = @import("std");
 const Vec3 = @import("vec.zig").Vec3;
 const Tri = @import("Chunk.zig").Tri;
+const Hex = @import("Hex.zig");
+const world = @import("world.zig");
 
 /// The player's eye above the ground, in metres.
 pub const eye_height: f32 = 1.7;
@@ -101,6 +103,24 @@ pub fn walk(g: Ground, pos: Vec3, dx: f32, dz: f32, max_climb: f32, blockers: an
     return pos;
 }
 
+/// Where the player starts: the centre of the cell nearest the origin that no
+/// blocker reaches, on its ground.
+/// @param blockers {anytype} as for `walk`.
+/// @returns {?Vec3} the origin itself if every cell near it is blocked; null
+///   with no ground there.
+pub fn spawnPoint(g: Ground, blockers: anytype) ?Vec3 {
+    var buf: [Hex.rangeCount(spawn_rings)]Hex = undefined;
+    for (Hex.zero.spiral(spawn_rings, &buf)) |c| {
+        const at = c.toWorld(world.hex_size);
+        const y = g.heightAt(at[0], at[1]) orelse continue;
+        const free = blockers.pushOut(at[0], at[1], y, head_height);
+        if (free[0] == at[0] and free[1] == at[1]) return .{ .x = at[0], .y = y, .z = at[1] };
+    }
+    return .{ .x = 0, .y = g.heightAt(0, 0) orelse return null, .z = 0 };
+}
+/// How far from the origin `spawnPoint` looks, in cells.
+const spawn_rings = 3;
+
 /// Nothing to walk round: `walk`'s `blockers` where nothing blocks.
 pub const no_blockers = struct {
     pub fn pushOut(_: @This(), x: f32, z: f32, _: f32, _: f32) [2]f32 {
@@ -177,4 +197,24 @@ test "walk never leaves the ground" {
     const edge: Vec3 = .{ .x = 0, .y = 0, .z = 10 };
     try testing.expectEqual(edge, walk(r.ground(), edge, 0, 0.1, 1, no_blockers, head_height));
     try testing.expectEqual(edge, walk(r.ground(), edge, 0, 0, 1, no_blockers, head_height)); // no move
+}
+
+test "the spawn point is the origin, or the nearest cell free of blockers" {
+    const r: Ramp = .{ .ramp = 0 };
+    const g: Ground = .of(Ramp, &r);
+    try testing.expectEqual(Vec3.zero, spawnPoint(g, no_blockers).?);
+    // Blocks all within 1 m of the origin.
+    const Post = struct {
+        pub fn pushOut(_: @This(), x: f32, z: f32, _: f32, _: f32) [2]f32 {
+            return if (std.math.hypot(x, z) < 1) .{ 1, 0 } else .{ x, z };
+        }
+    };
+    const at = spawnPoint(g, Post{}).?;
+    try testing.expectEqual(1, Hex.fromWorld(at.x, at.z, world.hex_size).distance(.zero));
+    const All = struct {
+        pub fn pushOut(_: @This(), x: f32, z: f32, _: f32, _: f32) [2]f32 {
+            return .{ x + 1, z };
+        }
+    };
+    try testing.expectEqual(Vec3.zero, spawnPoint(g, All{}).?);
 }

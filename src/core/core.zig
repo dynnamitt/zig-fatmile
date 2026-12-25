@@ -45,6 +45,8 @@ pub const motion = @import("motion.zig");
 pub const Drag = @import("Drag.zig");
 pub const Aim = @import("Aim.zig");
 pub const Menu = @import("Menu.zig");
+pub const SeedEntry = @import("SeedEntry.zig");
+pub const title = @import("title.zig");
 
 test {
     @import("std").testing.refAllDecls(@This());

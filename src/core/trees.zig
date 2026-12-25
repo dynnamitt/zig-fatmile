@@ -107,6 +107,14 @@ pub const Settings = struct {
     max_seeds: u32 = max_seeds,
     shade: [2]f32 = shade_range,
 
+    /// The defaults, drawn from `seed`, the clumps from `clump_seed`.
+    pub fn seeded(seed: u32, clump_seed: u32) Settings {
+        var s: Settings = .{ .seed = seed };
+        s.woods.seed = seed;
+        s.clumps.seed = clump_seed;
+        return s;
+    }
+
     /// Whether cell `c` at `x`, `z`, which drew `u` in `0..1`, wants a tree.
     fn wants(s: Settings, c: CellField.Cell, x: f32, z: f32, u: f32) bool {
         // `oddsAt` gives no more than this: often no need to ask the noise.

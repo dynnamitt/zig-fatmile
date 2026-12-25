@@ -87,6 +87,13 @@ pub const Settings = struct {
     /// Failed tries in a row before a part takes no more stones; also tries
     /// at a shape before a stone is dropped.
     attempts: u32 = 12,
+
+    /// The defaults, drawn from `seed`.
+    pub fn seeded(seed: u32) Settings {
+        var s: Settings = .{ .seed = seed };
+        s.noise.seed = seed;
+        return s;
+    }
 };
 
 /// How far each corner's angle strays from a regular hexagon's, in radians.

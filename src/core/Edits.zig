@@ -55,6 +55,13 @@ pub fn deinit(e: *Edits) void {
     e.originals.deinit(e.allocator);
 }
 
+/// Forgets every edit.
+pub fn clear(e: *Edits) void {
+    const empty: Edits = .init(e.allocator, e.chunk_radius);
+    e.deinit();
+    e.* = empty;
+}
+
 /// Digs `cell`, whose height is `current`, down to `to` (the dig rule's
 /// `dig.Verdict.can_dig`), and on its first dig keeps `current` as its
 /// `original`.
