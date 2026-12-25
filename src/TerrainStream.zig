@@ -95,18 +95,22 @@ const Kind = enum {
 /// How the terrain is coloured and lit; dig bursts take their colour from it too.
 pub const style: core.ChunkMesh.Style = .{};
 
-/// `core.world`'s settings as gen-ffi takes them (its `World`: keep the
+/// `core.world`'s settings, with one world's seeds, as gen-ffi takes them (its `World`: keep the
 /// fields in the same order).
 const Settings = extern struct {
     chunk_radius: u32 = core.world.chunk_radius,
     hex_size: f32 = core.world.hex_size,
     max_height: f32 = core.world.max_height,
     plain_height: f32 = core.world.plain_height,
-    height_seed: u32 = core.world.height_seed,
-    radius_seed: u32 = core.world.radius_seed,
-    relief_seed: u32 = core.world.relief_seed,
+    height_seed: u32,
+    radius_seed: u32,
+    relief_seed: u32,
     relief_scale: f32 = core.world.relief_scale,
     relief_octaves: u32 = core.world.relief_octaves,
+
+    fn of(seeds: core.world.Seeds) Settings {
+        return .{ .height_seed = seeds.height, .radius_seed = seeds.radius, .relief_seed = seeds.relief };
+    }
 };
 
 /// gen-ffi (`gen-ffi/src/apicult.rs`): HXCK bytes of chunk `q`, `r` with
@@ -138,6 +142,8 @@ const grower: Grower = .{};
 gpa: std.mem.Allocator,
 /// Holds the prop entities; must outlive the stream.
 world: *ecs.world_t,
+/// Which world it streams.
+seeds: core.world.Seeds,
 terrain: core.Terrain,
 /// The dug cells: every chunk is built from noise plus its edits.
 edits: core.Edits,
@@ -172,13 +178,16 @@ prop_material: props_render.Material,
 
 /// Call `deinit` before closing the window and before `world` ends.
 /// `game.register` must have run on `world` before the first `update`.
-pub fn init(gpa: std.mem.Allocator, world: *ecs.world_t) !TerrainStream {
+/// @param number {u32} which world (`core.world.Seeds.of`).
+pub fn init(gpa: std.mem.Allocator, world: *ecs.world_t, number: u32) !TerrainStream {
+    const seeds: core.world.Seeds = .of(number);
     const material = try terrain_render.loadMaterial();
     errdefer material.unload();
     return .{
-        .forest = .init(gpa, .{}),
+        .forest = .init(gpa, .seeded(seeds)),
         .gpa = gpa,
         .world = world,
+        .seeds = seeds,
         .terrain = .init(gpa, core.world.chunk_radius, core.world.hex_size),
         .edits = .init(gpa, core.world.chunk_radius),
         .blockers = .init(gpa),
@@ -202,6 +211,17 @@ pub fn deinit(s: *TerrainStream) void {
     s.shroom_buf.deinit(s.gpa);
     s.material.unload();
     s.prop_material.unload();
+}
+
+/// Drops everything loaded and every dig, and turns to world `number`: the
+/// next `update` starts loading it. Call it between ECS steps.
+pub fn reset(s: *TerrainStream, number: u32) void {
+    while (s.loaded.len > 0) s.unload(0);
+    s.broken.clearRetainingCapacity();
+    s.edits.clear();
+    s.forest.keepOnly(&.{});
+    s.seeds = .of(number);
+    s.forest.settings = .seeded(s.seeds);
 }
 
 /// Within `budget`: loads the missing chunks round world point `x`, `z` and frees
@@ -373,7 +393,7 @@ fn addProps(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     s.planted_buf.clearRetainingCapacity();
     const own = try s.forest.over(chunk.coord, s.gpa, &s.planted_buf);
     // With the trees round the chunk, whose crowns may reach over it.
-    try core.props.forChunk(chunk, &s.edits, .{ .trees = s.planted_buf.items }, s.gpa, &s.stone_buf, &s.shroom_buf);
+    try core.props.forChunk(s.seeds, chunk, &s.edits, .{ .trees = s.planted_buf.items }, s.gpa, &s.stone_buf, &s.shroom_buf);
     s.tree_buf.clearRetainingCapacity();
     for (s.planted_buf.items[0..own]) |p| try s.tree_buf.append(s.gpa, p.tree);
     try s.blockers.set(chunk.coord, s.tree_buf.items, s.shroom_buf.items);
@@ -394,7 +414,7 @@ fn addProps(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
 /// Brings the trees over chunk `coord` one step on: lists them, or tries a
 /// seed for one.
 fn growTree(s: *TerrainStream, coord: core.Hex) error{OutOfMemory}!void {
-    if (!s.forest.has(coord)) return s.forest.add(coord, fieldRound(coord));
+    if (!s.forest.has(coord)) return s.forest.add(coord, s.fieldRound(coord));
     s.forest.growNext(coord, grower) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         error.BadTree => std.log.err("a tree over chunk {d},{d} is garbled: gen-ffi and core.TreeShape disagree", .{ coord.q, coord.r }),
@@ -403,10 +423,10 @@ fn growTree(s: *TerrainStream, coord: core.Hex) error{OutOfMemory}!void {
 
 /// The cells round chunk `coord` as generated. None, logged, if apicult can't
 /// build a chunk round it: it then gets no trees.
-fn fieldRound(coord: core.Hex) core.CellField {
+fn fieldRound(s: *const TerrainStream, coord: core.Hex) core.CellField {
     const none = core.CellField.init(coord, &.{}) catch unreachable;
     var len: usize = 0;
-    const ptr = ac_cells_round(&.{}, coord.q, coord.r, &len) orelse {
+    const ptr = ac_cells_round(&.of(s.seeds), coord.q, coord.r, &len) orelse {
         std.log.err("apicult can't build the chunks round {d},{d}: it has no trees", .{ coord.q, coord.r });
         return none;
     };
@@ -538,7 +558,7 @@ fn load(s: *TerrainStream, coord: core.Hex) !void {
     var len: usize = 0;
     var err: u32 = 0;
     const edits = s.edit_buf.items;
-    const ptr = ac_chunk(&.{}, coord.q, coord.r, edits.ptr, edits.len, &len, &err) orelse {
+    const ptr = ac_chunk(&.of(s.seeds), coord.q, coord.r, edits.ptr, edits.len, &len, &err) orelse {
         std.log.err("apicult can't build chunk {d},{d}: error {d} (gen-ffi's AcError)", .{ coord.q, coord.r, err });
         return error.GeneratorFailed;
     };

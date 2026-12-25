@@ -1,22 +1,28 @@
-//! Draws the pause menu (`core.Menu`) over the dimmed, frozen world: the
-//! title, then its items as a stack of bars.
+//! Draws the menu (`core.Menu`) over the dimmed world: the title, then the
+//! open page: its name, its items as a stack of bars, and its text.
 const std = @import("std");
 const rl = @import("raylib");
 const core = @import("core");
 const Fonts = @import("Fonts.zig");
 const pixels = @import("pixels.zig");
-const Item = core.Menu.Item;
+const Menu = core.Menu;
+const Item = Menu.Item;
 
 // Alpha of the dark over the world, and of an item's bar over that.
 const dim = 0.55;
 const bar_alpha = 0.8;
 // Fits any label.
 const buf_len = 64;
+// Text size of a line that isn't an item, and of a digit of the seed, in
+// text sizes of an item.
+const line_size = 0.85;
+const digit_size = 1.5;
+// Left edges of the controls list's columns, as fractions of its width.
+const columns = [_]f32{ 0.02, 0.4, 0.74 };
 
 /// What the items that switch something show as their state.
 pub const State = struct {
     free_mouse: bool,
-    auto_walk: bool,
     /// The outline look's name.
     outline: []const u8,
     full_needles: bool,
@@ -26,49 +32,130 @@ pub const State = struct {
 };
 
 /// @param menu {core.Menu} an open menu.
-pub fn draw(menu: core.Menu, state: State, fonts: Fonts) void {
+pub fn draw(menu: Menu, state: State, fonts: Fonts) void {
+    const layout = drawTitle(menu, fonts);
     const dark = rl.getColor(core.palette.background);
     const sand = rl.getColor(core.palette.sand);
-    const screen = pixels.screen();
-    rl.drawRectangleV(.init(0, 0), .init(screen[0], screen[1]), rl.fade(dark, dim));
-    const layout: core.Menu.Layout = .init(screen);
+    drawCentred(fonts.text, heading(menu.page), layout.heading(), layout.unit, sand);
 
-    // As big as fits its rectangle.
-    const title = layout.title();
-    const full = rl.measureTextEx(fonts.title, Fonts.title_text, title.h, 0);
-    drawCentred(fonts.title, Fonts.title_text, title, title.h * @min(1, title.w / full.x), sand);
-
-    for (core.Menu.items) |item| {
-        const r = layout.item(item);
+    for (menu.items(), 0..) |item, n| {
+        const r = layout.item(n);
         const on = item == menu.selected;
-        rl.drawRectangleRec(.{ .x = r.x, .y = r.y, .width = r.w, .height = r.h }, if (on) sand else rl.fade(dark, bar_alpha));
+        rl.drawRectangleRec(rectangle(r), if (on) sand else rl.fade(dark, bar_alpha));
+        const color = if (on) dark else sand;
+        if (item == .digits) {
+            drawDigits(layout, r, fonts, color);
+            continue;
+        }
         var buf: [buf_len]u8 = undefined;
-        drawCentred(fonts.text, label(&buf, item, state), r, layout.unit, if (on) dark else sand);
+        drawCentred(fonts.text, label(&buf, menu, item, state), r, layout.unit, color);
+    }
+
+    rl.drawRectangleRec(rectangle(layout.text()), rl.fade(dark, bar_alpha));
+    for (0..menu.lines()) |n| {
+        const r = layout.textLine(n);
+        const size = layout.unit * line_size;
+        if (menu.page == .controls) {
+            for (Menu.controls[n], columns) |text, x| drawAt(fonts.text, text, r.x + r.w * x, r, size, if (n == 0) rl.fade(sand, 0.6) else sand);
+            continue;
+        }
+        var line: [Menu.max_line]u8 = undefined;
+        var buf: [buf_len]u8 = undefined;
+        drawCentred(fonts.text, print(&buf, "{s}", .{menu.line(n, &line)}), r, size, sand);
     }
 }
 
-/// An item's text: its name, its key in brackets, then any state.
-fn label(buf: []u8, item: Item, state: State) [:0]const u8 {
+/// Instead of the menu, while a world is about to be made.
+pub fn drawLoading(fonts: Fonts) void {
+    const layout = drawTitle(.{}, fonts);
+    drawCentred(fonts.text, "Making the world...", layout.heading(), layout.unit, rl.getColor(core.palette.sand));
+}
+
+/// Dims the screen and draws the title.
+fn drawTitle(menu: Menu, fonts: Fonts) Menu.Layout {
+    const screen = pixels.screen();
+    rl.drawRectangleV(.init(0, 0), .init(screen[0], screen[1]), rl.fade(rl.getColor(core.palette.background), dim));
+    const layout: Menu.Layout = .init(menu, screen);
+    // As big as fits its rectangle.
+    const title = layout.title();
+    const full = rl.measureTextEx(fonts.title, Fonts.title_text, title.h, 0);
+    drawCentred(fonts.title, Fonts.title_text, title, title.h * @min(1, title.w / full.x), rl.getColor(core.palette.sand));
+    return layout;
+}
+
+/// The seed's digits in the item's rectangle `row`, each between an arrow up
+/// and one down, with a frame round the one being edited.
+fn drawDigits(layout: Menu.Layout, row: Menu.Rect, fonts: Fonts, color: rl.Color) void {
+    const menu = layout.menu;
+    const half = layout.unit * 0.35;
+    for (menu.number.digits, 0..) |d, n| {
+        const r = layout.digit(row, n);
+        const text = [_:0]u8{d};
+        drawCentred(fonts.text, &text, r, layout.unit * digit_size, color);
+        const x = r.x + r.w / 2;
+        const top = r.y + half;
+        const bottom = r.y + r.h - half;
+        // Counter-clockwise on screen, as raylib wants them.
+        rl.drawTriangle(.init(x, top), .init(x - half, top + half), .init(x + half, top + half), color);
+        rl.drawTriangle(.init(x, bottom), .init(x + half, bottom - half), .init(x - half, bottom - half), color);
+        if (menu.editing and n == menu.number.cursor)
+            rl.drawRectangleLinesEx(rectangle(r), @max(1, @round(layout.unit * 0.12)), color);
+    }
+}
+
+/// A page's name; the root has none.
+fn heading(page: Menu.Page) [:0]const u8 {
+    return switch (page) {
+        .root => "",
+        .display => "Display",
+        .seed => "Seed",
+        .sound => "Sound",
+        .controls => "Controls",
+    };
+}
+
+/// An item's text: its name, then any key in brackets and any state.
+fn label(buf: []u8, menu: Menu, item: Item, state: State) [:0]const u8 {
     const name, const value: []const u8 = switch (item) {
+        .start => return "Start",
         .@"resume" => return "Resume (Esc)",
         .end_game => return "End game",
+        .quit => return "Quit",
+        .seed => return print(buf, "{s}: {s}", .{ heading(.seed), &menu.number.digits }),
+        .display, .sound, .controls => return heading(item.page().?),
+        .random_seed => return "Random",
+        .default_seed => return "Default",
+        .back => return "Back",
+        .digits => return "",
         .back_to_spawn => .{ "Back to spawn", "" },
         .free_mouse => .{ "Free mouse", onOff(state.free_mouse) },
-        .auto_walk => .{ "Auto-walk", onOff(state.auto_walk) },
         .outline => .{ "Outline style", state.outline },
         .full_needles => .{ "Full pine needles", onOff(state.full_needles) },
         .fullscreen => .{ "Fullscreen", onOff(state.fullscreen) },
         .info => .{ "GPU/CPU/frames info", onOff(state.info) },
         .hint => .{ "Controls hint", onOff(state.hint) },
     };
-    return std.fmt.bufPrintSentinel(buf, "{s} ({c}){s}{s}", .{ name, item.key().?, if (value.len > 0) ": " else "", value }, 0) catch "?";
+    return print(buf, "{s} ({c}){s}{s}", .{ name, item.key().?, if (value.len > 0) ": " else "", value });
+}
+
+fn print(buf: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {
+    return std.fmt.bufPrintSentinel(buf, fmt, args, 0) catch "?";
 }
 
 fn onOff(on: bool) []const u8 {
     return if (on) "on" else "off";
 }
 
-fn drawCentred(font: rl.Font, text: [:0]const u8, r: core.Menu.Rect, size: f32, color: rl.Color) void {
-    const box = rl.measureTextEx(font, text, size, 0);
-    rl.drawTextEx(font, text, .init(@round(r.x + (r.w - box.x) / 2), @round(r.y + (r.h - box.y) / 2)), size, 0, color);
+fn rectangle(r: Menu.Rect) rl.Rectangle {
+    return .{ .x = r.x, .y = r.y, .width = r.w, .height = r.h };
+}
+
+fn drawCentred(font: rl.Font, text: [:0]const u8, r: Menu.Rect, size: f32, color: rl.Color) void {
+    drawAt(font, text, r.x + (r.w - rl.measureTextEx(font, text, size, 0).x) / 2, r, size, color);
+}
+
+/// `text` from `x` on, halfway down `r`.
+fn drawAt(font: rl.Font, text: [:0]const u8, x: f32, r: Menu.Rect, size: f32, color: rl.Color) void {
+    const h = rl.measureTextEx(font, text, size, 0).y;
+    rl.drawTextEx(font, text, .init(@round(x), @round(r.y + (r.h - h) / 2)), size, 0, color);
 }

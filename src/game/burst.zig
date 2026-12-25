@@ -31,6 +31,11 @@ pub fn spawn(world: *ecs.world_t, shape: core.DigBurst) ecs.entity_t {
     return e;
 }
 
+/// Deletes every burst; call between steps.
+pub fn clear(world: *ecs.world_t) void {
+    ecs.delete_with(world, ecs.id(Burst));
+}
+
 /// Ages each burst one step and deletes those whose chips are gone (the
 /// step after `lifetime`, so the last frames still interpolate up to it).
 fn age(it: *ecs.iter_t, bursts: []Burst) void {
@@ -64,4 +69,15 @@ test "a burst ages one step at a time and is deleted after its lifetime" {
     try testing.expect(ecs.get(world, e, Burst).?.age >= core.DigBurst.lifetime - 1e-4);
     for (0..2) |_| _ = ecs.progress(world, dt);
     try testing.expect(!ecs.is_alive(world, e));
+}
+
+test "cleared bursts are gone" {
+    const world = ecs.init();
+    defer _ = ecs.fini(world);
+    register(world);
+    const rim: [6]core.Vec3 = @splat(.zero);
+    const a = spawn(world, .init(rim, 0, 1));
+    const b = spawn(world, .init(rim, 0, 2));
+    clear(world);
+    try testing.expect(!ecs.is_alive(world, a) and !ecs.is_alive(world, b));
 }

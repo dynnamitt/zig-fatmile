@@ -84,7 +84,7 @@
       else request();
     }
     // The buttons press the game's own keys (R toggles auto-walk, F digs,
-    // Escape opens and closes the menu), so the game needs no web-only input
+    // Escape opens the menu and goes back in it), so the game needs no web-only input
     // path. GLFW reads keyCode, which a synthetic KeyboardEvent can't set,
     // hence defineProperty. The key is held for 60 ms: a press and release
     // inside one frame would go unseen.
@@ -144,8 +144,8 @@
     var dig = document.getElementById("dig");
     onClick(dig, "F");
     // The game says each frame whether a cell is diggable, whether auto-walk
-    // is on (R and the menu switch it too), whether the menu is open (it
-    // hides the buttons) and whether the game has ended; the page follows it.
+    // is on (R switches it too), whether the menu is open (it
+    // hides the buttons) and whether the game was quit; the page follows it.
     function follow() {
       if (Module._fatmile_ended()) {
         document.getElementById("ended").hidden = false;

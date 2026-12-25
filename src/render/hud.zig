@@ -36,7 +36,7 @@ pub fn drawStats(fonts: Fonts, info: bool, stats: core.FrameStats, chunks: usize
 /// @param {bool} free - a free mouse (drag looks, the shovel follows the
 ///   mouse), else mouse look
 pub fn drawHint(fonts: Fonts, free: bool) void {
-    const common = [_][:0]const u8{ "WASD: walk", keyHint(.auto_walk, "auto-walk"), "F/right-click/RT: dig", keyHint(.outline, "outline style"), "Esc/Start: menu" };
+    const common = [_][:0]const u8{ "WASD: walk", "R: auto-walk", "F/right-click/RT: dig", keyHint(.outline, "outline style"), "Esc/Start: menu" };
     const free_lines = [_][:0]const u8{ "drag: look", "mouse: aim", keyHint(.free_mouse, "mouse look") } ++ common;
     const look_lines = [_][:0]const u8{ "mouse: look", keyHint(.free_mouse, "free mouse") } ++ common;
     const lines: []const [:0]const u8 = if (free) &free_lines else &look_lines;

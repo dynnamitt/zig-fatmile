@@ -19,6 +19,7 @@ const world = @import("world.zig");
 
 /// Appends chunk `chunk`'s stones to `stone_out` and its shrooms to
 /// `shroom_out`, none on the parts round an edited cell.
+/// @param seeds {world.Seeds} the world's.
 /// @param chunk {Chunk} the chunk, as generated with `edits`.
 /// @param edits {anytype} has `fn edited(Hex) bool` and
 ///   `fn original(Hex) ?f32` (`Edits`).
@@ -26,9 +27,9 @@ const world = @import("world.zig");
 /// @param gpa {std.mem.Allocator} for both lists.
 /// @param stone_out {*std.ArrayListUnmanaged(Stone)} empty; gets the stones.
 /// @param shroom_out {*std.ArrayListUnmanaged(Shroom)} gets the shrooms.
-pub fn forChunk(chunk: Chunk, edits: anytype, grove: trees.Grove, gpa: std.mem.Allocator, stone_out: *std.ArrayListUnmanaged(Stone), shroom_out: *std.ArrayListUnmanaged(Shroom)) error{OutOfMemory}!void {
-    try stones.forChunk(.{}, chunk, edits, gpa, stone_out);
-    try shrooms.forChunk(.{}, chunk, edits, grove, stone_out, gpa, shroom_out);
+pub fn forChunk(seeds: world.Seeds, chunk: Chunk, edits: anytype, grove: trees.Grove, gpa: std.mem.Allocator, stone_out: *std.ArrayListUnmanaged(Stone), shroom_out: *std.ArrayListUnmanaged(Shroom)) error{OutOfMemory}!void {
+    try stones.forChunk(.seeded(seeds.stone), chunk, edits, gpa, stone_out);
+    try shrooms.forChunk(.seeded(seeds.shroom), chunk, edits, grove, stone_out, gpa, shroom_out);
     stones.dropNearEdits(world.hex_size, chunk, edits, stone_out);
 }
 
@@ -68,7 +69,7 @@ test "among trees: no stone or shroom meets a trunk, branch or leaf" {
         defer stone_list.deinit(testing.allocator);
         var shroom_list: std.ArrayListUnmanaged(Shroom) = .empty;
         defer shroom_list.deinit(testing.allocator);
-        try forChunk(chunk, test_data.NoEdits{}, g, testing.allocator, &stone_list, &shroom_list);
+        try forChunk(.{}, chunk, test_data.NoEdits{}, g, testing.allocator, &stone_list, &shroom_list);
         counts.* = .{ stone_list.items.len, shroom_list.items.len };
         for (stone_list.items) |st| try testing.expect(!g.meets(st.center, st.reach, st.center.y + st.height));
         for (shroom_list.items) |sh| try testing.expect(!g.meets(sh.center, sh.reach(), sh.topY()));

@@ -37,8 +37,10 @@ const turn_rate = 2.2; // rad/s, arrows and right stick at full tilt
 const stick_deadzone = 0.15;
 /// Gamepad button that digs, as F and right-click do.
 const pad_dig: rl.GamepadButton = .right_trigger_2;
-/// Gamepad button that opens and closes the menu, as Escape does (Start).
+/// Gamepad button that opens the menu and goes back in it, as Escape does (Start).
 const pad_menu: rl.GamepadButton = .middle_right;
+/// Gamepad button that goes one step back in the menu (B).
+const pad_back: rl.GamepadButton = .right_face_right;
 /// Gamepad button that picks the menu's selected item (A).
 const pad_pick: rl.GamepadButton = .right_face_down;
 // Debug camera lift (E up, Q down, never below the eye): climb speed in m/s
@@ -68,13 +70,20 @@ var drag: core.Drag = .{};
 /// Whether the shovel follows the mouse or sits at the centre; whether the
 /// mouse looks or points.
 var aim: core.Aim = .{};
-/// The pause menu: while it is open the world stands still.
+/// The menu: while it is open the world stands still. It is at the start,
+/// with the title world behind it.
 var menu: core.Menu = .{};
+/// Which way the title's view looks (`core.title`), rad.
+var title_yaw: f32 = 0;
+/// A game starts, or the one going on ends, at the next frame's start:
+/// making its world, or the title's, holds up that frame, so this one says so
+/// first.
+var entering = false;
 /// The FPS, CPU and draw count readout is shown.
 var show_info = false;
 /// The controls hint is shown.
 var show_hint = false;
-/// The menu's "End game" was picked: the loop drivers in `main` stop.
+/// The menu's "Quit" was picked: the loop drivers in `main` stop.
 var ended = false;
 var stats: core.FrameStats = .{};
 /// Debug: metres the camera floats above the player's eye. No upper limit.
@@ -89,10 +98,8 @@ pub fn main() !void {
     rl.setConfigFlags(.{ .window_resizable = true });
     rl.initWindow(width, height, "zig-fatmile");
     defer rl.closeWindow();
-    rl.setExitKey(.null); // Escape opens the menu, which ends the game
+    rl.setExitKey(.null); // Escape opens the menu, which has Quit
     if (builtin.os.tag != .emscripten) desktop.fitWindow(); // on the web the canvas fills the page
-    // Mouse look by default: the cursor is locked and the shovel sits at the
-    // centre (`core.Aim`). With a free mouse the shovel is the pointer.
     updateCursor();
 
     sky = try .load();
@@ -106,7 +113,7 @@ pub fn main() !void {
     world = ecs.init();
     defer _ = ecs.fini(world);
     // Before the world ends: it holds the stream's prop entities.
-    stream = try .init(std.heap.c_allocator, world);
+    stream = try .init(std.heap.c_allocator, world, core.world.title_seed);
     defer stream.deinit();
     around = .{ .ground = stream.terrain.asGround(), .blockers = &stream.blockers };
     game.register(world, &around);
@@ -127,14 +134,42 @@ pub fn main() !void {
 
 /// Loads everything round the spawn point at once, so the player starts on
 /// the ground.
-/// @returns {?core.Vec3} the spawn point on the ground as it is now; null if
-///   its chunk didn't load.
+/// @returns {?core.Vec3} the spawn point (`core.ground.spawnPoint`) on the
+///   ground as it is now; null if its chunk didn't load.
 fn loadSpawn() ?core.Vec3 {
     stream.update(0, 0, .all);
-    return .{ .x = 0, .y = stream.terrain.heightAt(0, 0) orelse return null, .z = 0 };
+    return core.ground.spawnPoint(stream.terrain.asGround(), &stream.blockers);
 }
 
-/// The web's loop driver. There is no window to close, so ending the game
+/// Puts the player down at the spawn point, standing still. Without ground
+/// there they stay where they are.
+/// @returns {bool} whether there was ground.
+fn respawn() bool {
+    auto_walk = false;
+    lift = 0;
+    const at = loadSpawn() orelse {
+        std.log.err("no ground at the spawn point", .{});
+        return false;
+    };
+    game.player.place(world, player, at, 0);
+    return true;
+}
+
+/// Leaves the world as it is, digs and all, for a fresh one: the entered
+/// seed's to play in, or the title's, with the menu over it.
+fn enter(playing: bool) void {
+    game.burst.clear(world);
+    game.focus.set(world, null);
+    clock = .{};
+    title_yaw = 0;
+    stream.reset(if (playing) menu.number.value() else core.world.title_seed);
+    if (respawn()) menu.enter(playing) else if (playing) {
+        return enter(false); // the title's world did load once, so this ends there
+    }
+    updateCursor();
+}
+
+/// The web's loop driver. There is no window to close, so quitting
 /// stops the loop, and the page says so (`fatmile_ended`).
 fn webFrame() callconv(.c) void {
     if (ended) return std.os.emscripten.emscripten_cancel_main_loop();
@@ -143,15 +178,19 @@ fn webFrame() callconv(.c) void {
 
 fn frame() void {
     const work_start = rl.getTime();
-    if (rl.isKeyPressed(.escape) or rl.isGamepadButtonPressed(0, pad_menu)) toggleMenu();
-    for (core.Menu.items) |item| if (item.key()) |key| {
+    if (entering) {
+        entering = false;
+        enter(!menu.playing);
+    }
+    if (rl.isKeyPressed(.escape) or rl.isGamepadButtonPressed(0, pad_menu) or
+        (menu.open and rl.isGamepadButtonPressed(0, pad_back))) menuBack();
+    for (std.enums.values(core.Menu.Item)) |item| if (item.key()) |key| {
         if (rl.isKeyPressed(@fromBackingInt(key))) pick(item);
     };
     // With the menu open the world stands still: no input, no steps, no aim.
     const shovel_at: ?rl.Vector2 = if (menu.open) null else step();
     if (shovel_at == null) menuInput();
-    var view = game.player.view(world, player, clock.alpha());
-    view.eye.y += lift;
+    const view = if (menu.playing) playerView() else titleView();
     const target: TerrainStream.Target = if (shovel_at) |p| aimAt(view, p) else .nothing;
     const cell = if (target == .cell) target.cell else null;
     verdict = if (cell) |c| stream.canDig(c) else .no_cell;
@@ -192,15 +231,28 @@ fn frame() void {
     stats.add(rl.getFrameTime(), @floatCast(rl.getTime() - work_start));
     hud.drawStats(fonts, show_info, stats, stream.loaded.len, draws, auto_walk, lift);
     if (show_hint) hud.drawHint(fonts, aim.free);
-    if (shovel_at) |p| shovel.draw(p, target == .prop, verdict) else menu_view.draw(menu, .{
+    if (shovel_at) |p| shovel.draw(p, target == .prop, verdict) else if (entering) menu_view.drawLoading(fonts) else menu_view.draw(menu, .{
         .free_mouse = aim.free,
-        .auto_walk = auto_walk,
         .outline = @tagName(outline.look),
         .full_needles = stream.full_needles,
         .fullscreen = rl.isWindowState(.{ .borderless_windowed_mode = true }),
         .info = show_info,
         .hint = show_hint,
     }, fonts);
+}
+
+/// The player's view, raised by the debug lift.
+fn playerView() game.player.View {
+    var view = game.player.view(world, player, clock.alpha());
+    view.eye.y += lift;
+    return view;
+}
+
+/// The view behind the title, turned on by this frame (`core.title`).
+fn titleView() game.player.View {
+    title_yaw = core.title.turn(title_yaw, rl.getFrameTime());
+    const at = ecs.get(world, player, game.player.Position).?.at;
+    return .{ .eye = at.add(.{ .x = 0, .y = core.title.eye_height, .z = 0 }), .dir = core.title.dir(title_yaw) };
 }
 
 /// Takes the player's input and runs the world's steps for this frame.
@@ -227,21 +279,27 @@ fn aimAt(view: game.player.View, at: rl.Vector2) TerrainStream.Target {
     return target;
 }
 
-/// Opens or closes the menu.
-fn toggleMenu() void {
-    menu.toggle();
-    updateCursor();
+/// Opens the menu, or goes one step back in it, which at its root closes it.
+fn menuBack() void {
+    const was_open = menu.open;
+    menu.back();
+    if (menu.open != was_open) updateCursor();
 }
 
 /// Does what a menu item does, picked in the menu or by its key.
 fn pick(item: core.Menu.Item) void {
     switch (item) {
-        .@"resume" => toggleMenu(),
+        .start, .end_game => entering = true,
+        .@"resume" => menuBack(),
+        .quit => ended = true,
+        .display, .seed, .sound, .controls, .back => menu.show(item.page().?),
+        .digits => menu.editing = !menu.editing,
+        .random_seed => menu.number.set(@intCast(rl.getRandomValue(0, core.world.seed_count - 1))),
+        .default_seed => menu.number.set(core.world.default_seed),
         .free_mouse => {
             aim.free = !aim.free;
             updateCursor();
         },
-        .auto_walk => auto_walk = !auto_walk,
         .outline => outline.look = outline.look.next(),
         .full_needles => stream.setFullNeedles(!stream.full_needles),
         .fullscreen => {
@@ -252,33 +310,48 @@ fn pick(item: core.Menu.Item) void {
         .info => show_info = !show_info,
         .hint => show_hint = !show_hint,
         .back_to_spawn => {
-            if (menu.open) toggleMenu();
-            auto_walk = false;
-            lift = 0;
-            // What was dug stays dug. Without ground there, stay here:
-            // the next `update` loads it again.
-            if (loadSpawn()) |at| game.player.place(world, player, at, 0) else std.log.err("no ground at the spawn point", .{});
+            if (!menu.playing) return; // the title has no player
+            menu.open = false;
+            updateCursor();
+            // What was dug stays dug. If it fails, the next `update` loads
+            // the ground here again.
+            _ = respawn();
         },
-        .end_game => ended = true,
     }
 }
 
-/// The open menu's own input: arrows, W/S or the D-pad select and Enter,
+/// The open menu's own input. Arrows, WASD or the D-pad select and Enter,
 /// Space or A pick; the mouse selects by moving over an item and picks by a
-/// click, which a tap also is on the web.
+/// click, which a tap also is on the web. Picking the seed's digits turns up
+/// and down to changing one and left and right to moving between them, until
+/// they are picked again. Left, right and the number keys do that at once,
+/// and a click on a digit's upper or lower half steps it.
 fn menuInput() void {
-    if (rl.isKeyPressed(.up) or rl.isKeyPressed(.w) or rl.isGamepadButtonPressed(0, .left_face_up)) menu.move(-1);
-    if (rl.isKeyPressed(.down) or rl.isKeyPressed(.s) or rl.isGamepadButtonPressed(0, .left_face_down)) menu.move(1);
-    if (rl.isKeyPressed(.enter) or rl.isKeyPressed(.kp_enter) or rl.isKeyPressed(.space) or
-        rl.isGamepadButtonPressed(0, pad_pick)) return pick(menu.selected);
+    const right = pressed(&.{ .right, .d }, .left_face_right) - pressed(&.{ .left, .a }, .left_face_left);
+    if (right != 0) menu.right(right);
+    for (0..10) |n| {
+        const digit: c_int = @intCast(n);
+        if (rl.isKeyPressed(@fromBackingInt(@backingInt(rl.KeyboardKey.zero) + digit)) or
+            rl.isKeyPressed(@fromBackingInt(@backingInt(rl.KeyboardKey.kp_0) + digit))) menu.typeDigit(@intCast(n));
+    }
+    const down = pressed(&.{ .down, .s }, .left_face_down) - pressed(&.{ .up, .w }, .left_face_up);
+    if (down != 0) menu.down(down);
+    if (pressed(&.{ .enter, .kp_enter, .space }, pad_pick) != 0) return pick(menu.selected);
     _ = updateAim(); // for `mouse_own`: the cursor's jump as the menu opens isn't a move
     const click = rl.isMouseButtonPressed(.left);
     const delta = rl.getMouseDelta();
     const moved = aim.mouse_own and (delta.x != 0 or delta.y != 0);
     if (!click and !moved) return; // a resting mouse leaves the keys' selection
-    const layout: core.Menu.Layout = .init(pixels.screen());
-    menu.selected = layout.itemAt(xy(rl.getMousePosition())) orelse return;
-    if (click) pick(menu.selected);
+    const layout: core.Menu.Layout = .init(menu, pixels.screen());
+    const hit = layout.at(xy(rl.getMousePosition())) orelse return;
+    if (!click) return menu.select(hit.item);
+    if (menu.click(hit)) |item| pick(item);
+}
+
+/// 1 if one of `keys` or gamepad 0's `button` went down this frame, else 0.
+fn pressed(keys: []const rl.KeyboardKey, button: rl.GamepadButton) i32 {
+    for (keys) |k| if (rl.isKeyPressed(k)) return 1;
+    return @intFromBool(rl.isGamepadButtonPressed(0, button));
 }
 
 /// Sets the cursor for the mouse's job: seen over the menu, hidden with a
@@ -313,7 +386,7 @@ export fn fatmile_auto_walk() bool {
     return auto_walk;
 }
 
-/// Whether the game was ended from the menu, for the web page to say so.
+/// Whether the game was quit from the menu, for the web page to say so.
 export fn fatmile_ended() bool {
     return ended;
 }
@@ -372,6 +445,7 @@ fn readInput(intent: *game.player.Intent) [2]f32 {
         turn[0] -= stick(.right_x);
         turn[1] -= stick(.right_y);
     }
+    if (rl.isKeyPressed(.r)) auto_walk = !auto_walk;
     if (auto_walk) walk[1] += 1; // capped to full speed in core.motion
     intent.walk = walk;
     intent.look_rate = .{ turn[0] * turn_rate, turn[1] * turn_rate };

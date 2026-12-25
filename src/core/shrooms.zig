@@ -37,7 +37,7 @@
 //! `Edits.original` height first. So a dig never moves or adds one, and
 //! infants and stones are checked against the same set. Then, as for
 //! stones, a shroom whose part touches a dug cell is dropped, and `clearedBy`
-//! names the ones a new dig clears. Every draw is seeded by `Settings.seed`
+//! names the ones a new dig clears. Every draw is seeded by `Settings.noise.seed`
 //! and a cell (and part), so a chunk built again gives the same shrooms.
 const std = @import("std");
 const Chunk = @import("Chunk.zig");
@@ -57,9 +57,7 @@ const world = @import("world.zig");
 const Age = Species.Age;
 
 pub const Settings = struct {
-    /// Seeds every random draw.
-    seed: u32 = world.shroom_seed,
-    /// Where the patches are.
+    /// Where the patches are. Its seed also seeds every random draw.
     noise: Fbm = .{ .seed = world.shroom_seed, .scale = 24 },
     /// Hex size of the terrain (centre to corner).
     hex_size: f32 = world.hex_size,
@@ -90,6 +88,13 @@ pub const Settings = struct {
     stem_margin: f32 = 0.1,
     /// Ground kept between two caps, and below a cap over something else.
     cap_margin: f32 = 0.15,
+
+    /// The defaults, drawn from `seed`.
+    pub fn seeded(seed: u32) Settings {
+        var s: Settings = .{};
+        s.noise.seed = seed;
+        return s;
+    }
 };
 
 /// How a stem strays from a regular hexagon, but for the age's own jitter.
@@ -118,7 +123,7 @@ pub fn rolls(s: Settings, cell: Hex, rng: *Rng) [big_ages.len]bool {
 /// A cell's own stream, for its big shroom.
 pub fn bigRng(s: Settings, cell: Hex) Rng {
     // Parts' streams are 0..per_cell.
-    return .init(s.seed, cell, Part.per_cell);
+    return .init(s.noise.seed, cell, Part.per_cell);
 }
 
 /// Appends chunk `chunk`'s shrooms to `out`, and removes from `stone_list`
@@ -448,7 +453,7 @@ fn infants(s: Settings, part: Part, cell: Hex, index: u8, part_stones: []const S
     const mid = part.centroid();
     const target = s.noise.level(s.levels, mid.x, mid.z) * s.max_cover * area;
     if (!(target > 0)) return;
-    var rng = Rng.init(s.seed, cell, index);
+    var rng = Rng.init(s.noise.seed, cell, index);
     var placer: InfantPlacer = .{ .s = &s, .cell = cell, .index = index, .stones = part_stones, .bigs = bigs, .grove = grove, .gpa = gpa, .out = out, .first = out.items.len };
     try scatter.fill(&part, up, &rng, target, s.attempts, s.clump, &placer);
 }
@@ -533,7 +538,7 @@ const Built = struct {
     fn of(chunk: Chunk, edits: anytype) !Built {
         var b: Built = .{};
         errdefer b.deinit();
-        try @import("props.zig").forChunk(chunk, edits, .none, testing.allocator, &b.stones, &b.shrooms);
+        try @import("props.zig").forChunk(.{}, chunk, edits, .none, testing.allocator, &b.stones, &b.shrooms);
         return b;
     }
 

@@ -21,11 +21,18 @@ A low-poly first-person hex-terrain world: walk, dig with a shovel, clear pines 
 
 Today you can walk the hex terrain: move the mouse to look (the cursor is locked; M frees it, and then you look by dragging with the left button and the shovel follows the mouse; on the web, click to lock it again after the menu), drag one finger to look on a touchscreen, R or the page's **auto-walk** button to walk on without holding anything, WASD or the left stick to walk, arrows or the right stick to turn. For debugging, E raises the camera above you and Q lowers it again, with no upper limit; the speed grows with height. You can't climb slopes steeper than 45°, but you can always go down them. Chunks load around you as you walk; the info readout (I) counts them.
 
-Escape, the gamepad's Start or the page's **☰** button pauses the game and opens the menu: Resume, free mouse (M), auto-walk (R), outline style (O), full pine needles (N; off at first: more and thinner needles up close, for more GPU work), fullscreen (L), GPU/CPU/frames info (I) and controls hint (H), both off at first, back to spawn (B) and End game. Pick with the arrows and Enter, the D-pad and A, the mouse or a tap; the keys in brackets work without the menu too.
+The game starts paused at its title, over a slowly turning view of a world of its own. Start makes the world of the seed that the menu shows and puts you in it. Escape, the gamepad's Start or the page's **☰** button pauses the game and opens the menu again, with Resume, back to spawn (B) and End game, which leads back to the title; Quit is there. Its pages:
+
+- **Display**: fullscreen (L), outline style (O) and full pine needles (N; off at first: more and thinner needles up close, for more GPU work).
+- **Seed**: the six digits that name the world, the same world on every machine. Type them, or pick them (Enter, A) and change them with the arrows or the D-pad, or click above or below one. Random and Default (000043) set them all. The seed can only be changed at the title.
+- **Sound**: nothing yet.
+- **Controls**: free mouse (M), controls hint (H) and GPU/CPU/frames info (I), both off at first, and a list of the other controls, auto-walk (R) among them.
+
+Pick with the arrows and Enter, the D-pad and A, the mouse or a tap; Escape or the gamepad's B goes back. The keys in brackets work without the menu too.
 
 ## Terrain
 
-Each chunk is generated while you play, by [apicult-desigual-rs](https://github.com/dynnamitt/apicult-desigual-rs) through `gen-ffi/`, a small Rust crate with a C ABI that `zig build` compiles with cargo and links into both the native and the web build. The world has no edge you could walk to. Its seeds and chunk size are in `src/core/world.zig`; the apicult version is the `rev` in `gen-ffi/Cargo.toml`.
+Each chunk is generated while you play, by [apicult-desigual-rs](https://github.com/dynnamitt/apicult-desigual-rs) through `gen-ffi/`, a small Rust crate with a C ABI that `zig build` compiles with cargo and links into both the native and the web build. The world has no edge you could walk to. Its default seeds and chunk size are in `src/core/world.zig`; the apicult version is the `rev` in `gen-ffi/Cargo.toml`.
 
 Building needs Rust (cargo), and for web also its target: `rustup target add wasm32-unknown-emscripten`.
 
