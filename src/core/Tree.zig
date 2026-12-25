@@ -23,10 +23,8 @@ turn: u8,
 base: Vec3,
 /// The trunk's radius at its foot (centre to corner), m; the tree's scale.
 radius: f32,
-/// How far up the bare trunk goes over its foot, m.
-trunk_height: f32,
-/// The bare trunk's stretches (`TreeShape.sections`), in trunk radii: a post
-/// unless `trees.plant` sets them.
+/// The trunk's stretches (`TreeShape.sections`), in trunk radii: what blocks.
+/// None by itself: undergrowth stops nothing.
 trunk: [TreeShape.n_sections]TreeShape.Section = @splat(.{}),
 /// How much light it takes: each tree differs a little.
 shade: f32,
@@ -37,15 +35,13 @@ pub fn toWorld(t: Tree, p: Vec3) Vec3 {
     return t.base.add((Vec3{ .x = p.x * c - p.z * s, .y = p.y, .z = p.x * s + p.z * c }).scale(t.radius));
 }
 
-/// What stops the walker and the aim ray: its bare trunk, up to `trunk_height`,
-/// a cylinder for each stretch of it, so a bent one stops them where it is.
+/// What stops the walker and the aim ray: its trunk, up to its tip, a cylinder
+/// for each stretch of it, so a bent one stops them where it is.
 pub fn blockers(t: Tree) [TreeShape.n_sections]Blocker {
     var out: [TreeShape.n_sections]Blocker = undefined;
-    const high = t.trunk_height / TreeShape.n_sections;
-    for (&out, t.trunk, 0..) |*b, section, k| {
-        const at = t.toWorld(.{ .x = section.x, .y = 0, .z = section.z });
-        const lo = t.base.y + high * @as(f32, @floatFromInt(k));
-        b.* = .{ .x = at.x, .z = at.z, .r = section.r * t.radius, .lo = lo, .hi = lo + high };
+    for (&out, t.trunk) |*b, section| {
+        const at = t.toWorld(.{ .x = section.x, .y = section.lo, .z = section.z });
+        b.* = .{ .x = at.x, .z = at.z, .r = section.r * t.radius, .lo = at.y, .hi = t.base.y + section.hi * t.radius };
     }
     return out;
 }
@@ -57,9 +53,10 @@ pub fn hitAlong(t: Tree, origin: Vec3, dir: Vec3) ?f32 {
     return Blocker.firstAlong(&t.blockers(), origin, dir);
 }
 
-/// A tree of trunk `radius` at `x`, `z` on level ground at 0, for tests.
+/// A tree at `x`, `z` on level ground at 0, for tests: its trunk a post of
+/// `radius`, 3 times as high.
 pub fn forTest(x: f32, z: f32, radius: f32) Tree {
-    return .{ .cell = .fromWorld(x, z, 4), .turn = 0, .base = .{ .x = x, .y = 0, .z = z }, .radius = radius, .trunk_height = 3 * radius, .shade = 1 };
+    return .{ .cell = .fromWorld(x, z, 4), .turn = 0, .base = .{ .x = x, .y = 0, .z = z }, .radius = radius, .trunk = @splat(.{ .r = 1, .hi = 3 }), .shade = 1 };
 }
 
 const testing = std.testing;
@@ -88,8 +85,10 @@ test "hitAlong: the trunk, not the air beside or above it" {
 
 test "a bent trunk blocks where it goes, turned with the tree" {
     var t = forTest(0, 0, 0.5);
-    t.trunk_height = 4;
-    for (&t.trunk, 0..) |*s, k| s.x = @floatFromInt(k); // 0.5 m aside every 0.5 m up
+    for (t.trunk[0..8], 0..) |*s, k| { // 0.5 m aside every 0.5 m up
+        const up: f32 = @floatFromInt(k);
+        s.* = .{ .x = up, .r = 1, .lo = up, .hi = up + 1 };
+    }
     t.turn = 3;
     const level: Vec3 = .{ .x = 0, .y = 0, .z = 1 };
     try testing.expect(t.hitAlong(.{ .x = 0, .y = 0.2, .z = -4 }, level) != null);

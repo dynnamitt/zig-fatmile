@@ -159,10 +159,11 @@ pub const Pose = extern struct {
     bends: f32,
 };
 
-/// One stretch of the bare trunk seen from above: a circle round all of it.
-pub const Section = struct { x: f32 = 0, z: f32 = 0, r: f32 = 1 };
-/// How many the bare trunk is cut into, all as high: enough for a bent one.
-pub const n_sections = 8;
+/// One stretch of the trunk: an upright cylinder round all of it, from `lo` up
+/// to `hi` over its foot. None has no height.
+pub const Section = struct { x: f32 = 0, z: f32 = 0, r: f32 = 0, lo: f32 = 0, hi: f32 = 0 };
+/// How many the trunk is cut into, all as high: enough for a bent one.
+pub const n_sections = 16;
 
 /// The parts of a tree that hang over ground, each to clear it by its own
 /// measure; the fewest bins first.
@@ -305,32 +306,36 @@ fn take(comptime T: type, rest: *[]const u8, n: usize) error{BadTree}![]align(1)
     return std.mem.bytesAsSlice(T, rest.*[0..size]);
 }
 
-/// The bare trunk's stretches, foot first: each round the middle of the box
-/// round its tris there, as the tube is much the same all round.
+/// The trunk's stretches, foot first, up to its very tip, past its first
+/// branch: each round the middle of the box round its tris there, as the tube is
+/// much the same all round.
 pub fn sections(s: TreeShape) [n_sections]Section {
+    var top: f32 = 0;
+    for (s.near.tris[0..s.n_trunk]) |t| for (s.near.corners(t)) |v| {
+        top = @max(top, v.y);
+    };
     var out: [n_sections]Section = @splat(.{});
     for (&out, 0..) |*section, k| {
+        const lo = top / n_sections * @as(f32, @floatFromInt(k));
+        const hi = lo + top / n_sections;
         var box: Aabb = .empty;
         for (s.near.tris[0..s.n_trunk]) |t| {
-            const cut = s.stretch(t, k);
+            const cut = s.stretch(t, lo, hi);
             for (cut.p[0..cut.n]) |v| box = box.include(v);
         }
-        if (box.isEmpty()) continue; // garbled: the tube runs on to the tree's tip
+        if (box.isEmpty()) continue; // no trunk at all
         const middle = box.min.lerp(box.max, 0.5);
-        section.* = .{ .x = middle.x, .z = middle.z, .r = 0 };
+        section.* = .{ .x = middle.x, .z = middle.z, .r = 0, .lo = box.min.y, .hi = box.max.y };
         for (s.near.tris[0..s.n_trunk]) |t| {
-            const cut = s.stretch(t, k);
+            const cut = s.stretch(t, lo, hi);
             for (cut.p[0..cut.n]) |v| section.r = @max(section.r, v.planDistance(middle));
         }
     }
     return out;
 }
 
-/// The part of trunk tri `t` in stretch `k` of the bare trunk.
-fn stretch(s: TreeShape, t: [3]u16, k: usize) Polygon {
-    const high = s.trunk_height / n_sections;
-    const lo = high * @as(f32, @floatFromInt(k));
-    const hi = lo + high;
+/// The part of trunk tri `t` from height `lo` up to `hi`.
+fn stretch(s: TreeShape, t: [3]u16, lo: f32, hi: f32) Polygon {
     const c = s.near.corners(t);
     // Most tris lie elsewhere.
     if (@max(c[0].y, c[1].y, c[2].y) < lo or @min(c[0].y, c[1].y, c[2].y) > hi) return .{ .p = undefined, .n = 0 };
@@ -546,16 +551,17 @@ test "undersides: no branch, needle or trunk above the bare part is lower than i
     }
 }
 
-test "the bare trunk's stretches: round the trunk where it is, the first round its foot" {
+test "the trunk's stretches: all of it is in one, up to its tip, the first round its foot" {
     for (test_data.trees) |bytes| {
         const s = try parse(testing.allocator, bytes);
         defer s.deinit(testing.allocator);
         const trunk = s.sections();
-        try testing.expect(trunk[0].r >= 1 and trunk[0].r < 1.5);
+        try testing.expect(trunk[0].lo == 0 and trunk[0].r >= 1 and trunk[0].r < 1.5);
+        try testing.expect(trunk[n_sections - 1].hi > s.trunk_height);
         for (s.near.tris[0..s.n_trunk]) |t| for (s.near.corners(t)) |v| {
-            if (v.y >= s.trunk_height) continue;
-            const section = trunk[@intFromFloat(v.y / s.trunk_height * n_sections)];
-            try testing.expect(std.math.hypot(v.x - section.x, v.z - section.z) <= section.r + 1e-4);
+            for (trunk) |at| {
+                if (v.y >= at.lo - 1e-3 and v.y <= at.hi + 1e-3 and std.math.hypot(v.x - at.x, v.z - at.z) <= at.r + 1e-3) break;
+            } else return error.TrunkOutside;
         };
     }
 }

@@ -282,7 +282,6 @@ pub fn plant(s: Settings, field: *const CellField, cell: Hex, attempt: u32, grow
         .turn = 0,
         .base = .{ .x = xz[0], .y = c.height, .z = xz[1] },
         .radius = radius,
-        .trunk_height = grown.trunk_height * radius,
         .shade = shade,
     };
     if (grown.reach * tree.radius > s.max_crown or !mayFit(air.get(.crown), tree, grown.lowest, field)) return null;
@@ -454,6 +453,11 @@ test "a yellow tree is a third of the cyan one its cell would grow" {
     defer yellow.shape.deinit(testing.allocator);
     try testing.expectApproxEqAbs(0.33 * cyan.tree.radius, yellow.tree.radius, 1e-5);
     try testing.expectEqual(0, cyan.wade);
+    // Its first branch leaves below the eye: the trunk past it stops the aim too.
+    const foot = yellow.tree.base;
+    const eye: Vec3 = .{ .x = foot.x - 4, .y = foot.y + ground.eye_height, .z = foot.z };
+    try testing.expect(yellow.shape.trunk_height * yellow.tree.radius < ground.eye_height);
+    try testing.expect(yellow.tree.hitAlong(eye, .{ .x = 1, .y = 0, .z = 0 }) != null);
     try testing.expect(yellow.wade > 0 and yellow.wade <= (yellow.shape.reach + 2 * TreeShape.bin_size) * yellow.tree.radius);
     var circles: std.ArrayListUnmanaged(Brush.Circle) = .empty;
     defer circles.deinit(testing.allocator);
