@@ -286,6 +286,38 @@ test "a trunk stops the walker; its chunk's removal lets it through" {
     try testing.expect(walkFrom(&b, from, .{ step, 0 }, 100, ground.head_height).x > 1);
 }
 
+test "walking uphill under a leaning trunk stops at it, with no jump to its side" {
+    const Hill = struct {
+        pub fn heightAt(_: *const @This(), x: f32, _: f32) ?f32 {
+            return 0.5 * x;
+        }
+    };
+    const hill: ground.Ground = .of(Hill, &.{});
+    var b: Blockers = .init(testing.allocator);
+    defer b.deinit();
+    // Leaning 45 degrees across the slope, 0.6 m thick.
+    var t: Tree = .forTest(0, 0, 0.6);
+    for (&t.trunk, 0..) |*s, k| {
+        const at = 0.4 * @as(f32, @floatFromInt(k));
+        s.* = .{ .z = at, .r = 1.2, .lo = at, .hi = at + 1 };
+    }
+    try b.set(.zero, &.{t}, &.{});
+    var stopped: usize = 0;
+    for (0..41) |i| {
+        const z = 1 + 0.05 * @as(f32, @floatFromInt(i));
+        var p: Vec3 = .{ .x = -3, .y = -1.5, .z = z };
+        for (0..200) |_| {
+            const q = ground.walk(hill, p, step, 0, 1, &b, ground.head_height);
+            try testing.expect(q.planDistance(p) <= 2 * step + 1e-2);
+            p = q;
+        }
+        stopped += @intFromBool(p.x < 0);
+        // It can always go back.
+        try testing.expect(ground.walk(hill, p, -step, 0, 1, &b, ground.head_height).x < p.x);
+    }
+    try testing.expect(stopped > 0);
+}
+
 test "a neighbour chunk's blockers count" {
     var b: Blockers = .init(testing.allocator);
     defer b.deinit();
