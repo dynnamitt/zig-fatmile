@@ -108,6 +108,18 @@
     var autowalk = document.getElementById("autowalk");
     onClick(autowalk, "R");
     onClick(document.getElementById("menu"), "Escape");
+    // Only a mouse gets its cursor locked. The game asks for the lock at
+    // startup and when the menu closes, and emscripten holds that back until
+    // the next input. A finger would then set it off: Chrome on Android shows
+    // its "show your cursor" message, and Firefox drops the lock again, which
+    // would open the menu (below). A mouse's click asks again (readInput).
+    var canvas = Module.canvas, touching = false;
+    ["pointerdown", "pointermove"].forEach(function (type) {
+      window.addEventListener(type, function (e) { touching = e.pointerType !== "mouse"; }, true);
+    });
+    if (canvas.requestPointerLock) canvas.requestPointerLock = function () {
+      if (!touching) return Element.prototype.requestPointerLock.apply(canvas, arguments);
+    };
     // While the mouse is locked, Escape only makes the browser unlock it;
     // the game never sees the key. So a lock lost while the game still
     // wants it (also by leaving the window) opens the menu. Only a lock that
