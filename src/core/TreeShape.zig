@@ -162,8 +162,8 @@ pub const Pose = extern struct {
 /// One stretch of the trunk: an upright cylinder round all of it, from `lo` up
 /// to `hi` over its foot. None has no height.
 pub const Section = struct { x: f32 = 0, z: f32 = 0, r: f32 = 0, lo: f32 = 0, hi: f32 = 0 };
-/// How many the trunk is cut into, all as high: enough for a bent one.
-pub const n_sections = 16;
+/// How many the trunk is cut into (`sections`): enough for a bent one.
+pub const n_sections = 24;
 
 /// The parts of a tree that hang over ground, each to clear it by its own
 /// measure; the fewest bins first.
@@ -307,40 +307,83 @@ fn take(comptime T: type, rest: *[]const u8, n: usize) error{BadTree}![]align(1)
 }
 
 /// The trunk's stretches, foot first, up to its very tip, past its first
-/// branch: each round the middle of the box round its tris there, as the tube is
-/// much the same all round.
+/// branch. It is cut along its line, not by height, and each strays and thins as
+/// much as the next: so one that runs nearly level is short, and holds little
+/// but wood.
 pub fn sections(s: TreeShape) [n_sections]Section {
-    var top: f32 = 0;
-    for (s.near.tris[0..s.n_trunk]) |t| for (s.near.corners(t)) |v| {
-        top = @max(top, v.y);
-    };
+    var last: usize = 0;
+    for (s.near.tris[0..s.n_trunk]) |t| last = @max(last, t[0], t[1], t[2]);
+    const tube: Tube = .{ .corners = s.near.vertices[0..@min(last + 1, s.near.vertices.len)] };
+    var total: f32 = 0;
+    for (1..tube.rings()) |i| total += tube.stray(i);
     var out: [n_sections]Section = @splat(.{});
     for (&out, 0..) |*section, k| {
-        const lo = top / n_sections * @as(f32, @floatFromInt(k));
-        const hi = lo + top / n_sections;
+        const from = total * (@as(f32, @floatFromInt(k)) / n_sections);
+        const to = total * (@as(f32, @floatFromInt(k + 1)) / n_sections);
         var box: Aabb = .empty;
-        for (s.near.tris[0..s.n_trunk]) |t| {
-            const cut = s.stretch(t, lo, hi);
-            for (cut.p[0..cut.n]) |v| box = box.include(v);
+        var strayed: f32 = 0;
+        for (1..tube.rings()) |i| {
+            if (tube.piece(i, from - strayed, to - strayed)) |corners| for (corners) |v| {
+                box = box.include(v);
+            };
+            strayed += tube.stray(i);
         }
         if (box.isEmpty()) continue; // no trunk at all
         const middle = box.min.lerp(box.max, 0.5);
         section.* = .{ .x = middle.x, .z = middle.z, .r = 0, .lo = box.min.y, .hi = box.max.y };
-        for (s.near.tris[0..s.n_trunk]) |t| {
-            const cut = s.stretch(t, lo, hi);
-            for (cut.p[0..cut.n]) |v| section.r = @max(section.r, v.planDistance(middle));
+        strayed = 0;
+        for (1..tube.rings()) |i| {
+            if (tube.piece(i, from - strayed, to - strayed)) |corners| for (corners) |v| {
+                section.r = @max(section.r, v.planDistance(middle));
+            };
+            strayed += tube.stray(i);
         }
     }
     return out;
 }
 
-/// The part of trunk tri `t` from height `lo` up to `hi`.
-fn stretch(s: TreeShape, t: [3]u16, lo: f32, hi: f32) Polygon {
-    const c = s.near.corners(t);
-    // Most tris lie elsewhere.
-    if (@max(c[0].y, c[1].y, c[2].y) < lo or @min(c[0].y, c[1].y, c[2].y) > hi) return .{ .p = undefined, .n = 0 };
-    return Polygon.of(c).clip(.up, lo).below(hi);
-}
+/// The trunk's tube: rings of 6 corners, foot first, the last one a ring or the
+/// single corner of the tree's tip.
+const Tube = struct {
+    corners: []align(1) const Vec3,
+
+    fn rings(t: Tube) usize {
+        return std.math.divCeil(usize, t.corners.len, 6) catch unreachable;
+    }
+
+    fn ring(t: Tube, i: usize) [6]Vec3 {
+        var out: [6]Vec3 = undefined;
+        for (&out, 0..) |*v, k| v.* = t.corners[@min(6 * i + k, t.corners.len - 1)];
+        return out;
+    }
+
+    /// How far the trunk goes sideways between ring `i` and the one before, and
+    /// how much thinner it gets.
+    fn stray(t: Tube, i: usize) f32 {
+        var middles: [2]Vec3 = @splat(.zero);
+        var radii: [2]f32 = undefined;
+        for (&middles, &radii, i - 1..) |*middle, *radius, at| {
+            const corners = t.ring(at);
+            for (corners) |v| middle.* = middle.add(v.scale(1.0 / 6.0));
+            radius.* = corners[0].sub(middle.*).length();
+        }
+        return middles[0].planDistance(middles[1]) + @abs(radii[0] - radii[1]);
+    }
+
+    /// The corners of the wood between ring `i` and the one before, cut across
+    /// where it has strayed `from` and `to` since that one; null if that is all
+    /// elsewhere.
+    fn piece(t: Tube, i: usize, from: f32, to: f32) ?[12]Vec3 {
+        const by = t.stray(i);
+        if (by < from or to < 0) return null;
+        const ends: [2]f32 = if (by > 0) .{ @max(from / by, 0), @min(to / by, 1) } else .{ 0, 1 };
+        var out: [12]Vec3 = undefined;
+        for (t.ring(i - 1), t.ring(i), 0..) |a, b, k| {
+            for (ends, 0..) |share, end| out[2 * k + end] = a.lerp(b, share);
+        }
+        return out;
+    }
+};
 
 /// Lowers `grids` to the undersides of their parts.
 fn drape(s: TreeShape, grids: *const std.EnumArray(Hang, Grid)) void {
@@ -564,6 +607,37 @@ test "the trunk's stretches: all of it is in one, up to its tip, the first round
             } else return error.TrunkOutside;
         };
     }
+}
+
+test "stretches of a trunk that bends over hold little but wood" {
+    // Straight up, over in a quarter circle, then level.
+    const n = 12;
+    var corners: [6 * n]Vec3 = undefined;
+    var tris: [2 * 6 * (n - 1)][3]u16 = undefined;
+    for (0..n) |i| {
+        const over = std.math.pi / 2.0 * std.math.clamp((@as(f32, @floatFromInt(i)) - 1) / (n - 3), 0, 1);
+        const middle: Vec3 = switch (i) {
+            0 => .zero,
+            n - 1 => .{ .x = 12, .y = 8, .z = 0 },
+            else => .{ .x = 4 - 4 * @cos(over), .y = 4 + 4 * @sin(over), .z = 0 },
+        };
+        for (0..6) |k| {
+            const a = std.math.tau / 6.0 * @as(f32, @floatFromInt(k));
+            corners[6 * i + k] = middle.add(.{ .x = @cos(a) * @cos(over), .y = -@cos(a) * @sin(over), .z = @sin(a) });
+            if (i == 0) continue;
+            const at: u16 = @intCast(6 * (i - 1) + k);
+            const beside: u16 = @intCast(6 * (i - 1) + (k + 1) % 6);
+            tris[2 * (6 * (i - 1) + k)] = .{ at, at + 6, beside };
+            tris[2 * (6 * (i - 1) + k) + 1] = .{ beside, at + 6, beside + 6 };
+        }
+    }
+    var s: TreeShape = undefined;
+    s.near = .{ .vertices = &corners, .tris = &tris };
+    s.n_trunk = tris.len;
+    const trunk = s.sections();
+    // By height alone the last one would be 5 across; now half a stretch over the wood.
+    for (trunk) |at| try testing.expect(at.r <= 1 + 12.0 / @as(f32, n_sections) / 2.0 + 0.01);
+    try testing.expectApproxEqAbs(12, trunk[n_sections - 1].x + trunk[n_sections - 1].r, 0.7);
 }
 
 /// A card's tip and widest corners, seen from the way of `eye`.
