@@ -505,6 +505,10 @@ fn addProps(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     for (s.planted_buf.items[0..own]) |p| try s.tree_buf.append(s.gpa, p.tree);
     try s.blockers.set(chunk.coord, s.tree_buf.items, s.placed.shrooms.items);
     errdefer s.blockers.remove(chunk.coord);
+    // Its trees' low branches slow the walker already; no undergrowth is grown yet.
+    // This lists the same trees in `planted_buf` again.
+    try s.setBrush(i);
+    errdefer s.brush.remove(chunk.coord);
     const parent = game.chunk.spawn(s.world);
     errdefer game.chunk.despawn(s.world, parent);
     game.chunk.spawnAll(s.world, parent, core.Tree, s.tree_buf.items);
@@ -514,9 +518,8 @@ fn addProps(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     const trees = try s.farTrees(s.planted_buf.items[0..own], core.tree_mesh.near_distance);
     errdefer trees.unload();
     try s.farMeshes(i);
+    // Nothing may fail from here on: the chunk holds the meshes.
     s.loaded.items(.trees)[i] = trees;
-    // Its trees' low branches slow the walker already; no undergrowth is grown yet.
-    try s.setBrush(i);
     s.loaded.items(.sprouts)[i] = sprouts;
     s.loaded.items(.props)[i] = parent;
 }
