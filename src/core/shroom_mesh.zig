@@ -122,7 +122,7 @@ fn write(w: *PropMesh.Writer, s: Shroom, lod: PropMesh.Lod) void {
     const bulge_y = g.bulge_at * s.underside;
     const foot_y = sp.foot_at * s.underside;
     const foot = at.stem(std.math.lerp(g.base, 1, (foot_y - base_y) / (bulge_y - base_y)), foot_y);
-    const ground = palette.scale(w.style.groundColor(s.center.y), sp.foot_light);
+    const ground = palette.scale(w.style.groundUnder(s), sp.foot_light);
     w.gradient(base, foot, ground, sp.stem);
     const lip = at.ring(cap, 1, s.underside + g.lip_at * ch);
     const crown = at.ring(cap, g.crown, s.underside + g.crown_at * ch);
@@ -243,11 +243,11 @@ test "the stem's foot fades from the ground's colour, lightened, to the stem's; 
         // The first tri: base, base, foot; its normal lights all three alike.
         const v = m.triangle(0);
         const light = lightOf(style, v) * s.shade;
-        const ground = palette.scale(style.groundColor(8), sp.foot_light);
+        const ground = palette.scale(style.groundUnder(s), sp.foot_light);
         try testing.expectEqual(palette.shade(ground, light), std.mem.readInt(u32, m.colors[0..4], .big));
         try testing.expectEqual(palette.shade(sp.stem, light), std.mem.readInt(u32, m.colors[8..12], .big));
         try testing.expectApproxEqAbs(s.center.y + sp.foot_at * s.underside, v[2].y, 1e-5);
-        try testing.expect(palette.luma(ground) > palette.luma(style.groundColor(8)));
+        try testing.expect(palette.luma(ground) > palette.luma(style.groundUnder(s)));
         // The last tri is the top fan's: the toned cap colour.
         const last = m.vertexCount() - 1;
         const cap = palette.scale(sp.shape(.adult).colors.cap, 0.8);

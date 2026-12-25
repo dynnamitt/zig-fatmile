@@ -17,7 +17,7 @@ const Lod = PropMesh.Lod;
 /// A hexagonal top as a fan from its first corner.
 const top_tris = 4;
 /// How far a stone's colours lean to the ground's at its centre
-/// (`ChunkMesh.Style.groundColor`), so it sits in the terrain under it.
+/// (`ChunkMesh.Style.groundUnder`), so it sits in the terrain under it.
 pub const ground_blend: f32 = 0.55;
 
 /// Tris per stone at level `lod`.
@@ -36,7 +36,7 @@ pub fn build(gpa: std.mem.Allocator, stones: []const Stone, lod: Lod, style: Chu
     var w: PropMesh.Writer = try .init(gpa, stones.len * tris(lod), style);
     for (stones) |s| {
         w.prop(s.center, s.shade, s.reach);
-        const ground = style.groundColor(s.center.y);
+        const ground = style.groundUnder(s);
         const side = palette.lerp(palette.stone_side, ground, ground_blend);
         const base = s.ring(.base);
         const top = s.ring(.top);
@@ -95,7 +95,7 @@ test "the top is lit as a level face of stone colour, leaning to the ground's" {
     const m = try build(testing.allocator, &stones, .far, style);
     defer m.deinit(testing.allocator);
     const last = m.vertexCount() - 1;
-    const top = palette.lerp(palette.stone_top, style.groundColor(0), ground_blend);
+    const top = palette.lerp(palette.stone_top, style.groundUnder(stones[0]), ground_blend);
     const want = palette.shade(top, style.light(Vec3.up) * stones[0].shade);
     // RGB only: alpha holds the size.
     try testing.expectEqual(want >> 8, std.mem.readInt(u32, m.colors[last * 4 ..][0..4], .big) >> 8);

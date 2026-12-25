@@ -1,5 +1,5 @@
 //! The world's generator settings: the one place they're set. All but
-//! `stone_seed`, `shroom_seed`, `tree_seed` and `tree_clump_seed` go to
+//! `stone_seed`, `shroom_seed`, `tree_seed`, `tree_clump_seed` and `biome_seed` go to
 //! gen-ffi's `ac_chunk`; every other terrain setting is apicult-desigual's `HGridSettings::default()`. gen-ffi's `WORLD` repeats them for its
 //! tests and the fixture (`test_data.zig`): change both together.
 pub const chunk_radius: u32 = 6;
@@ -37,6 +37,8 @@ pub const shroom_seed: u32 = 389;
 pub const tree_seed: u32 = 613;
 /// Seeds the clumps within the woods.
 pub const tree_clump_seed: u32 = 713;
+/// Seeds which biome lies where (`Biomes`). The game's own, too.
+pub const biome_seed: u32 = 829;
 
 /// The number that names the world of the seeds above. The menu's Seed page
 /// starts on it.
@@ -55,6 +57,7 @@ pub const Seeds = struct {
     shroom: u32 = shroom_seed,
     tree: u32 = tree_seed,
     tree_clump: u32 = tree_clump_seed,
+    biome: u32 = biome_seed,
 
     /// The seeds of world `number`: those above, all moved by the same mixed
     /// amount, 0 for `default_seed`. They stay as far apart as they are, which

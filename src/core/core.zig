@@ -17,6 +17,7 @@ pub const dig = @import("dig.zig");
 pub const ChunkMesh = @import("ChunkMesh.zig");
 pub const DigBurst = @import("DigBurst.zig");
 pub const Fbm = @import("Fbm.zig");
+pub const Biomes = @import("Biomes.zig");
 pub const Rng = @import("Rng.zig");
 pub const outline = @import("outline.zig");
 pub const scatter = @import("scatter.zig");
