@@ -11,7 +11,6 @@
 const std = @import("std");
 const Fbm = @import("Fbm.zig");
 const Hex = @import("Hex.zig");
-const Part = @import("Part.zig");
 const Rng = @import("Rng.zig");
 const Vec3 = @import("vec.zig").Vec3;
 const world = @import("world.zig");
@@ -22,9 +21,9 @@ pub const Biome = enum { blue, purple, red, yellow, cyan };
 /// The grid's step in metres: about how wide a biome is. Neighbouring points
 /// may draw the same one.
 const spacing: f32 = 400;
-/// How far a point strays from its grid cell's centre, as a fraction of
-/// `spacing`, half of it either way.
-const jitter: f32 = 0.5;
+/// How far a point strays from its grid cell's centre along x and z, either
+/// way, in grid steps.
+const jitter: f32 = 0.25;
 /// The most the borders bend, in metres, and about how long a bend is.
 const warp: f32 = 30;
 const warp_scale: f32 = 100;
@@ -33,9 +32,9 @@ const warp_octaves: u32 = 1;
 
 comptime {
     // The 3×3 grid cells round a place always hold the point nearest it: its
-    // own grid cell's is at most (0.5 + jitter / 2)·√2 off, and one two grid
-    // cells away at least 1.5 - jitter / 2.
-    std.debug.assert((0.5 + jitter / 2) * std.math.sqrt2 < 1.5 - jitter / 2);
+    // own grid cell's is at most (0.5 + jitter)·√2 off, and one two grid
+    // cells away at least 1.5 - jitter.
+    std.debug.assert((0.5 + jitter) * std.math.sqrt2 < 1.5 - jitter);
 }
 
 seed: u32 = world.biome_seed,
@@ -51,19 +50,19 @@ pub fn at(b: Biomes, cell: Hex) Biome {
 /// What the point nearest `x`, `z` (in grid steps) drew.
 fn nearest(b: Biomes, x: f32, z: f32) Biome {
     const own: Hex = .{ .q = @intFromFloat(@floor(x)), .r = @intFromFloat(@floor(z)) };
+    const all = std.enums.values(Biome);
     var best: Biome = undefined;
     var best_d = std.math.inf(f32);
     for (0..9) |i| {
         // A grid cell, not a hex: `Rng` only wants two integers.
         const g = own.add(.{ .q = @as(i32, @intCast(i % 3)) - 1, .r = @as(i32, @intCast(i / 3)) - 1 });
         var rng: Rng = .init(b.seed, g, 0);
-        const dx = @as(f32, @floatFromInt(g.q)) + 0.5 + rng.range(.{ -jitter / 2, jitter / 2 }) - x;
-        const dz = @as(f32, @floatFromInt(g.r)) + 0.5 + rng.range(.{ -jitter / 2, jitter / 2 }) - z;
-        const drawn = rng.index(std.enums.values(Biome).len);
+        const dx = @as(f32, @floatFromInt(g.q)) + 0.5 + rng.range(.{ -jitter, jitter }) - x;
+        const dz = @as(f32, @floatFromInt(g.r)) + 0.5 + rng.range(.{ -jitter, jitter }) - z;
         const d = dx * dx + dz * dz;
         if (d < best_d) {
             best_d = d;
-            best = std.enums.values(Biome)[drawn];
+            best = all[rng.index(all.len)];
         }
     }
     return best;
@@ -82,23 +81,25 @@ pub fn cellOf(corners: []const Vec3) Hex {
     return first;
 }
 
-/// The biome of the ground under `prop`, a `Stone` or a `Shroom`.
-pub fn under(b: Biomes, prop: anytype) Biome {
-    return b.at(cellUnder(prop.cell, prop.part));
+/// The biome of part `index` (`Part.of`) of `cell`.
+pub fn ofPart(b: Biomes, cell: Hex, index: u8) Biome {
+    return b.at(cellOfPart(cell, index));
 }
 
-/// `cellOf` the corners of part `index` (`Part.of`) of `cell`, without them.
-fn cellUnder(cell: Hex, index: u8) Hex {
-    var first = cell;
-    for (Part.neighbours(index)) |d| {
-        const c = cell.add(d);
-        if (c.order(first) == .lt) first = c;
-    }
-    return first;
+/// `cellOf` a part's corners, without them. apicult's `tri_sequence` fixes
+/// which neighbours a part touches; only two gap quads touch one that comes
+/// before their own cell.
+fn cellOfPart(cell: Hex, index: u8) Hex {
+    return switch (index) {
+        2 => cell.add(.{ .q = -1, .r = 1 }),
+        3 => cell.add(.{ .q = 0, .r = -1 }),
+        else => cell,
+    };
 }
 
 const testing = std.testing;
 const Chunk = @import("Chunk.zig");
+const Part = @import("Part.zig");
 const test_data = @import("test_data.zig");
 
 test "the same seed and cell give the same biome; another seed another map" {
@@ -128,13 +129,17 @@ test "each biome covers at least a tenth of the world" {
 test "borders are few and clean: most cells match all their neighbours, hardly any stands alone" {
     const b: Biomes = .{};
     const n = 200;
+    // With a rim, so every cell counted has its neighbours.
+    var map: [n + 2][n + 2]Biome = undefined;
+    for (&map, 0..) |*row, q| for (row, 0..) |*m, r| {
+        m.* = b.at(.{ .q = @as(i32, @intCast(q)) - n / 2, .r = @as(i32, @intCast(r)) - n / 2 });
+    };
     var inside: usize = 0;
     var alone: usize = 0;
-    for (0..n) |i| for (0..n) |j| {
-        const cell: Hex = .{ .q = @as(i32, @intCast(i)) - n / 2, .r = @as(i32, @intCast(j)) - n / 2 };
-        const own = b.at(cell);
+    for (1..n + 1) |i| for (1..n + 1) |j| {
+        const cell: Hex = .{ .q = @intCast(i), .r = @intCast(j) };
         var same: usize = 0;
-        for (cell.neighbors()) |c| same += @intFromBool(b.at(c) == own);
+        for (cell.neighbors()) |c| same += @intFromBool(map[@intCast(c.q)][@intCast(c.r)] == map[i][j]);
         inside += @intFromBool(same == 6);
         alone += @intFromBool(same == 0);
     };
@@ -160,10 +165,10 @@ test "a tri's cell doesn't depend on its corners' order, and a quad's halves sha
     try testing.expectEqual(chunk.seam_tris.len, checked);
 }
 
-test "a prop's biome is that of its part's tris" {
+test "ofPart agrees with cellOf on every part" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
     for (chunk.cells, 0..) |c, i| for (0..Part.per_cell) |k| {
         const part: Part = .of(chunk.cellTris(i), @intCast(k));
-        try testing.expectEqual(cellOf(part.slice()), cellUnder(c.hex(), @intCast(k)));
+        try testing.expectEqual(cellOf(part.slice()), cellOfPart(c.hex(), @intCast(k)));
     };
 }

@@ -32,7 +32,7 @@ pub const jitter_speed: f32 = 1;
 
 /// The old face's rim corners, in order round the cell; all at the old height.
 rim: [6]Vec3,
-/// The chips' colour: the old face's (`ChunkMesh.Style.flatColor` in its biome, at the old height).
+/// The chips' colour: the old face's (`ChunkMesh.Style.faceColor` at the old height).
 color: u32,
 seed: u64,
 

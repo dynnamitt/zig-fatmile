@@ -28,20 +28,6 @@ pub fn kind(index: u8) Kind {
     };
 }
 
-/// The cells part `index` touches besides its own, as offsets from it: the one
-/// across a gap quad, the two round a junction. Fixed by apicult's `tri_sequence`.
-pub fn neighbours(index: u8) []const Hex {
-    return switch (index) {
-        0 => &.{},
-        1 => &.{.{ .q = 1, .r = 0 }},
-        2 => &.{.{ .q = -1, .r = 1 }},
-        3 => &.{.{ .q = 0, .r = -1 }},
-        4 => &.{ .{ .q = 1, .r = -1 }, .{ .q = 1, .r = 0 } },
-        5 => &.{ .{ .q = 0, .r = 1 }, .{ .q = 1, .r = 0 } },
-        else => unreachable,
-    };
-}
-
 /// Part `index` (below `per_cell`) of a cell's `tri_sequence` `tris`.
 pub fn of(tris: []align(1) const Chunk.Tri, index: u8) Part {
     std.debug.assert(tris.len == Chunk.tri_sequence and index < per_cell);
@@ -180,7 +166,6 @@ fn fanCross(p: *const Part, i: usize) Vec3 {
 }
 
 const testing = std.testing;
-const world = @import("world.zig");
 const test_data = @import("test_data.zig");
 
 fn triArea(t: Chunk.Tri) f32 {
@@ -214,20 +199,4 @@ test "parts: flat convex polygons, counter-clockwise, that tile a cell's tris" {
         }
         try testing.expectApproxEqRel(tri_area, part_area, 1e-4);
     }
-}
-
-test "neighbours: a part's corners lie in its own cell and those, all of them" {
-    const chunk = try Chunk.parse(test_data.chunk_bytes);
-    for (chunk.cells, 0..) |cell, i| for (0..per_cell) |k| {
-        const p: Part = .of(chunk.cellTris(i), @intCast(k));
-        const others = neighbours(@intCast(k));
-        var found: [2]bool = @splat(false);
-        for (p.slice()) |v| {
-            const h: Hex = .fromWorld(v.x, v.z, world.hex_size);
-            if (h.eql(cell.hex())) continue;
-            const at = h.add(cell.hex().scale(-1));
-            found[Hex.indexOf(others, at) orelse return error.NotListed] = true;
-        }
-        for (found[0..others.len]) |f| try testing.expect(f);
-    };
 }

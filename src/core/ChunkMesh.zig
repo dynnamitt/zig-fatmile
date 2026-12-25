@@ -39,13 +39,13 @@ pub const Style = struct {
     }
 
     /// `biome`'s ground colour at `height`, unlit.
-    pub fn groundColor(s: Style, biome: Biomes.Biome, height: f32) u32 {
+    fn groundColor(s: Style, biome: Biomes.Biome, height: f32) u32 {
         return palette.ground(biome, height / s.max_height);
     }
 
     /// The ground's colour under `prop`, a `Stone` or a `Shroom`, unlit.
     pub fn groundUnder(s: Style, prop: anytype) u32 {
-        return s.groundColor(s.biomes.under(prop), prop.center.y);
+        return s.groundColor(s.biomes.ofPart(prop.cell, prop.part), prop.center.y);
     }
 
     /// The light on a surface facing unit `normal`, as a fraction (`0..1`):
@@ -54,9 +54,9 @@ pub const Style = struct {
         return s.ambient + (1 - s.ambient) * @max(0, normal.dot(s.sun.normalize()));
     }
 
-    /// The colour of a flat, level face at `height` in `biome`.
-    pub fn flatColor(s: Style, biome: Biomes.Biome, height: f32) u32 {
-        return s.color(biome, height, Vec3.up);
+    /// The colour of `cell`'s face (flat and level) at `height`.
+    pub fn faceColor(s: Style, cell: Hex, height: f32) u32 {
+        return s.color(s.biomes.at(cell), height, Vec3.up);
     }
 };
 
@@ -281,7 +281,7 @@ test "faces are flat-shaded at their cell's height colour, in its biome" {
     const cell = chunk.cells[0];
     // A flat face: normal straight up, fully lit by the sun's vertical part.
     const i = 0; // cell 0's first vertex
-    try testing.expectEqual(style.flatColor(style.biomes.at(cell.hex()), cell.height), std.mem.readInt(u32, m.colors[i * 4 ..][0..4], .big));
+    try testing.expectEqual(style.faceColor(cell.hex(), cell.height), std.mem.readInt(u32, m.colors[i * 4 ..][0..4], .big));
 }
 
 test "rims: lines only in gap quads, each vertex on one of the quad's rims" {
@@ -370,28 +370,28 @@ test "partition lines stand out from every biome's darkest ground" {
     }
 }
 
+fn hasBorder(chunk: Chunk, biomes: Biomes) bool {
+    const first = biomes.at(chunk.cells[0].hex());
+    for (chunk.cells) |c| if (biomes.at(c.hex()) != first) return true;
+    return false;
+}
+
 test "across a border every part has one biome, the one its props get; a dug cell keeps its own" {
-    const bytes = try testing.allocator.dupe(u8, test_data.chunk_bytes);
-    defer testing.allocator.free(bytes);
-    const chunk = try Chunk.parse(bytes);
-    // A world whose chunk 0,0 has a border.
+    // Which part (`Part.of`) each tri of a cell's `tri_sequence` belongs to.
+    const part_of = [Chunk.tri_sequence]u8{ 0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 5 };
+    var copy = test_data.chunk_bytes.*;
+    const chunk = try Chunk.parse(&copy);
     const style: Style = for (0..1000) |seed| {
-        const s: Style = .{ .biomes = .{ .seed = @intCast(seed) } };
-        const first = s.biomes.at(chunk.cells[0].hex());
-        for (chunk.cells) |c| {
-            if (s.biomes.at(c.hex()) != first) break;
-        } else continue;
-        break s;
+        const biomes: Biomes = .{ .seed = @intCast(seed) };
+        if (hasBorder(chunk, biomes)) break .{ .biomes = biomes };
     } else return error.NoBorder;
     const dug: Hex = .{ .q = 1, .r = 1 };
-    for ([_]bool{ false, true }) |dig| {
-        if (dig) try setHeights(&chunk, &.{dug}, 0.123);
-        const m = try build(testing.allocator, chunk, EditedCells{ .list = if (dig) &.{dug} else &.{} }, style);
+    for ([_][]const Hex{ &.{}, &.{dug} }) |edited| {
+        if (edited.len > 0) try setHeights(&chunk, edited, 0.123);
+        const m = try build(testing.allocator, chunk, EditedCells{ .list = edited }, style);
         defer m.deinit(testing.allocator);
-        for (chunk.cells, 0..) |cell, i| for (chunk.cellTris(i), 0..) |t, j| {
-            const part: u8 = if (j < Chunk.face_tris) 0 else if (j < Chunk.face_tris + Chunk.quad_tris) @intCast(1 + (j - Chunk.face_tris) / 2) else @intCast(j - Chunk.face_tris - Chunk.quad_tris + 4);
-            const biome = style.biomes.under(.{ .cell = cell.hex(), .part = part });
-            const want = style.color(biome, (t.a.y + t.b.y + t.c.y) / 3, upFacing(t).normal);
+        for (chunk.cells, 0..) |cell, i| for (chunk.cellTris(i), part_of, 0..) |t, part, j| {
+            const want = style.color(style.biomes.ofPart(cell.hex(), part), (t.a.y + t.b.y + t.c.y) / 3, upFacing(t).normal);
             const got = std.mem.readInt(u32, m.colors[(i * Chunk.tri_sequence + j) * 12 ..][0..4], .big);
             try testing.expectEqual(want >> 8, got >> 8); // the alpha is the aligned flag
         };

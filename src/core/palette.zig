@@ -4,7 +4,7 @@ const std = @import("std");
 const Biome = @import("Biomes.zig").Biome;
 
 pub const background: u32 = 0x0E1414FF; // near-black teal
-pub const teal: u32 = 0x2E7E7EFF;
+pub const teal: u32 = 0x2E7E7EFF; // the page's alone
 pub const sand: u32 = 0xC8A878FF;
 /// Palest sand: the shovel's handle, shroom stems.
 pub const cream: u32 = 0xE8DCB8FF;
@@ -27,9 +27,9 @@ pub const sun: u32 = 0xFFF0D2FF; // warm white
 /// The moon's crescent: decoration, it lights nothing.
 pub const moon: u32 = 0xA8D8CEFF; // pale teal
 
-/// Stones (`stone_mesh`): dusky plum basalt, dark against the sand and
-/// warm against the teal hollows. Walls, then the bevel ring, then the top,
-/// each a little lighter, so the top edge reads even out of the sun.
+/// Stones (`stone_mesh`): dusky plum basalt, darker than any biome's ground
+/// but the lowest. Walls, then the bevel ring, then the top, each a little
+/// lighter, so the top edge reads even out of the sun.
 pub const stone_side: u32 = 0x3E3036FF;
 pub const stone_bevel: u32 = 0x56454AFF;
 pub const stone_top: u32 = 0x6E5C5CFF;
@@ -97,10 +97,13 @@ pub fn lerp(a: u32, b: u32, t: f32) u32 {
 
 /// Relative luminance of `c`'s RGB (Rec. 709 weights, no gamma), 0..255.
 pub fn luma(c: u32) f32 {
-    const r: f32 = @floatFromInt((c >> 24) & 0xFF);
-    const g: f32 = @floatFromInt((c >> 16) & 0xFF);
-    const b: f32 = @floatFromInt((c >> 8) & 0xFF);
+    const r, const g, const b = rgb(c);
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/// `c`'s channels, each 0..255.
+fn rgb(c: u32) [3]f32 {
+    return .{ @floatFromInt(c >> 24), @floatFromInt((c >> 16) & 0xFF), @floatFromInt((c >> 8) & 0xFF) };
 }
 
 /// `c` with its RGB scaled by `k` (0..1); alpha kept.
@@ -141,9 +144,7 @@ test "ground runs through the biome's ramp and clamps" {
 
 /// `c`'s hue in degrees; it must have one.
 fn hue(c: u32) f32 {
-    const r: f32 = @floatFromInt((c >> 24) & 0xFF);
-    const g: f32 = @floatFromInt((c >> 16) & 0xFF);
-    const b: f32 = @floatFromInt((c >> 8) & 0xFF);
+    const r, const g, const b = rgb(c);
     const hi = @max(r, g, b);
     const chroma = hi - @min(r, g, b);
     std.debug.assert(chroma > 0);

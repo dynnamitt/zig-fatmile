@@ -101,7 +101,7 @@ test "the top is lit as a level face of stone colour, leaning to the ground's" {
     try testing.expectEqual(want >> 8, std.mem.readInt(u32, m.colors[last * 4 ..][0..4], .big) >> 8);
 }
 
-test "stones read darker than the sand they lie on, tops lighter than sides" {
-    try testing.expect(palette.luma(palette.stone_top) < palette.luma(palette.sand));
+test "stones read darker than any biome's middle ground, tops lighter than sides" {
+    for (palette.ground_ramps.values) |stops| try testing.expect(palette.luma(palette.stone_top) < palette.luma(stops[1]));
     try testing.expect(palette.luma(palette.stone_side) < palette.luma(palette.stone_top));
 }
