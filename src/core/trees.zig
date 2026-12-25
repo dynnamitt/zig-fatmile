@@ -10,8 +10,8 @@
 //! may stand side by side; of two species within `spacing` steps of each other,
 //! only the higher rank keeps its tree (`cellsOver`). Its tree is then grown
 //! for it alone (`plant`, one seed at a time): the first of `max_seeds` seeds
-//! of its own with a turn whose branches and foliage hang `clearance` or more
-//! over all ground under them, hillsides beside it included, and none if there
+//! of its own with a turn whose branches and foliage hang `clearance`, times its
+//! biome's `Growth.air`, or more over all ground under them, hillsides beside it included, and none if there
 //! is no such. `Forest` grows them one by one and keeps them.
 //!
 //! Its biome says how it grows (`Growth`): droop, bends and size, drawn per cell.
@@ -71,6 +71,7 @@ pub const shade_range: [2]f32 = .{ 0.88, 1 };
 
 const std = @import("std");
 const Biomes = @import("Biomes.zig");
+const Brush = @import("Brush.zig");
 const CellField = @import("CellField.zig");
 const Fbm = @import("Fbm.zig");
 const Growth = @import("Growth.zig");
@@ -106,13 +107,11 @@ pub const Settings = struct {
     growths: Growth.Table = Growth.biomes,
     /// Two species are at least one step more than this apart.
     spacing: u32 = tree_spacing,
-    /// Air under every branch, needle and leaf, m, times its biome's share of
-    /// it (`Growth.air`): nobody walks into one, or, where that is less than
-    /// all of it, wades through (`Planted.wade`). The trunk above its first
-    /// branch gets all of it, but for its biome's size.
+    /// Air under every branch, needle and leaf, m, times the biome's
+    /// `Growth.air`. Below 1 the walker wades through what hangs lower
+    /// (`Planted.wade`). The trunk above its first branch gets it times
+    /// `Growth.size` instead.
     clearance: f32 = ground.head_height,
-    /// Air between a leaning trunk and the ground, m: it may not dip in.
-    trunk_clearance: f32 = 0,
     spawn_rings: u32 = spawn_clear_rings,
     max_crown: f32 = max_crown,
     max_seeds: u32 = max_seeds,
@@ -194,10 +193,15 @@ pub const Planted = struct {
     shape: TreeShape,
     /// Its size, m, if it stops showing with distance (`PropMesh.Writer.prop`).
     size: ?f32 = null,
-    /// How far from its trunk its branches hang below head height, m, where the
-    /// walker wades through them (`Brush`); 0 if none do.
+    /// How far from its foot it hangs or stands below head height, m, where the
+    /// walker wades through it (`Brush`); 0 if nowhere.
     wade: f32 = 0,
 };
+
+/// Appends what the walker wades through of `planted`, seen from above.
+pub fn wadeCircles(planted: []const Planted, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Brush.Circle)) error{OutOfMemory}!void {
+    for (planted) |p| if (p.wade > 0) try out.append(gpa, .{ .x = p.tree.base.x, .z = p.tree.base.z, .r = p.wade });
+}
 
 /// Appends the cells whose trees may reach over the middle chunk of `field`:
 /// its own first, then those up to `outer_rings` round it. Whether a tree
@@ -247,8 +251,8 @@ fn roll(s: Settings, field: *const CellField, cell: Hex) ?Draw {
 /// Grows seed number `attempt` of `cell`, one that `cellsOver` gave, and
 /// turns it until its branches touch nothing. The cell's tree is the first
 /// attempt that fits, of `max_seeds`.
-/// @param grower {anytype} has `fn grow(TreeShape.Species, u32, TreeShape.Pose) ?[]const u8`, a
-///   seed's tree as `fl_tree` gives it, or null if it has none, and `fn free([]const u8) void`.
+/// @param grower {anytype} has `fn grow(TreeShape.Species, u32, ?TreeShape.Pose) ?[]const u8`,
+///   a seed's tree as `fl_tree` gives it, or null if it has none, and `fn free([]const u8) void`.
 /// @returns {?Planted} the caller's, or null if this seed doesn't fit.
 pub fn plant(s: Settings, field: *const CellField, cell: Hex, attempt: u32, grower: anytype, gpa: std.mem.Allocator) error{ BadTree, OutOfMemory }!?Planted {
     const c = field.get(cell) orelse return null;
@@ -259,7 +263,7 @@ pub fn plant(s: Settings, field: *const CellField, cell: Hex, attempt: u32, grow
     const species = Draw.of(s, cell, c).species;
     const height = std.math.lerp(s.height[0], s.height[1], std.math.pow(f32, rng.unit(), s.height_bias));
     const growth = s.growths.get(s.biomes.at(cell));
-    const pose = growth.pose(&rng, givenUp(s, attempt));
+    const pose = growth.drawPose(&rng, givenUp(s, attempt));
     rng = .init(s.woods.seed, cell, @intCast(2 + attempt));
     const seed: u32 = @truncate(rng.inner.next());
     const first_turn = rng.index(Tree.turns);
@@ -268,7 +272,11 @@ pub fn plant(s: Settings, field: *const CellField, cell: Hex, attempt: u32, grow
     defer grower.free(bytes);
     const grown: TreeShape = try .read(bytes);
     const radius = growth.size * s.trunkRadius(c.radius, height, grown.height);
-    const clearance = growth.air * s.clearance;
+    const air: std.EnumArray(TreeShape.Hang, f32) = .init(.{
+        .bare = 0, // it may lean, but not dip into the ground
+        .leader = growth.size * s.clearance,
+        .crown = growth.air * s.clearance,
+    });
     var tree: Tree = .{
         .cell = cell,
         .turn = 0,
@@ -277,14 +285,16 @@ pub fn plant(s: Settings, field: *const CellField, cell: Hex, attempt: u32, grow
         .trunk_height = grown.trunk_height * radius,
         .shade = shade,
     };
-    if (grown.reach * tree.radius > s.max_crown or !mayFit(clearance, tree, grown.lowest, field)) return null;
+    if (grown.reach * tree.radius > s.max_crown or !mayFit(air.get(.crown), tree, grown.lowest, field)) return null;
     const shape = try grown.keep(gpa);
-    tree.trunk = shape.trunk;
     for (0..Tree.turns) |k| {
         tree.turn = @intCast((first_turn + k) % Tree.turns);
-        if (clears(tree, shape.crown, field, clearance) and
-            clears(tree, shape.leader, field, growth.size * s.clearance) and
-            clears(tree, shape.lean, field, s.trunk_clearance)) return .{ .tree = tree, .shape = shape, .wade = wadeReach(tree, shape.crown, field, s.clearance) };
+        for (shape.under.values, air.values) |bins, clearance| {
+            if (!clears(tree, bins, field, clearance)) break;
+        } else {
+            tree.trunk = shape.sections();
+            return .{ .tree = tree, .shape = shape, .wade = wadeReach(tree, shape.under.get(.crown), field, s.clearance) };
+        }
     }
     shape.deinit(gpa);
     return null;
@@ -324,12 +334,13 @@ fn clears(tree: Tree, bins: []const TreeShape.Bin, field: *const CellField, clea
 /// How far from `tree`'s trunk one of `bins` hangs less than `head` over the
 /// ground, m, or 0.
 fn wadeReach(tree: Tree, bins: []const TreeShape.Bin, field: *const CellField, head: f32) f32 {
+    const pad = TreeShape.bin_reach * tree.radius;
     var far: f32 = 0;
     for (bins) |b| {
         const p = tree.toWorld(b);
         if (p.y >= field.highest + head) break; // lowest first
-        const pad = TreeShape.bin_reach * tree.radius;
-        if (p.y < field.ceiling(p.x, p.z, pad) + head) far = @max(far, p.planDistance(tree.base) + pad);
+        const out = p.planDistance(tree.base) + pad;
+        if (out > far and p.y < field.ceiling(p.x, p.z, pad) + head) far = out;
     }
     return far;
 }
@@ -355,7 +366,7 @@ pub const Grove = struct {
             const t = planted.tree;
             const shape = planted.shape;
             if (t.base.planDistance(p) > shape.reach * t.radius + reach) continue;
-            for ([_][]const TreeShape.Bin{ shape.crown, shape.leader, shape.lean }) |bins| for (bins) |b| {
+            for (shape.under.values) |bins| for (bins) |b| {
                 const w = t.toWorld(b);
                 if (w.y >= top) break; // lowest first
                 if (w.planDistance(p) < reach + TreeShape.bin_reach * t.radius) return true;
@@ -444,12 +455,17 @@ test "a yellow tree is a third of the cyan one its cell would grow" {
     try testing.expectApproxEqAbs(0.33 * cyan.tree.radius, yellow.tree.radius, 1e-5);
     try testing.expectEqual(0, cyan.wade);
     try testing.expect(yellow.wade > 0 and yellow.wade <= (yellow.shape.reach + 2 * TreeShape.bin_size) * yellow.tree.radius);
+    var circles: std.ArrayListUnmanaged(Brush.Circle) = .empty;
+    defer circles.deinit(testing.allocator);
+    try wadeCircles(&.{ cyan, yellow }, testing.allocator, &circles);
+    try testing.expectEqual(1, circles.items.len);
+    try testing.expectEqual(yellow.wade, circles.items[0].r);
 }
 
 test "a cell's pose is its own, the same for each early seed, and gives way to the plain one" {
     const Watch = struct {
-        seen: *TreeShape.Pose,
-        pub fn grow(w: @This(), _: TreeShape.Species, _: u32, pose: TreeShape.Pose) ?[]const u8 {
+        seen: *?TreeShape.Pose,
+        pub fn grow(w: @This(), _: TreeShape.Species, _: u32, pose: ?TreeShape.Pose) ?[]const u8 {
             w.seen.* = pose;
             return null;
         }
@@ -457,13 +473,13 @@ test "a cell's pose is its own, the same for each early seed, and gives way to t
     };
     const f = test_data.field(.zero, plain);
     const s = allAs(.purple);
-    var seen: [4]TreeShape.Pose = undefined;
+    var seen: [4]?TreeShape.Pose = undefined;
     for (&seen, [_]Hex{ .{ .q = 3, .r = 0 }, .{ .q = 3, .r = 0 }, .{ .q = 4, .r = 0 }, .{ .q = 3, .r = 0 } }, [_]u32{ 0, 1, 0, s.max_seeds - 1 }) |*p, cell, attempt| {
         _ = try plant(s, &f, cell, attempt, Watch{ .seen = p }, testing.allocator);
     }
     try testing.expectEqual(seen[0], seen[1]);
-    try testing.expect(seen[0].bend != 0 and seen[0].bend != seen[2].bend);
-    try testing.expectApproxEqAbs(0, seen[3].bend, 1e-4);
+    try testing.expect(seen[0].?.bend != 0 and seen[0].?.bend != seen[2].?.bend);
+    try testing.expectEqual(null, seen[3]);
 }
 
 test "plant: no crown past the limit" {
@@ -483,7 +499,7 @@ test "a slope turns some trees away: the fit is what keeps them clear" {
         t.base.y = slope(.{ .q = 3, .r = 0 }).height;
         for (0..Tree.turns) |k| {
             t.turn = @intCast(k);
-            const fits = clears(t, shape.crown, &f, ground.head_height);
+            const fits = clears(t, shape.under.get(.crown), &f, ground.head_height);
             if (fits) fitting += 1 else turned_away += 1;
             if (fits) try testing.expect(mayFit(ground.head_height, t, shape.lowest, &f));
         }
@@ -571,8 +587,8 @@ test "a grove: its trunks and what hangs low are in the way" {
     const g: Grove = .{ .trees = &.{.{ .tree = .forTest(0, 0, 1), .shape = shape }} };
     try testing.expect(g.atTrunk(.{ .x = 1.2, .y = 0, .z = 0 }, 0.3));
     try testing.expect(!g.atTrunk(.{ .x = 1.4, .y = 0, .z = 0 }, 0.3));
-    var low = shape.crown[0];
-    for ([_][]const TreeShape.Bin{ shape.leader, shape.lean }) |bins| {
+    var low = shape.under.get(.crown)[0];
+    for (shape.under.values) |bins| {
         if (bins.len > 0 and bins[0].y < low.y) low = bins[0];
     }
     const under: Vec3 = .{ .x = low.x, .y = 0, .z = low.z };

@@ -1,7 +1,8 @@
 //! What the walker wades through, the undergrowth and the low branches of
 //! trees (`trees.Planted.wade`): how much slower it goes there.
-//! Kept per chunk, like `Blockers`; the stream sets a chunk's once its young
-//! plants are grown or a dig clears some, and removes them when it unloads.
+//! Kept per chunk, like `Blockers`; the stream sets a chunk's when its trees are
+//! placed, again once its young plants are grown or a dig clears some, and removes
+//! them when it unloads.
 //! A plant may lean out over the next chunk, so a point's chunk and the 6 round
 //! it hold every one that can reach it.
 const std = @import("std");
@@ -16,7 +17,7 @@ pub const pace: f32 = 0.7;
 /// from there out to its reach it slows less and less.
 const thick: f32 = 0.5;
 
-/// One plant seen from above: its stem and its reach.
+/// One plant, or a tree's low branches, seen from above: its stem and its reach.
 pub const Circle = struct { x: f32, z: f32, r: f32 };
 
 allocator: std.mem.Allocator,
@@ -33,7 +34,7 @@ pub fn deinit(b: *Brush) void {
 }
 
 /// Sets chunk `coord`'s plants, replacing any.
-/// @param plants {[]const Circle} copied; `Sprouts.circles` gives them.
+/// @param plants {[]const Circle} copied; `trees.wadeCircles` gives them.
 pub fn set(b: *Brush, coord: Hex, plants: []const Circle) error{OutOfMemory}!void {
     const list = try b.allocator.dupe(Circle, plants);
     errdefer b.allocator.free(list);

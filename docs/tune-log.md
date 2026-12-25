@@ -32,7 +32,7 @@ The fixture chunk, measured on 2026-12-02; stones and infants on 2026-12-21
 | terrain, seam tris | — | 118 in the ring, a drawn subset | ≤ 118 | always |
 | trees, far | 1,886 on average here | 3 | 5,658 | always, to the fog |
 | trees, near | 4,440 on average here | 3 | 13,321 | within 30 m (+8 m kept) |
-| trees, near, full pine needles on (2026-12-24's trees) | 3,790 on average here | 3 | 11,371 | instead of the above |
+| trees, near, full pine needles on | 5,492 on average here | 3 | 16,477 | instead of the above |
 | undergrowth, far | 415 on average here, 540 over 19 chunks | 5 | 2,077 | sent to the fog; each shown to 100 m per m of its height |
 | undergrowth, near | 989 on average here, 1,060 over 19 chunks | 5 | 4,946 | within 15 m (+8 m kept) |
 | stones, far | 16 | 595 | 9,520 | sent to the fog; each shown to 250 × its reach |
@@ -59,7 +59,7 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | bends by biome | `Growth.biomes`: `lean`, `bend`, `bends` | purple 0–20°, 35–110°, 1.5–5; else none | a bent trunk needs more rings: 6% more tris near, 15% far; 4.1 seeds a cell |
 | size by biome | `Growth.biomes`: `size` | yellow 0.33 | 0 tris: the same tree, smaller, and drawn to the fog all the same |
 | air under branches | `Growth.biomes`: `air`, of `ground.head_height` | blue 0.12, purple 0.5, yellow 0.33, else 1 | less: fewer seeds tried, more trees the walker wades through |
-| how strange | flora.rs: `STRANGE`, past the species' `Looks` | for a tree with a pose of its own | CPU: tighter, and more seeds are refused |
+| how strange | flora.rs: `Looks::strange`, for a tree with a pose of its own | past its species' `Looks`: 3/5 of the cards, foliage 0.15 lower and 0.25 further off the foot, 0.35 wider (over its height), 10 trunk radii shorter | CPU: tighter, and more seeds are refused |
 | crown | `trees.max_crown` | 16 m | wider than this and the seed is dropped; the most `CellField` allows |
 | seeds a cell | `trees.max_seeds` | 24 | CPU: 2–6.4 are tried on average, by biome; none of 765 cells stayed bare. From the 13th on a pose goes back towards the plain tree |
 | seeds a frame | `TerrainStream.tree_seeds_per_frame` | 2 | CPU: at most 0.9 ms a seed natively. In the thickest woods a chunk waits up to 47 frames for its trees, still past the fog |

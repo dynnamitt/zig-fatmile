@@ -25,7 +25,8 @@ base: Vec3,
 radius: f32,
 /// How far up the bare trunk goes over its foot, m.
 trunk_height: f32,
-/// The bare trunk's stretches (`TreeShape.trunk`), in trunk radii.
+/// The bare trunk's stretches (`TreeShape.sections`), in trunk radii: a post
+/// unless `trees.plant` sets them.
 trunk: [TreeShape.n_sections]TreeShape.Section = @splat(.{}),
 /// How much light it takes: each tree differs a little.
 shade: f32,
@@ -53,12 +54,7 @@ pub fn blockers(t: Tree) [TreeShape.n_sections]Blocker {
 /// @param origin {Vec3} where the ray starts.
 /// @param dir {Vec3} its direction, unit length.
 pub fn hitAlong(t: Tree, origin: Vec3, dir: Vec3) ?f32 {
-    var first: ?f32 = null;
-    for (t.blockers()) |b| {
-        const d = b.hitAlong(origin, dir) orelse continue;
-        first = @min(first orelse d, d);
-    }
-    return first;
+    return Blocker.firstAlong(&t.blockers(), origin, dir);
 }
 
 /// A tree of trunk `radius` at `x`, `z` on level ground at 0, for tests.

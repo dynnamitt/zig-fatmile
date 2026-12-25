@@ -207,7 +207,7 @@ test "a chunk taken out half grown leaves nothing behind" {
 
 test "garbled trees are an error, once a cell, and leave it bare" {
     const Garbled = struct {
-        pub fn grow(_: @This(), _: TreeShape.Species, _: u32, _: TreeShape.Pose) ?[]const u8 {
+        pub fn grow(_: @This(), _: TreeShape.Species, _: u32, _: ?TreeShape.Pose) ?[]const u8 {
             return "FLTR?";
         }
         pub fn free(_: @This(), _: []const u8) void {}

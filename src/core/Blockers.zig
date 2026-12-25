@@ -95,6 +95,27 @@ pub const Blocker = struct {
         if (in[0] > in[1] or in[1] < 0) return null;
         return @max(in[0], 0);
     }
+
+    /// How far along a ray the first of `list` is met, or null (`hitAlong`).
+    pub fn firstAlong(list: []const Blocker, origin: Vec3, dir: Vec3) ?f32 {
+        var first: ?f32 = null;
+        for (list) |b| {
+            const d = b.hitAlong(origin, dir) orelse continue;
+            first = @min(first orelse d, d);
+        }
+        return first;
+    }
+
+    /// Pushes `p` out of each of `list` in turn (`pushedOut`).
+    /// @returns {bool} whether any did.
+    fn pushAll(list: []const Blocker, p: *[2]f32, feet: f32, head: f32) bool {
+        var pushed = false;
+        for (list) |b| {
+            p.* = b.pushedOut(p.*, feet, head) orelse continue;
+            pushed = true;
+        }
+        return pushed;
+    }
 };
 
 allocator: std.mem.Allocator,
@@ -162,14 +183,8 @@ pub fn pushOut(b: *const Blockers, x: f32, z: f32, feet: f32, head: f32) [2]f32 
     for (0..passes) |_| {
         var pushed = false;
         for (chunks) |c| {
-            for (c.trees) |t| for (t.blockers()) |bl| {
-                p = bl.pushedOut(p, feet, head) orelse continue;
-                pushed = true;
-            };
-            for (c.shrooms) |s| for (Blocker.ofShroom(s)) |bl| {
-                p = bl.pushedOut(p, feet, head) orelse continue;
-                pushed = true;
-            };
+            for (c.trees) |t| pushed = Blocker.pushAll(&t.blockers(), &p, feet, head) or pushed;
+            for (c.shrooms) |s| pushed = Blocker.pushAll(&Blocker.ofShroom(s), &p, feet, head) or pushed;
         }
         if (!pushed) break;
     }

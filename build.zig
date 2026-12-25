@@ -54,7 +54,8 @@ pub fn build(b: *std.Build) !void {
     // A few grown trees and the cells round chunk 0,0, likewise.
     core_mod.addAnonymousImport("trees", .{ .root_source_file = b.path("src/core/testdata/trees.bin") });
     core_mod.addAnonymousImport("undergrowth", .{ .root_source_file = b.path("src/core/testdata/undergrowth.bin") });
-    // The species' names and reaches, likewise.
+    // `Pose`'s fields, and the species' names and reaches, likewise.
+    core_mod.addAnonymousImport("pose", .{ .root_source_file = b.path("src/core/testdata/pose.tsv") });
     core_mod.addAnonymousImport("species", .{ .root_source_file = b.path("src/core/testdata/species.tsv") });
     core_mod.addAnonymousImport("cells_round_0_0", .{ .root_source_file = b.path("src/core/testdata/cells_round_0_0.bin") });
     // apicult's seam draw table, which gen-ffi keeps current (`drawn_table_is_current`).

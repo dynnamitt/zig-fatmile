@@ -74,9 +74,7 @@ pub fn reach(s: Shroom) f32 {
 /// @returns {?f32} the distance, 0 if `origin` is inside, or null if the
 ///   ray misses it.
 pub fn hitAlong(s: Shroom, origin: Vec3, dir: Vec3) ?f32 {
-    const stem, const cap = Blocker.ofShroom(s);
-    const a = stem.hitAlong(origin, dir) orelse return cap.hitAlong(origin, dir);
-    return @min(a, cap.hitAlong(origin, dir) orelse a);
+    return Blocker.firstAlong(&Blocker.ofShroom(s), origin, dir);
 }
 
 /// A shroom on level ground at `x`, `z`, its stem a regular hexagon of

@@ -188,10 +188,7 @@ pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, grove: trees.Grove, b
             const ground = groundAt(s, chunk, edits, spot.xz) orelse continue;
             if (ground.cell.distance(.zero) <= spawn_clear_rings) continue;
             var rng = spot.rng;
-            var p = plantOn(s, t.shape.species, ground, &rng) orelse continue;
-            // The young never outgrow the old: this matters by small trees only.
-            const tall = most_of_tree * t.shape.height * t.tree.radius;
-            p.height = @min(p.height, @max(tall, kindOf(p.species).height[0]));
+            var p = plantOn(s, t, ground, &rng) orelse continue;
             if (fitted(&p, grove, bigs, out.items)) try out.append(gpa, p);
         }
     }
@@ -274,12 +271,13 @@ fn groundAt(s: Settings, chunk: Chunk, edits: anytype, xz: [2]f32) ?Ground {
     return null;
 }
 
-/// The plant drawn for a spot by a tree of species `by`, as tall as it would be
-/// in the open.
-fn plantOn(s: Settings, by: Species, g: Ground, rng: *Rng) ?Plant {
-    const species = s.speciesAt(by, g.at, g.slope, rng.unit()) orelse return null;
+/// The plant drawn for a spot by tree `by`, as tall as it would be under open sky.
+fn plantOn(s: Settings, by: trees.Planted, g: Ground, rng: *Rng) ?Plant {
+    const species = s.speciesAt(by.shape.species, g.at, g.slope, rng.unit()) orelse return null;
     const kind = kindOf(species);
-    const height = std.math.lerp(kind.height[0], kind.height[1], std.math.pow(f32, rng.unit(), height_bias));
+    // The young don't outgrow the old: this matters by small trees only.
+    const tallest = std.math.clamp(most_of_tree * by.shape.height * by.tree.radius, kind.height[0], kind.height[1]);
+    const height = std.math.lerp(kind.height[0], tallest, std.math.pow(f32, rng.unit(), height_bias));
     return .{
         .species = species,
         .seed = @truncate(rng.inner.next()),
