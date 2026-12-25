@@ -23,7 +23,8 @@ keeps 3 (up to 37). The fog hides everything past `sky.fog_end` = 110 m.
 ## Budget snapshot
 
 The fixture chunk, measured on 2026-12-02; stones and infants on 2026-12-21
-(before trees, which take a few of their places), trees on 2026-12-23.
+(before trees, which take a few of their places), trees on 2026-12-23, undergrowth on
+2026-12-25.
 
 | what | tris per unit | units in the chunk | tris in the chunk | drawn |
 |---|---|---|---|---|
@@ -32,6 +33,8 @@ The fixture chunk, measured on 2026-12-02; stones and infants on 2026-12-21
 | trees, far | 1,350 on average here | 3 | 4,050 | always, to the fog |
 | trees, near | 3,162 on average here | 3 | 9,487 | within 30 m (+8 m kept) |
 | trees, near, full pine needles on | 3,790 on average here | 3 | 11,371 | instead of the above |
+| undergrowth, far | 415 on average here, 540 over 19 chunks | 5 | 2,077 | sent to the fog; each shown to 100 m per m of its height |
+| undergrowth, near | 989 on average here, 1,060 over 19 chunks | 5 | 4,946 | within 15 m (+8 m kept) |
 | stones, far | 16 | 595 | 9,520 | sent to the fog; each shown to 250 × its reach |
 | stones, near | 28 | 595 | 16,660 | within 20 m (+8 m kept) |
 | shrooms, far (youth to ancient) | 48 | 7 | 336 | always, to the fog |
@@ -40,7 +43,8 @@ The fixture chunk, measured on 2026-12-02; stones and infants on 2026-12-21
 | dig burst chips | 4 per chip | 288 chips a burst | 1,152 a burst | 1.1 s per dig |
 | sky | 2 | 1 quad | 2 | always, full screen |
 
-Draw calls per chunk: terrain up to 2 (own and seams), trees up to 2, stones up to 2 (far and near),
+Draw calls per chunk: terrain up to 2 (own and seams), trees up to 2,
+undergrowth up to 2, stones up to 2 (far and near),
 shrooms up to 3 (far, near and infants). Near meshes overlap the far ones in vertices
 sent: within 20 m both meshes run their vertex shader, and `showRange` clips one of each
 pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 after.
@@ -67,12 +71,30 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | which hexes | `trees.hex_tops` ({1, 2.6} m), `trees.wide_top_odds` (0.2) | full odds on small tops, a fifth on wide ones | higher: more cells grow trees |
 | species | `trees.pine_odds` ({0.25, 0.92}) between `trees.pine_heights` ({2, 24} m) | | pines take over with height |
 | tree size | `trees.height_range`, `height_bias`, `min_trunk` | 8–28 m, half under 14 m | 0 tris: the same tree, larger; wide crowns run into `max_crown`. On wide tops `min_trunk` often sets the height (`docs/trees-plan.md`, side note) |
-| natural look | flora.rs: `HEIGHT`, `MIN_CARDS`, `BARE`, `MAX_OFFSET`, `max_reach` | | CPU: about 45% of the seeds are refused by it |
+| natural look | flora.rs: `TREE` (a `Looks`: `height`, `min_cards`, `bare`, `max_offset`), `max_reach` | | CPU: about 45% of the seeds are refused by it |
 | trunk margin | `trees.trunk_margin` | at least 0.2 of the top's radius left bare | only the thickest trunks feel it |
 | far wood | `KINDS` in flora.rs: `far_twig` | branches from 0.3 (pine) and 0.25 (broadleaf) of the trunk's radius up | 0.35 for the broadleaf saves about 300 tris a tree, but limbs in view pop at the switch |
 | dissolve | `PropMesh.dissolve_distance` | the last 15 m before the fog's end | 0 tris; a dither test per pixel of every prop, and `discard` in its shader. Must stay above 0 |
-| near trees a frame | `TerrainStream.near_trees_per_frame` | 1 chunk | CPU and upload per frame, not tris; the others wait at the far level |
+| near trees a frame | `TerrainStream.heavy_meshes_per_frame` | 1 chunk | CPU and upload per frame, not tris; the others wait at the far level |
 | level of detail | `tree_mesh.near_distance` | 30 m | nearer: fewer full trees; the far wood is short of thin branches only |
+
+## Undergrowth (`core.undergrowth`, `core.Sprouts`, `core.tree_mesh`, `gen-ffi/src/flora.rs`)
+
+Ten young species, drawn as the trees are.
+
+| knob | where | value | cost |
+|---|---|---|---|
+| plants a tree | `undergrowth.companions` | 0–4 | the main knob: about 1.9 plants a tree. It follows the trees' odds, so a change of those moves both |
+| where round the tree | `undergrowth.round_trunk` (0.8–10 m), `clump` (0.5), `beside` (0.8–2.6 m), `farthest` (14 m) | | tighter: more find no room |
+| crowding | `undergrowth.crowding` | 0.45 of both reaches | higher: fewer plants in a clump |
+| under branches | `undergrowth.height_tries` | 4 | CPU: heights tried, down to the species' least, before a plant is left out |
+| which species | `undergrowth.kinds` (`pine`, `broadleaf`, `low`, `high`, `steepest`), `patch_scale`, `patch_levels`, `between_patches` | | a pine species costs the most up close, a tuft the least |
+| plant size | `undergrowth.kinds` (`height`), `height_bias` | 0.4–4 m | 0 tris: the same plant, larger; a taller one shows from further away |
+| tris per plant | `KINDS` in flora.rs, from the third on: `depth`, `kids`, `min_r`, `far_twig` | near about 1,060, far 540 | as for trees; `far_twig` drops the wood that foliage hides |
+| size cull | `undergrowth.cull_size` | 0.4 of the height, × `PropMesh.cull_per_metre` | vertices still run; saves fragments |
+| level of detail | `undergrowth.near_distance` | 15 m | half the trees' |
+| seeds a plant | `undergrowth.max_seeds` | 4 | CPU: then the plant is left out |
+| seeds a frame | `TerrainStream.sprout_seeds_per_frame` | 3 | CPU: 0.04–0.2 ms a seed natively, 0.9 at worst; a chunk shows its undergrowth once all of it is grown |
 
 ## Shrooms (`core.shroom_mesh`, `core.shrooms`, `core.Species`)
 
@@ -126,9 +148,21 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | focus outline | width | `render/outline.zig`: `width` | 0.005 of the distance | fragments only |
 | dig burst chips | lifetime | `DigBurst.lifetime` | 1.1 s | how long the cost lasts |
 | sky | — | `render/Sky.zig` | 2 tris | fragment cost: every uncovered pixel |
-| trees | — | not built yet (#1) | — | todo |
 
 ## Log
+
+### 2026-12-25: undergrowth
+
+- Ten species of young plants keep the trees company, about two to a tree, on every kind of
+  ground. World 43: 234 plants to 122 trees over the 27 chunks loaded.
+- The 19 chunks round its spawn point: 220 plants, at most 23 a chunk; 118,231 tris far, 233,760 if
+  all were near. The fixture chunk: 5 plants, 2,077 far, 4,946 near. Measured.
+- Up to two more draws a chunk: far, and near within 15 m, built with the trees' near meshes'
+  budget (`TerrainStream.heavy_meshes_per_frame`, before this `near_trees_per_frame`).
+- The trees' own tris are the same. The needles' level of detail now fades from each
+  piece's own near distance (`showRange.y` in the prop shader), at no cost.
+- 9–27 KB a plant kept in memory while its chunk is loaded. Measured.
+- Not measured: frame rate on a real GPU.
 
 ### 2026-12-24: full pine needles are a choice, and old needles
 

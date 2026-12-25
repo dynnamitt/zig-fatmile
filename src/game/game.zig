@@ -33,7 +33,8 @@ test "register leaves a world that steps" {
     };
     var blockers: core.Blockers = .init(@import("std").testing.allocator);
     defer blockers.deinit();
-    const around: player.Surroundings = .{ .ground = .of(Flat, &.{}), .blockers = &blockers };
+    const brush: core.Brush = .init(@import("std").testing.allocator);
+    const around: player.Surroundings = .{ .ground = .of(Flat, &.{}), .blockers = &blockers, .brush = &brush };
     const world = ecs.init();
     defer _ = ecs.fini(world);
     register(world, &around);

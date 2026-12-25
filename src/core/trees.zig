@@ -174,8 +174,14 @@ fn ease(t: f32) f32 {
     return t * t * (3 - 2 * t);
 }
 
-/// A tree and the shape grown for it, freed with `shape.deinit`.
-pub const Planted = struct { tree: Tree, shape: TreeShape };
+/// A tree and the shape grown for it, which stays the `Forest`'s, or, for a
+/// young plant, its `Sprouts`' (with no underside: `TreeShape.read`).
+pub const Planted = struct {
+    tree: Tree,
+    shape: TreeShape,
+    /// Its size, m, if it stops showing with distance (`PropMesh.Writer.prop`).
+    size: ?f32 = null,
+};
 
 /// Appends the cells whose trees may reach over the middle chunk of `field`:
 /// its own first, then those up to `outer_rings` round it. Whether a tree

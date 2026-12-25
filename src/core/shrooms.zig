@@ -40,6 +40,7 @@
 //! names the ones a new dig clears. Every draw is seeded by `Settings.noise.seed`
 //! and a cell (and part), so a chunk built again gives the same shrooms.
 const std = @import("std");
+const CellParts = @import("CellParts.zig");
 const Chunk = @import("Chunk.zig");
 const Fbm = @import("Fbm.zig");
 const Hex = @import("Hex.zig");
@@ -133,24 +134,21 @@ pub fn bigRng(s: Settings, cell: Hex) Rng {
 ///   `fn original(Hex) ?f32` (`Edits`): parts touching an edited cell grow
 ///   none, and big shrooms are placed on the ground as generated.
 /// @param grove {Grove} the trees over the chunk.
+/// @param bigs {[]const Shroom} its big shrooms, as `big` gives them.
 /// @param stone_list {*std.ArrayListUnmanaged(Stone)} the chunk's stones,
 ///   as `stones.forChunk` gives them with the same edits: cell by cell,
 ///   part by part.
-pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, grove: Grove, stone_list: *std.ArrayListUnmanaged(Stone), gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Shroom)) error{OutOfMemory}!void {
-    var bigs: std.ArrayListUnmanaged(Shroom) = .empty;
-    defer bigs.deinit(gpa);
-    try big(s, chunk, edits, grove, gpa, &bigs);
-
+pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, grove: Grove, bigs: []const Shroom, stone_list: *std.ArrayListUnmanaged(Stone), gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Shroom)) error{OutOfMemory}!void {
     var kept: usize = 0;
     for (stone_list.items) |st| {
         if (grove.atTrunk(st.center, st.reach)) continue;
-        if (blocked(s, bigs.items, st.center, st.reach, st.center.add(st.up.scale(st.height)).y)) continue;
+        if (blocked(s, bigs, st.center, st.reach, st.center.add(st.up.scale(st.height)).y)) continue;
         stone_list.items[kept] = st;
         kept += 1;
     }
     stone_list.shrinkRetainingCapacity(kept);
 
-    for (bigs.items) |b| {
+    for (bigs) |b| {
         if (!touches(s, chunk, b.cell, b.part, edits)) try out.append(gpa, b);
     }
 
@@ -165,7 +163,7 @@ pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, grove: Grove, stone_l
             while (next < all.len and all[next].cell.eql(cell) and all[next].part == k) next += 1;
             const part: Part = .of(tris, @intCast(k));
             if (part.touchesEdit(s.hex_size, edits)) continue;
-            try infants(s, part, cell, @intCast(k), all[from..next], bigs.items, grove, gpa, out);
+            try infants(s, part, cell, @intCast(k), all[from..next], bigs, grove, gpa, out);
         }
     }
     std.debug.assert(next == all.len);
@@ -182,7 +180,7 @@ pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, grove: Grove, stone_l
 /// Whether stone `st`, of an own cell of `chunk`, hangs over its part onto
 /// an infant in `shrooms` of another part.
 fn overInfant(chunk: Chunk, st: Stone, shrooms: []const Shroom) bool {
-    const part: Part = .of(chunk.cellTris(chunk.cellIndex(st.cell).?), st.part);
+    const part: Part = .ofCell(chunk, st.cell, st.part);
     if (!stones.hangsOver(part, st)) return false;
     for (shrooms) |sh| {
         if (sh.age != .infant or (sh.cell.eql(st.cell) and sh.part == st.part)) continue;
@@ -201,8 +199,7 @@ pub fn clearedBy(terrain: *const Terrain, cell: Hex, shroom: Shroom) bool {
 
 /// Whether part `index` of own cell `cell` touches an edited cell.
 fn touches(s: Settings, chunk: Chunk, cell: Hex, index: u8, edits: anytype) bool {
-    const part: Part = .of(chunk.cellTris(chunk.cellIndex(cell).?), index);
-    return part.touchesEdit(s.hex_size, edits);
+    return Part.ofCell(chunk, cell, index).touchesEdit(s.hex_size, edits);
 }
 
 /// Appends chunk `chunk`'s youth, adults and ancients to `out`, placed on
@@ -234,8 +231,8 @@ fn conflict(s: Settings, a: Shroom, b: Shroom) bool {
 
 /// Whether something at `at` reaching `reach` and topping out at `top_y`
 /// is in a big shroom's way: within its stem's reach, or under its cap
-/// without room.
-fn blocked(s: Settings, bigs: []const Shroom, at: Vec3, reach: f32, top_y: f32) bool {
+/// without room, by the margins of `s`.
+pub fn blocked(s: Settings, bigs: []const Shroom, at: Vec3, reach: f32, top_y: f32) bool {
     for (bigs) |b| {
         const d = b.center.planDistance(at);
         if (d < b.stem_reach + reach + s.stem_margin) return true;
@@ -250,49 +247,18 @@ fn bigFor(s: Settings, chunk: Chunk, i: usize, edits: anytype, grove: Grove) ?Sh
     var rng = bigRng(s, cell);
     const wanted = rolls(s, cell, &rng);
     if (std.mem.indexOfScalar(bool, &wanted, true) == null) return null;
-    const parts: CellParts = .of(s, chunk, i, edits);
+    const parts: CellParts = .of(s.hex_size, chunk, i, edits);
     for (big_ages, wanted) |age, want| {
         if (want) return fitAge(s, chunk, edits, grove, &parts, age, &rng) orelse continue;
     }
     return null;
 }
 
-/// An own cell's parts as generated, and seen from above.
-const CellParts = struct {
-    cell: Hex,
-    parts: [Part.per_cell]Part,
-    plans: [Part.per_cell]Part,
-    /// Running plan areas: entry `k` is the area of parts `0..k`.
-    areas: [Part.per_cell]f32,
-
-    fn of(s: Settings, chunk: Chunk, i: usize, edits: anytype) CellParts {
-        const tris = chunk.cellTris(i);
-        var c: CellParts = .{ .cell = chunk.cells[i].hex(), .parts = undefined, .plans = undefined, .areas = undefined };
-        var total: f32 = 0;
-        for (&c.parts, &c.plans, &c.areas, 0..) |*p, *flat, *a, k| {
-            p.* = .of(tris, @intCast(k));
-            // Each corner on a dug cell back at its height as generated.
-            for (p.corners[0..p.n]) |*corner| {
-                if (edits.original(Hex.fromWorld(corner.x, corner.z, s.hex_size))) |h| corner.y = h;
-            }
-            flat.* = p.*;
-            for (flat.corners[0..flat.n]) |*corner| corner.y = 0;
-            total += flat.area();
-            a.* = total;
-        }
-        return c;
-    }
-};
-
 /// A big shroom of `age` on a cell, from up to `tries` spots drawn over its
 /// parts by area seen from above, each at its drawn size and then once smaller.
 fn fitAge(s: Settings, chunk: Chunk, edits: anytype, grove: Grove, c: *const CellParts, age: Age, rng: *Rng) ?Shroom {
     for (0..s.tries) |_| {
-        const pick = rng.unit() * c.areas[Part.per_cell - 1];
-        const k: u8 = for (c.areas, 0..) |a, k| {
-            if (pick < a) break @intCast(k);
-        } else Part.per_cell - 1;
-        const at = c.plans[k].uniformAt(c.plans[k].fan(), rng.unit(), rng.unit(), rng.unit());
+        const k, const at = c.spot(rng);
         const size = rng.unit();
         for ([_]f32{ size, size * s.size_step }) |sz| {
             if (place(s, chunk, edits, grove, c, k, age, at, sz, rng)) |b| return b;
@@ -311,7 +277,7 @@ fn place(s: Settings, chunk: Chunk, edits: anytype, grove: Grove, c: *const Cell
     var d = dims(s, sh, size, rng);
     const edges = plan.inward(Vec3.up);
     if (!plan.insideBy(&edges, at, d.stem + s.stem_margin)) return null;
-    const base: Vec3 = .{ .x = at.x, .y = heightOn(part, n, at.x, at.z), .z = at.z };
+    const base: Vec3 = .{ .x = at.x, .y = part.heightAt(n, at.x, at.z), .z = at.z };
     const high = groundUnder(s, chunk, edits, base, d.cap) orelse return null;
     const need = high + sh.clearance - base.y;
     if (need > d.under) {
@@ -347,7 +313,7 @@ fn make(s: Settings, age: Age, cell: Hex, index: u8, base: Vec3, n: Vec3, d: Dim
         .cap_turn = rng.range(.{ 0, std.math.pi / 3.0 }),
         .underside = d.under,
         .top = d.top,
-        .sink = d.stem * tanOf(n),
+        .sink = d.stem * Part.tanSlope(n),
         .shade = rng.range(sp.shade),
         .tone = sp.capTone((base.y - s.min_height) / (s.max_height - s.min_height), rng.unit()),
     };
@@ -407,18 +373,6 @@ fn hexagonDistance(c: [2]f32, size: f32, p: Vec3) f32 {
 const max_rings = 4;
 comptime {
     for (Species.steinsopp.ages.values) |a| std.debug.assert(a.cap_reach[1] <= 1.5 * world.hex_size);
-}
-
-/// Height of `part`'s plane over world point `x`, `z`.
-/// @param n {Vec3} its `normal`.
-fn heightOn(part: *const Part, n: Vec3, x: f32, z: f32) f32 {
-    const c = part.corners[0];
-    return c.y - (n.x * (x - c.x) + n.z * (z - c.z)) / n.y;
-}
-
-/// The tangent of the slope of a plane with unit normal `n`.
-fn tanOf(n: Vec3) f32 {
-    return @sqrt(@max(0, 1 - n.y * n.y)) / n.y;
 }
 
 /// One shroom's measures, from its size draw.
@@ -531,22 +485,15 @@ const OneDig = struct {
     }
 };
 
-const Built = struct {
-    stones: std.ArrayListUnmanaged(Stone) = .empty,
-    shrooms: std.ArrayListUnmanaged(Shroom) = .empty,
+const Placed = @import("props.zig").Placed;
 
-    fn of(chunk: Chunk, edits: anytype) !Built {
-        var b: Built = .{};
-        errdefer b.deinit();
-        try @import("props.zig").forChunk(.{}, chunk, edits, .none, testing.allocator, &b.stones, &b.shrooms);
-        return b;
-    }
-
-    fn deinit(b: *Built) void {
-        b.stones.deinit(testing.allocator);
-        b.shrooms.deinit(testing.allocator);
-    }
-};
+/// `chunk`'s props with no trees over it.
+fn build(chunk: Chunk, edits: anytype) !Placed {
+    var p: Placed = .{};
+    errdefer p.deinit(testing.allocator);
+    try @import("props.zig").forChunk(.{}, chunk, edits, .none, testing.allocator, &p);
+    return p;
+}
 
 test "stems: convex, counter-clockwise from above, six different sides; older ones vary more" {
     const s: Settings = .{};
@@ -613,7 +560,7 @@ test "the older the shroom, the fewer cells it fits" {
     for (big_ages, &fits) |age, *n| {
         for (chunk.cells, 0..) |c, i| {
             var rng = Rng.init(99, c.hex(), 0);
-            if (fitAge(s, chunk, NoEdits{}, .none, &CellParts.of(s, chunk, i, NoEdits{}), age, &rng) != null) n.* += 1;
+            if (fitAge(s, chunk, NoEdits{}, .none, &CellParts.of(s.hex_size, chunk, i, NoEdits{}), age, &rng) != null) n.* += 1;
         }
     }
     // Ancients need a cell well inside the chunk with a big top, and room
@@ -623,10 +570,10 @@ test "the older the shroom, the fewer cells it fits" {
 
 test "the fixture's shrooms: the same each build, where their rules allow" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
-    var a = try Built.of(chunk, NoEdits{});
-    defer a.deinit();
-    var b = try Built.of(chunk, NoEdits{});
-    defer b.deinit();
+    var a = try build(chunk, NoEdits{});
+    defer a.deinit(testing.allocator);
+    var b = try build(chunk, NoEdits{});
+    defer b.deinit(testing.allocator);
     try testing.expectEqualSlices(Shroom, a.shrooms.items, b.shrooms.items);
     try testing.expectEqualSlices(Stone, a.stones.items, b.stones.items);
 
@@ -636,12 +583,12 @@ test "the fixture's shrooms: the same each build, where their rules allow" {
     for (a.shrooms.items, 0..) |sh, i| {
         counts[@backingInt(sh.age)] += 1;
         const shape = sp.shape(sh.age);
-        const part = Part.of(chunk.cellTris(chunk.cellIndex(sh.cell).?), sh.part);
+        const part = Part.ofCell(chunk, sh.cell, sh.part);
         const n = part.normal();
         try testing.expect(shape.grows(n));
         // On the part, upright.
-        try testing.expectApproxEqAbs(heightOn(&part, n, sh.center.x, sh.center.z), sh.center.y, 1e-3);
-        try testing.expectApproxEqAbs(sh.stem_reach * tanOf(n), sh.sink, 1e-5);
+        try testing.expectApproxEqAbs(part.heightAt(n, sh.center.x, sh.center.z), sh.center.y, 1e-3);
+        try testing.expectApproxEqAbs(sh.stem_reach * Part.tanSlope(n), sh.sink, 1e-5);
         try testing.expect(sh.underside < sh.top and sh.underside > 0);
         try testing.expect(sh.cap_reach >= shape.cap_reach[0] and sh.cap_reach <= shape.cap_reach[1]);
         if (sh.age != .infant) {
@@ -698,8 +645,8 @@ fn dugCopy(chunk: Chunk, cell: Hex, depth: f32) !struct { Chunk, []Chunk.Cell, [
 
 test "a dig only takes away: the shrooms whose parts touch it, the stones it clears" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
-    var before = try Built.of(chunk, NoEdits{});
-    defer before.deinit();
+    var before = try build(chunk, NoEdits{});
+    defer before.deinit(testing.allocator);
     const s: Settings = .{};
     // Dig each big shroom's cell and its neighbours.
     var digs: std.ArrayListUnmanaged(Hex) = .empty;
@@ -716,8 +663,8 @@ test "a dig only takes away: the shrooms whose parts touch it, the stones it cle
         defer testing.allocator.free(cells);
         defer testing.allocator.free(tris);
         const edit: OneDig = .{ .cell = cell, .height = height };
-        var after = try Built.of(dug, edit);
-        defer after.deinit();
+        var after = try build(dug, edit);
+        defer after.deinit(testing.allocator);
         // What's left is what was there, less what stood on parts touching the dig.
         var expect: std.ArrayListUnmanaged(Shroom) = .empty;
         defer expect.deinit(testing.allocator);
@@ -728,7 +675,7 @@ test "a dig only takes away: the shrooms whose parts touch it, the stones it cle
         var expect_stones: std.ArrayListUnmanaged(Stone) = .empty;
         defer expect_stones.deinit(testing.allocator);
         for (before.stones.items) |st| {
-            const part = Part.of(chunk.cellTris(chunk.cellIndex(st.cell).?), st.part);
+            const part = Part.ofCell(chunk, st.cell, st.part);
             if (!stones.clears(s.hex_size, part, st, cell)) try expect_stones.append(testing.allocator, st);
         }
         try testing.expectEqualSlices(Stone, expect_stones.items, after.stones.items);
@@ -741,8 +688,8 @@ test "clearedBy: a dig clears the shrooms whose parts touch it, as a fresh build
     var terrain: Terrain = .init(testing.allocator, world.chunk_radius, world.hex_size);
     defer terrain.deinit();
     try terrain.insert(chunk);
-    var b = try Built.of(chunk, NoEdits{});
-    defer b.deinit();
+    var b = try build(chunk, NoEdits{});
+    defer b.deinit(testing.allocator);
     const s: Settings = .{};
     for (b.shrooms.items) |sh| {
         try testing.expect(clearedBy(&terrain, sh.cell, sh));

@@ -1,12 +1,14 @@
 //! A chunk's props as one placement, on ground its trees (`trees`) already
 //! stand on: its stones (`stones`), then its shrooms (`shrooms`, which take
-//! some stones' places, and drop those at a trunk), then the stones a stored
+//! some stones' places, and drop those at a trunk), then the undergrowth
+//! (`undergrowth`, under whose stems pebbles and infants go), then the stones a stored
 //! dig clears (`stones.dropNearEdits`), last so the infants were
 //! placed against the stones as placed. Call this, not the parts alone: a
 //! dug chunk then holds just what a fresh build with its edits would.
 const std = @import("std");
 const Chunk = @import("Chunk.zig");
 const ChunkMesh = @import("ChunkMesh.zig");
+const Plant = @import("Plant.zig");
 const PropMesh = @import("PropMesh.zig");
 const Shroom = @import("Shroom.zig");
 const Stone = @import("Stone.zig");
@@ -15,22 +17,43 @@ const shrooms = @import("shrooms.zig");
 const stone_mesh = @import("stone_mesh.zig");
 const stones = @import("stones.zig");
 const trees = @import("trees.zig");
+const undergrowth = @import("undergrowth.zig");
 const world = @import("world.zig");
 
-/// Appends chunk `chunk`'s stones to `stone_out` and its shrooms to
-/// `shroom_out`, none on the parts round an edited cell.
+/// What stands on a chunk but its trees.
+pub const Placed = struct {
+    stones: std.ArrayListUnmanaged(Stone) = .empty,
+    shrooms: std.ArrayListUnmanaged(Shroom) = .empty,
+    /// Its young plants, to be grown (`Sprouts`).
+    plants: std.ArrayListUnmanaged(Plant) = .empty,
+
+    pub fn deinit(p: *Placed, gpa: std.mem.Allocator) void {
+        p.stones.deinit(gpa);
+        p.shrooms.deinit(gpa);
+        p.plants.deinit(gpa);
+    }
+};
+
+/// Places chunk `chunk`'s props, none on the parts round an edited cell.
 /// @param seeds {world.Seeds} the world's.
 /// @param chunk {Chunk} the chunk, as generated with `edits`.
 /// @param edits {anytype} has `fn edited(Hex) bool` and
 ///   `fn original(Hex) ?f32` (`Edits`).
 /// @param grove {trees.Grove} the trees over the chunk (`Forest.over`).
-/// @param gpa {std.mem.Allocator} for both lists.
-/// @param stone_out {*std.ArrayListUnmanaged(Stone)} empty; gets the stones.
-/// @param shroom_out {*std.ArrayListUnmanaged(Shroom)} gets the shrooms.
-pub fn forChunk(seeds: world.Seeds, chunk: Chunk, edits: anytype, grove: trees.Grove, gpa: std.mem.Allocator, stone_out: *std.ArrayListUnmanaged(Stone), shroom_out: *std.ArrayListUnmanaged(Shroom)) error{OutOfMemory}!void {
-    try stones.forChunk(.seeded(seeds.stone), chunk, edits, gpa, stone_out);
-    try shrooms.forChunk(.seeded(seeds.shroom), chunk, edits, grove, stone_out, gpa, shroom_out);
-    stones.dropNearEdits(world.hex_size, chunk, edits, stone_out);
+/// @param gpa {std.mem.Allocator} for the lists of `out`.
+/// @param out {*Placed} gets the props; what it held goes.
+pub fn forChunk(seeds: world.Seeds, chunk: Chunk, edits: anytype, grove: trees.Grove, gpa: std.mem.Allocator, out: *Placed) error{OutOfMemory}!void {
+    out.stones.clearRetainingCapacity();
+    out.shrooms.clearRetainingCapacity();
+    out.plants.clearRetainingCapacity();
+    var bigs: std.ArrayListUnmanaged(Shroom) = .empty;
+    defer bigs.deinit(gpa);
+    const for_shrooms: shrooms.Settings = .seeded(seeds.shroom);
+    try stones.forChunk(.seeded(seeds.stone), chunk, edits, gpa, &out.stones);
+    try shrooms.big(for_shrooms, chunk, edits, grove, gpa, &bigs);
+    try shrooms.forChunk(for_shrooms, chunk, edits, grove, bigs.items, &out.stones, gpa, &out.shrooms);
+    try undergrowth.forChunk(.seeded(seeds.undergrowth), chunk, edits, grove, bigs.items, &out.stones, &out.shrooms, gpa, &out.plants);
+    stones.dropNearEdits(world.hex_size, chunk, edits, &out.stones);
 }
 
 /// The mesh of `prop` alone, a `Stone` or a `Shroom`, as it's drawn up
@@ -45,34 +68,26 @@ pub fn nearMesh(gpa: std.mem.Allocator, prop: anytype, style: ChunkMesh.Style) e
 }
 
 const testing = std.testing;
-const CellField = @import("CellField.zig");
-const Forest = @import("Forest.zig");
 const test_data = @import("test_data.zig");
 
-test "among trees: no stone or shroom meets a trunk, branch or leaf" {
+test "among trees: no stone or shroom meets a trunk, branch or leaf, and no plant a trunk" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
-    const field: CellField = try .init(.zero, test_data.cells_round_bytes);
     // A thick grove of thick trunks, so both stones and shrooms meet some.
-    var forest: Forest = .init(testing.allocator, .{ .margin = 0.1, .min_trunk = 1, .wood_levels = test_data.everywhere, .clump_levels = test_data.everywhere, .odds = 1 });
-    defer forest.deinit();
-    try forest.add(.zero, field);
-    while (!forest.ready(.zero)) try forest.growNext(.zero, test_data.Grower{});
-    var list: std.ArrayListUnmanaged(trees.Planted) = .empty;
-    defer list.deinit(testing.allocator);
-    _ = try forest.over(.zero, testing.allocator, &list);
-    try testing.expect(list.items.len >= 5);
-    const grove: trees.Grove = .{ .trees = list.items };
+    var woods: test_data.Woods = try .init(.{ .margin = 0.1, .min_trunk = 1, .wood_levels = test_data.everywhere, .clump_levels = test_data.everywhere, .odds = 1 });
+    defer woods.deinit();
+    const grove = woods.grove();
+    try testing.expect(grove.trees.len >= 5);
     var with: [2]usize = undefined;
     var without: [2]usize = undefined;
     for ([_]trees.Grove{ grove, .none }, [_]*[2]usize{ &with, &without }) |g, counts| {
-        var stone_list: std.ArrayListUnmanaged(Stone) = .empty;
-        defer stone_list.deinit(testing.allocator);
-        var shroom_list: std.ArrayListUnmanaged(Shroom) = .empty;
-        defer shroom_list.deinit(testing.allocator);
-        try forChunk(.{}, chunk, test_data.NoEdits{}, g, testing.allocator, &stone_list, &shroom_list);
-        counts.* = .{ stone_list.items.len, shroom_list.items.len };
-        for (stone_list.items) |st| try testing.expect(!g.meets(st.center, st.reach, st.center.y + st.height));
-        for (shroom_list.items) |sh| try testing.expect(!g.meets(sh.center, sh.reach(), sh.topY()));
+        var placed: Placed = .{};
+        defer placed.deinit(testing.allocator);
+        try forChunk(.{}, chunk, test_data.NoEdits{}, g, testing.allocator, &placed);
+        try testing.expectEqual(g.trees.len > 0, placed.plants.items.len > 0);
+        for (placed.plants.items) |p| try testing.expect(!g.atTrunk(p.at, p.reach() / 2));
+        counts.* = .{ placed.stones.items.len, placed.shrooms.items.len };
+        for (placed.stones.items) |st| try testing.expect(!g.meets(st.center, st.reach, st.center.y + st.height));
+        for (placed.shrooms.items) |sh| try testing.expect(!g.meets(sh.center, sh.reach(), sh.topY()));
     }
     try testing.expect(with[0] < without[0] and with[1] < without[1]);
 }

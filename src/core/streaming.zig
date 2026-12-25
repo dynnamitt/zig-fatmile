@@ -8,6 +8,7 @@
 //! nearest first, so a border crossing spreads its work over frames.
 const std = @import("std");
 const Hex = @import("Hex.zig");
+const world = @import("world.zig");
 
 pub const Range = struct {
     load: u32,
@@ -31,6 +32,17 @@ pub fn crossingLoads(range: Range) usize {
     return 2 * @as(usize, range.load) + 1;
 }
 
+/// The chunk holding world point `x`, `z`.
+pub fn chunkAt(x: f32, z: f32) Hex {
+    return Hex.fromWorld(x, z, world.hex_size).toLowerRes(world.chunk_radius);
+}
+
+/// The chunk holding world point `x`, `z`, then the 6 round it.
+pub fn chunksRound(x: f32, z: f32) [7]Hex {
+    const home = chunkAt(x, z);
+    return [_]Hex{home} ++ home.neighbors();
+}
+
 pub const Plan = struct {
     /// Load these, in order (nearest first).
     load: []const Hex,
@@ -38,10 +50,10 @@ pub const Plan = struct {
     unload: []const Hex,
 };
 
-/// Plans one frame. `world.has(coord)` says whether the world has a chunk
+/// Plans one frame. `there.has(coord)` says whether the world has a chunk
 /// there; `loaded` lists the chunks loaded now. `load_buf` needs
 /// `Hex.rangeCount(range.load)` slots and `unload_buf` `loaded.len`.
-pub fn plan(range: Range, center: Hex, world: anytype, loaded: []const Hex, budget: usize, load_buf: []Hex, unload_buf: []Hex) Plan {
+pub fn plan(range: Range, center: Hex, there: anytype, loaded: []const Hex, budget: usize, load_buf: []Hex, unload_buf: []Hex) Plan {
     std.debug.assert(range.keep >= range.load);
     var n_unload: usize = 0;
     for (loaded) |c| {
@@ -53,7 +65,7 @@ pub fn plan(range: Range, center: Hex, world: anytype, loaded: []const Hex, budg
     var n_load: usize = 0;
     for (Hex.spiral(center, range.load, load_buf)) |c| {
         if (n_load == budget) break;
-        if (!world.has(c) or Hex.indexOf(loaded, c) != null) continue;
+        if (!there.has(c) or Hex.indexOf(loaded, c) != null) continue;
         load_buf[n_load] = c; // n_load ≤ the spiral index, so this never overwrites unread entries
         n_load += 1;
     }
@@ -108,19 +120,19 @@ test "a walk across the world: player's chunk always loaded, budget kept" {
     // One plan per frame while walking straight through 8 chunks, 30 frames
     // per chunk (a chunk is ~80 m; that's sprinting at 160 m/s at 60 FPS).
     const r: Range = .{ .load = 1, .keep = 2 };
-    const world: Disc = .{ .radius = 20 };
+    const disc: Disc = .{ .radius = 20 };
     const budget = 2;
     var loaded: std.ArrayList(Hex) = .empty;
     defer loaded.deinit(testing.allocator);
     var lb: [7]Hex = undefined;
     var ub: [64]Hex = undefined;
     // Start: load everything in range at once.
-    for (plan(r, .zero, world, loaded.items, 100, &lb, &ub).load) |c| try loaded.append(testing.allocator, c);
+    for (plan(r, .zero, disc, loaded.items, 100, &lb, &ub).load) |c| try loaded.append(testing.allocator, c);
     var frees: usize = 0;
     for (0..8 * 30) |f| {
         const center: Hex = .{ .q = @intCast(f / 30), .r = 0 };
         try testing.expect(Hex.indexOf(loaded.items, center) != null);
-        const p = plan(r, center, world, loaded.items, budget, &lb, &ub);
+        const p = plan(r, center, disc, loaded.items, budget, &lb, &ub);
         try testing.expect(p.load.len <= budget);
         for (p.unload) |c| {
             _ = loaded.swapRemove(Hex.indexOf(loaded.items, c).?);
@@ -133,7 +145,6 @@ test "a walk across the world: player's chunk always loaded, budget kept" {
 }
 
 test "min_loaded_radius is loaded all round, from anywhere in the chunk" {
-    const world = @import("world.zig");
     // Sample chunk 0,0 (within its bounding box) and look out every 2°.
     const corner = Hex.toWorld(.{ .q = @intCast(world.chunk_radius + 2), .r = 0 }, world.hex_size);
     const reach = @abs(corner[0]) + @abs(corner[1]);
@@ -143,11 +154,11 @@ test "min_loaded_radius is loaded all round, from anywhere in the chunk" {
     while (x <= reach) : (x += step) {
         var z: f32 = -reach;
         while (z <= reach) : (z += step) {
-            const here = Hex.fromWorld(x, z, world.hex_size).toLowerRes(world.chunk_radius);
+            const here = chunkAt(x, z);
             if (!here.eql(Hex.zero)) continue;
             for (0..dirs) |i| {
                 const a = std.math.tau * @as(f32, @floatFromInt(i)) / dirs;
-                const there = Hex.fromWorld(x + min_loaded_radius * @cos(a), z + min_loaded_radius * @sin(a), world.hex_size).toLowerRes(world.chunk_radius);
+                const there = chunkAt(x + min_loaded_radius * @cos(a), z + min_loaded_radius * @sin(a));
                 try std.testing.expect(Hex.distance(here, there) <= chunk_range.load);
             }
         }

@@ -2,6 +2,7 @@
 //! never import raylib can still name them. web/shell.html repeats the first three.
 const std = @import("std");
 const Biome = @import("Biomes.zig").Biome;
+const Species = @import("TreeShape.zig").Species;
 
 pub const background: u32 = 0x0E1414FF; // near-black teal
 pub const teal: u32 = 0x2E7E7EFF; // the page's alone
@@ -64,11 +65,34 @@ pub const shroom_margin: u32 = 0xC9A577FF;
 /// The pores under a cap, youngest age first: cream, yellow, olive.
 pub const shroom_pores = [4]u32{ 0xF0E8CCFF, 0xEDE3C0FF, 0xD8C060FF, 0x9A9A48FF };
 
-/// Trees (`tree_mesh`), by `TreeShape.Species`: the pine, the broadleaf.
-/// Bark a shade off the stones' plum; needles deep green, leaves rust.
-pub const tree_bark = [2]u32{ 0x6B4636FF, 0x77685EFF };
-pub const tree_leaves: u32 = 0xB8632EFF; // the broadleaf's
-/// The pine's needles by age in years: new, grown, old; then those about to drop.
+/// Trees and young plants (`tree_mesh`), by `TreeShape.Species`: the pine, the
+/// broadleaf, then the undergrowth. Bark a shade off the stones' plum, the
+/// herbs' stalks green; needles deep green, the broadleaf's leaves rust.
+pub const tree_bark: std.EnumArray(Species, u32) = .init(.{
+    .pine = 0x6B4636FF,
+    .broadleaf = 0x77685EFF,
+    .young_pine = 0x7A5240FF,
+    .crooked_pine = 0x6B4636FF,
+    .juniper = 0x7B5A48FF,
+    .creeper = 0x7B5A48FF,
+    .sapling = 0x84756AFF,
+    .whip = 0x8C6A5AFF,
+    .bush = 0x6E5A50FF,
+    .willow = 0x9A6B4AFF,
+    .herb = 0x7E9150FF,
+    .tuft = 0x6F8F5CFF,
+});
+/// Leaves by species; the others have needles.
+pub const leaves: std.EnumArray(Species, u32) = .initDefault(0, .{
+    .broadleaf = 0xB8632EFF,
+    .sapling = 0xD08A3CFF,
+    .whip = 0xC4573AFF,
+    .bush = 0x8E8B3CFF,
+    .willow = 0x93A568FF,
+    .herb = 0xA64F73FF,
+    .tuft = 0x3F9080FF,
+});
+/// All pines' and junipers' needles by age in years: new, grown, old; then those about to drop.
 pub const needles = [3]u32{ 0x7DA35CFF, 0x2F5B43FF, 0xC29A3AFF };
 pub const needle_dying: u32 = 0xA5432BFF;
 
