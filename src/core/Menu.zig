@@ -29,7 +29,6 @@ pub const Item = enum {
     fullscreen,
     outline,
     full_needles,
-    info,
 
     digits,
     random_seed,
@@ -37,6 +36,7 @@ pub const Item = enum {
 
     free_mouse,
     hint,
+    info,
 
     /// To the root page.
     back,
@@ -81,7 +81,6 @@ pub const controls = [_][3][:0]const u8{
     .{ "Menu, back", "Esc", "Start, B" },
     .{ "Pick", "Arrows, Enter", "D-pad, A" },
     .{ "Camera up, down", "E, Q", "" },
-    .{ "GPU/CPU/frames info", &.{Item.info.key().?}, "" },
 };
 
 /// The game starts paused, at the title.
@@ -102,11 +101,11 @@ pub fn items(m: Menu) []const Item {
             &.{ .play, .back_to_spawn, .display, .seed, .sound, .controls, .leave }
         else
             &.{ .play, .display, .seed, .sound, .controls, .leave },
-        .display => &.{ .fullscreen, .outline, .full_needles, .info, .back },
+        .display => &.{ .fullscreen, .outline, .full_needles, .back },
         // The number is fixed once its world is being played.
         .seed => if (m.playing) &.{.back} else &.{ .digits, .random_seed, .default_seed, .back },
         .sound => &.{.back},
-        .controls => &.{ .free_mouse, .hint, .back },
+        .controls => &.{ .free_mouse, .hint, .info, .back },
     };
 }
 
@@ -195,7 +194,7 @@ pub const Layout = struct {
     const line_height = 1.1;
     const gap = 0.25;
     // The tallest page: a test holds every page to it.
-    const height = title_height + heading_height + 3 * (item_height + gap) + @as(comptime_float, controls.len) * line_height + gap;
+    const height = title_height + heading_height + 4 * (item_height + gap) + @as(comptime_float, controls.len) * line_height + gap;
     // Kept free round it, in units.
     const margin = 0.5;
     // Width of a digit's box.
