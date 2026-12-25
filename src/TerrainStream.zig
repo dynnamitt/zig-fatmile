@@ -136,14 +136,14 @@ extern fn ac_chunk(world: *const Settings, q: i32, r: i32, edits: ?[*]const core
 extern fn ac_cells_round(world: *const Settings, q: i32, r: i32, out_len: *usize) ?[*]u8;
 /// One tree (gen-ffi's `flora.rs`; `core.TreeShape` reads it), freed with
 /// `gen_free`; null if this seed gives none.
-extern fn fl_tree(species: u32, seed: u32, out_len: *usize) ?[*]u8;
+extern fn fl_tree(species: u32, seed: u32, pose: *const core.TreeShape.Pose, out_len: *usize) ?[*]u8;
 extern fn gen_free(ptr: [*]u8, len: usize) void;
 
 /// Grows `core.Forest`'s trees with flora.
 const Grower = struct {
-    pub fn grow(_: Grower, species: core.TreeShape.Species, seed: u32) ?[]const u8 {
+    pub fn grow(_: Grower, species: core.TreeShape.Species, seed: u32, pose: core.TreeShape.Pose) ?[]const u8 {
         var len: usize = 0;
-        const ptr = fl_tree(@backingInt(species), seed, &len) orelse return null;
+        const ptr = fl_tree(@backingInt(species), seed, &pose, &len) orelse return null;
         return ptr[0..len];
     }
     pub fn free(_: Grower, bytes: []const u8) void {
@@ -442,15 +442,20 @@ fn undergrowthMesh(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     const sprouts = &s.loaded.items(.sprouts)[i];
     const piece = try s.farTrees(sprouts.grown.items, core.undergrowth.near_distance);
     errdefer piece.unload();
-    try s.setBrush(i);
+    try s.setBrush(i, sprouts);
     s.loaded.items(.undergrowth)[i] = piece;
 }
 
-/// Lets loaded chunk `i`'s undergrowth, all grown, slow the walker.
-fn setBrush(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
+/// Lets what is grown of loaded chunk `i`'s undergrowth, `sprouts`, and the low
+/// branches of its trees slow the walker.
+fn setBrush(s: *TerrainStream, i: usize, sprouts: *const core.Sprouts) error{OutOfMemory}!void {
     s.circle_buf.clearRetainingCapacity();
-    try s.loaded.items(.sprouts)[i].circles(s.gpa, &s.circle_buf);
-    try s.brush.set(s.loaded.items(.coord)[i], s.circle_buf.items);
+    try sprouts.circles(s.gpa, &s.circle_buf);
+    const coord = s.loaded.items(.coord)[i];
+    s.planted_buf.clearRetainingCapacity();
+    const own = try s.forest.over(coord, s.gpa, &s.planted_buf);
+    for (s.planted_buf.items[0..own]) |p| if (p.wade > 0) try s.circle_buf.append(s.gpa, .{ .x = p.tree.base.x, .z = p.tree.base.z, .r = p.wade });
+    try s.brush.set(coord, s.circle_buf.items);
 }
 
 /// The piece of `planted`, trees or young plants, with its far mesh.
@@ -505,6 +510,8 @@ fn addProps(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     errdefer trees.unload();
     try s.farMeshes(i);
     s.loaded.items(.trees)[i] = trees;
+    // Its trees' low branches slow the walker already.
+    try s.setBrush(i, &sprouts);
     s.loaded.items(.sprouts)[i] = sprouts;
     s.loaded.items(.props)[i] = parent;
 }
@@ -601,7 +608,8 @@ fn keepProps(s: *TerrainStream, i: usize, kept: Kept, cell: core.Hex) error{OutO
     if (sprouts.clear(&s.terrain, cell, grower)) {
         piece.unload();
         piece.* = .{};
-    } else if (sprouts.ready()) try s.setBrush(i);
+    }
+    try s.setBrush(i, sprouts);
     const cleared: Cleared = .{ .terrain = &s.terrain, .cell = cell };
     try game.chunk.despawnWhere(s.world, parent, core.Stone, s.gpa, cleared);
     try game.chunk.despawnWhere(s.world, parent, core.Shroom, s.gpa, cleared);

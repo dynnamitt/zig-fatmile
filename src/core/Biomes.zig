@@ -1,5 +1,6 @@
-//! Which biome each cell of a world lies in. For now a biome is only the
-//! ground's hue (`palette.ground`): it changes no geometry and no placement.
+//! Which biome each cell of a world lies in. A biome is the ground's hue
+//! (`palette.ground`) and how its trees grow (`Growth`): it changes no other
+//! geometry and no other placement.
 //!
 //! Worley noise: every cell of a coarse square grid holds one jittered point,
 //! and a cell of the world takes the biome of the nearest one, which that

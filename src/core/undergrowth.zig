@@ -40,6 +40,9 @@ pub const between_patches: f32 = 0.06;
 pub const low_to_high: [2]f32 = .{ 2, 22 };
 /// How rare tall ones are: 1 makes every height as likely, more favours low.
 pub const height_bias: f32 = 1.4;
+/// How tall a plant may be next to the tree it keeps company, unless its species
+/// is taller than that at its least.
+pub const most_of_tree: f32 = 0.5;
 /// Heights tried under branches, from the one drawn down to the species' least.
 pub const height_tries: u32 = 4;
 /// How near two plants may stand, as a share of both their reaches.
@@ -186,6 +189,9 @@ pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, grove: trees.Grove, b
             if (ground.cell.distance(.zero) <= spawn_clear_rings) continue;
             var rng = spot.rng;
             var p = plantOn(s, t.shape.species, ground, &rng) orelse continue;
+            // The young never outgrow the old: this matters by small trees only.
+            const tall = most_of_tree * t.shape.height * t.tree.radius;
+            p.height = @min(p.height, @max(tall, kindOf(p.species).height[0]));
             if (fitted(&p, grove, bigs, out.items)) try out.append(gpa, p);
         }
     }

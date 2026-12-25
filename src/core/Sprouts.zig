@@ -49,7 +49,7 @@ pub fn growNext(s: *Sprouts, grower: anytype) error{BadTree}!void {
     if (s.ready()) return;
     const i = s.grown.items.len;
     const p = s.plants.items[i];
-    const bytes = grower.grow(p.species, p.seed +% s.tried) orelse {
+    const bytes = grower.grow(p.species, p.seed +% s.tried, .{}) orelse {
         s.tried += 1;
         if (s.tried == undergrowth.max_seeds) s.skip();
         return;
@@ -108,10 +108,10 @@ fn plantOn(species: TreeShape.Species, cell: Hex) Plant {
 const Counting = struct {
     out: *usize,
     barren: TreeShape.Species,
-    pub fn grow(g: Counting, species: TreeShape.Species, seed: u32) ?[]const u8 {
+    pub fn grow(g: Counting, species: TreeShape.Species, seed: u32, pose: TreeShape.Pose) ?[]const u8 {
         if (species == g.barren) return null;
         g.out.* += 1;
-        return (test_data.Grower{}).grow(species, seed);
+        return (test_data.Grower{}).grow(species, seed, pose);
     }
     pub fn free(g: Counting, _: []const u8) void {
         g.out.* -= 1;

@@ -523,9 +523,31 @@ static FORMS: LazyLock<Vec<Resolved>> = LazyLock::new(|| {
     KINDS.iter().map(read).collect()
 });
 
-/// How far the bare trunk may lean off its foot, in trunk radii: past it the
-/// walker would meet a trunk where there is none (`core.Tree.blocker`).
-const MAX_LEAN: f64 = 1.0;
+/// What a plant the game posed (`Pose`) may look like: strange. Its crown may
+/// hang further off its foot and lower, reach wider and stand less tall, each
+/// this much past its kind's `Looks`, and be thinner.
+struct Strange {
+    /// The share of its kind's `min_cards` it needs.
+    cards: f64,
+    offset: f64,
+    bare: f64,
+    reach: f64,
+    height: f64,
+}
+const STRANGE: Strange = Strange {
+    cards: 0.6,
+    offset: 0.25,
+    bare: 0.15,
+    reach: 0.35,
+    height: 10.0,
+};
+const NOT_STRANGE: Strange = Strange {
+    cards: 1.0,
+    offset: 0.0,
+    bare: 0.0,
+    reach: 0.0,
+    height: 0.0,
+};
 
 /// One grown tree, scaled to a trunk radius of 1.
 struct Grown {
@@ -585,6 +607,70 @@ fn formed(species: u32, habit: &Habit, seed: u32, mut within: impl FnMut(Span) -
     }
 }
 
+/// What the game changes about one plant, on top of what its seed draws
+/// (`core.TreeShape.Pose`: keep the fields in the same order).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Pose {
+    /// Times its gravity: above 1 its branches hang, and reach for the light
+    /// that much less; below 0 they rise.
+    droop: f32,
+    /// How far its trunk leans, and how far it bends one way, then the other,
+    /// in degrees, on top of its habit's.
+    lean: f32,
+    bend: f32,
+    /// How many times it bends; no matter with no `bend`.
+    bends: f32,
+}
+
+impl Pose {
+    /// The plant as its seed has it.
+    #[cfg(test)]
+    const PLAIN: Pose = Pose {
+        droop: 1.0,
+        lean: 0.0,
+        bend: 0.0,
+        bends: 2.0,
+    };
+
+    /// How strange a plant in this pose may look.
+    fn slack(self) -> &'static Strange {
+        match self.droop == 1.0 && self.lean == 0.0 && self.bend == 0.0 {
+            true => &NOT_STRANGE,
+            false => &STRANGE,
+        }
+    }
+
+    /// `plant` in this pose, within what flora takes.
+    fn applied(self, plant: Resolved) -> Resolved {
+        let within = |path: &str, value: f64| {
+            let mut ranges = Form::HARD_RANGES.iter().chain(World::HARD_RANGES);
+            let (_, lo, hi) = ranges.find(|(p, _, _)| *p == path).expect("flora has it");
+            value.clamp(*lo, *hi)
+        };
+        Resolved {
+            form: Form {
+                trunk_lean: within(
+                    "form.trunkLean",
+                    plant.form.trunk_lean + f64::from(self.lean),
+                ),
+                trunk_bend: within(
+                    "form.trunkBend",
+                    plant.form.trunk_bend + f64::from(self.bend),
+                ),
+                trunk_bends: within("form.trunkBends", f64::from(self.bends)),
+                ..plant.form
+            },
+            world: World {
+                gravity: within("world.gravity", plant.world.gravity * f64::from(self.droop)),
+                light: plant.world.light / f64::from(self.droop.max(1.0)),
+                ..plant.world
+            },
+            ..plant
+        }
+    }
+}
+
 /// The species as flora grows it for `seed`: a habit, and its proportions.
 fn drawn(species: u32, seed: u32) -> Resolved {
     let mut draws = Mulberry32::new(seed);
@@ -596,12 +682,12 @@ fn drawn(species: u32, seed: u32) -> Resolved {
 
 /// The tree of `seed`, or `None` if it doesn't look like one, or has more
 /// vertices than an index holds.
-fn grown(species: u32, seed: u32) -> Option<Grown> {
+fn grown(species: u32, seed: u32, pose: Pose) -> Option<Grown> {
     let kind = &KINDS[species as usize];
-    let form = drawn(species, seed);
+    let form = pose.applied(drawn(species, seed));
     let mut tree = shaped(&form);
     let cards = cards_of(&tree, &form);
-    if !looks_natural(&tree, &cards, kind) {
+    if !looks_natural(&tree, &cards, kind, pose.slack()) {
         return None;
     }
     let trunk_radius = tree.nodes[0].start_radius;
@@ -638,27 +724,28 @@ fn leave_out(tree: &mut Tree, goes: impl Fn(&Node) -> bool) {
     gone.for_each(|node| node.leads = true);
 }
 
-/// How high the trunk goes over its foot before a living branch leaves it, or
-/// before it leans off by `MAX_LEAN`: what stops a walker.
+/// How high the trunk goes over its foot before a living branch leaves it: what
+/// stops a walker.
 fn bare_trunk(tree: &Tree) -> f64 {
     let trunk = tree.axes().next().expect("a tree has a trunk");
     let branches = |node: &Node| tree.kids(node).iter().any(|kid| !kid.leads && !kid.stub);
     let forks = trunk.iter().position(|n| branches(n)).unwrap_or(0);
-    trunk[..=forks]
-        .iter()
-        .map(|node| node.end().position)
-        .take_while(|p| p.x.hypot(p.z) <= MAX_LEAN * trunk[0].start_radius)
-        .last()
-        .unwrap_or(trunk[0].end().position)
-        .y
+    trunk[forks].end().position.y
 }
 
 /// Whether a plant looks like its `kind`: a natural height for its trunk, and a
 /// full crown that starts as high as it should, balances over its foot and
 /// isn't too wide.
+///
+/// - `slack`: how much stranger than its kind it may look.
+///
 /// Asked before any of it is meshed: nearly half the seeds end here.
-fn looks_natural(tree: &Tree, cards: &[Card], kind: &Kind) -> bool {
+fn looks_natural(tree: &Tree, cards: &[Card], kind: &Kind, slack: &Strange) -> bool {
     let looks = &kind.looks;
+    let max_offset = looks.max_offset + slack.offset;
+    let max_reach = f64::from(kind.max_reach) + slack.reach;
+    let least_height = looks.height.start() - slack.height;
+    let least_bare = looks.bare.start() - slack.bare;
     let points = || {
         let tips = cards.iter().map(|card| Vec3::from(card.tip));
         tree.joints().map(|joint| joint.position).chain(tips)
@@ -673,13 +760,11 @@ fn looks_natural(tree: &Tree, cards: &[Card], kind: &Kind) -> bool {
         let bases = cards.iter().map(|card| f64::from(card.base[axis]));
         bases.sum::<f64>() / cards.len() as f64
     };
-    cards.len() >= looks.min_cards
-        && looks
-            .height
-            .contains(&(height / tree.nodes[0].start_radius))
-        && reach <= f64::from(kind.max_reach) * height
-        && looks.bare.contains(&(f64::from(lowest) / height))
-        && middle(0).hypot(middle(2)) <= looks.max_offset * height
+    cards.len() as f64 >= slack.cards * looks.min_cards as f64
+        && (least_height..=*looks.height.end()).contains(&(height / tree.nodes[0].start_radius))
+        && reach <= max_reach * height
+        && (least_bare..=*looks.bare.end()).contains(&(f64::from(lowest) / height))
+        && middle(0).hypot(middle(2)) <= max_offset * height
 }
 
 /// How many tris the first tube of flora's wood has: flora lists each tube
@@ -748,15 +833,22 @@ fn encode(species: u32, tree: &Grown) -> Vec<u8> {
 /// @param species {u32} — its place in `KINDS`.
 /// @param seed {u32} — which tree of that species: its habit, proportions and
 ///   every branch.
+/// @param pose {*const Pose} — what the game changes about it.
 /// @param out_len {*mut usize} — receives the byte count, 0 with null.
 /// @returns {*mut u8} the bytes, or null if this seed's tree doesn't look
 ///   like one: try another. A species there isn't stops the game.
 ///
 /// # Safety
-/// `out_len` must be valid for a write.
+/// `pose` must be valid for a read, `out_len` for a write.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn fl_tree(species: u32, seed: u32, out_len: *mut usize) -> *mut u8 {
-    let bytes = grown(species, seed).map_or_else(Vec::new, |tree| encode(species, &tree));
+pub unsafe extern "C" fn fl_tree(
+    species: u32,
+    seed: u32,
+    pose: *const Pose,
+    out_len: *mut usize,
+) -> *mut u8 {
+    let pose = unsafe { *pose };
+    let bytes = grown(species, seed, pose).map_or_else(Vec::new, |tree| encode(species, &tree));
     unsafe { crate::hand_over(bytes, out_len) }
 }
 
@@ -769,7 +861,7 @@ mod tests {
 
     /// A species' seeds that grow, and what they grow.
     fn seeded(species: u32) -> impl Iterator<Item = (u32, Grown)> {
-        (1..).filter_map(move |seed| Some((seed, grown(species, seed)?)))
+        (1..).filter_map(move |seed| Some((seed, grown(species, seed, Pose::PLAIN)?)))
     }
 
     /// What a species' first seeds grow.
@@ -840,7 +932,10 @@ mod tests {
                 let grows_it =
                     |&seed: &u32| std::ptr::eq(habit_of(kind, &mut Mulberry32::new(seed)), habit);
                 let seeds: Vec<u32> = (1..=600).filter(grows_it).collect();
-                let trees: Vec<Grown> = seeds.iter().filter_map(|&seed| grown(s, seed)).collect();
+                let trees: Vec<Grown> = seeds
+                    .iter()
+                    .filter_map(|&seed| grown(s, seed, Pose::PLAIN))
+                    .collect();
                 assert!(trees.len() * 5 > seeds.len() * 2, "{s}: {}", trees.len());
                 trees.iter().for_each(|t| {
                     let height = t.near.cards.iter().map(|c| c.tip[1]).fold(0.0, f32::max);
@@ -905,6 +1000,80 @@ mod tests {
                 std::fs::write(format!("{folder}/{s:02}-{name}-{seed:03}.json"), json).unwrap();
             });
         });
+    }
+
+    /// The plant flora grows for a pose, before the game judges it.
+    fn posed(species: u32, pose: Pose) -> Resolved {
+        pose.applied(drawn(species, 3))
+    }
+
+    #[test]
+    fn a_plain_pose_changes_nothing() {
+        species().for_each(|s| assert_eq!(posed(s, Pose::PLAIN).form, drawn(s, 3).form));
+        species().for_each(|s| assert_eq!(posed(s, Pose::PLAIN).world, drawn(s, 3).world));
+    }
+
+    #[test]
+    fn a_pose_stays_within_floras_ranges() {
+        let wild = |sign: f32| Pose {
+            droop: 1000.0 * sign,
+            lean: 1000.0 * sign,
+            bend: 1000.0 * sign,
+            bends: 1000.0 * sign,
+        };
+        // Not the young ones, some of whose own gravity lifts.
+        (0..N_TREES).for_each(|s| {
+            let (most, least) = (posed(s, wild(1.0)), posed(s, wild(-1.0)));
+            assert_eq!(
+                (most.world.gravity.abs(), least.world.gravity.abs()),
+                (1.5, 0.5)
+            );
+            assert_eq!((most.form.trunk_lean, least.form.trunk_lean), (60.0, 0.0));
+            assert_eq!(
+                (most.form.trunk_bend, least.form.trunk_bend),
+                (110.0, -110.0)
+            );
+            assert_eq!((most.form.trunk_bends, least.form.trunk_bends), (6.0, 1.0));
+        });
+    }
+
+    #[test]
+    fn posed_trees_hang_rise_and_bend() {
+        // The middle height of the foliage, and how far the bare trunk strays.
+        let of = |s: u32, pose: Pose| {
+            let grown: Vec<Grown> = (1..40).filter_map(|seed| grown(s, seed, pose)).collect();
+            assert!(grown.len() >= 5, "species {s}: {} of 39 seeds", grown.len());
+            let n = grown.len() as f32;
+            let lowest = |g: &Grown| {
+                g.near
+                    .cards
+                    .iter()
+                    .map(|c| c.tip[1])
+                    .fold(f32::MAX, f32::min)
+            };
+            let strays = |g: &Grown| {
+                let foot = g.near.positions.iter().filter(|p| p[1] < g.bare);
+                foot.map(|p| p[0].hypot(p[2])).fold(0.0, f32::max)
+            };
+            let mean = |of: &dyn Fn(&Grown) -> f32| grown.iter().map(of).sum::<f32>() / n;
+            (mean(&lowest), mean(&strays))
+        };
+        let droop = |droop: f32| Pose {
+            droop,
+            ..Pose::PLAIN
+        };
+        let bent = Pose {
+            bend: 80.0,
+            bends: 3.0,
+            ..Pose::PLAIN
+        };
+        (0..N_TREES).for_each(|s| {
+            let (plain, straight) = of(s, Pose::PLAIN);
+            assert!(of(s, droop(5.0)).0 < plain);
+            // By more than a trunk's radius.
+            assert!(of(s, bent).1 > straight + 1.0);
+        });
+        assert!(of(1, droop(-3.0)).0 > of(1, Pose::PLAIN).0);
     }
 
     /// The first `per_kind` plants of each of `kinds`, each plant's byte count

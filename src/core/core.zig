@@ -31,6 +31,7 @@ pub const Species = @import("Species.zig");
 pub const Shroom = @import("Shroom.zig");
 pub const shrooms = @import("shrooms.zig");
 pub const CellField = @import("CellField.zig");
+pub const Growth = @import("Growth.zig");
 pub const Tree = @import("Tree.zig");
 pub const TreeShape = @import("TreeShape.zig");
 pub const trees = @import("trees.zig");

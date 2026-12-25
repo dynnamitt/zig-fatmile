@@ -1,5 +1,5 @@
 //! What the walker can't walk through: the trees' trunks (their branches
-//! hang above its head), and the shrooms, youth and older
+//! hang above its head, or are soft and low: `Brush`), and the shrooms, youth and older
 //! (infants are walked over, like stones), kept per chunk. The stream sets
 //! a chunk's when its props are placed or a dig clears some, and removes
 //! them when it unloads. `ground.walk` pushes each move out of them
@@ -162,10 +162,10 @@ pub fn pushOut(b: *const Blockers, x: f32, z: f32, feet: f32, head: f32) [2]f32 
     for (0..passes) |_| {
         var pushed = false;
         for (chunks) |c| {
-            for (c.trees) |t| {
-                p = t.blocker().pushedOut(p, feet, head) orelse continue;
+            for (c.trees) |t| for (t.blockers()) |bl| {
+                p = bl.pushedOut(p, feet, head) orelse continue;
                 pushed = true;
-            }
+            };
             for (c.shrooms) |s| for (Blocker.ofShroom(s)) |bl| {
                 p = bl.pushedOut(p, feet, head) orelse continue;
                 pushed = true;

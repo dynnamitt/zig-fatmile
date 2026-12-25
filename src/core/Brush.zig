@@ -1,4 +1,5 @@
-//! The undergrowth the walker wades through: how much slower it goes there.
+//! What the walker wades through, the undergrowth and the low branches of
+//! trees (`trees.Planted.wade`): how much slower it goes there.
 //! Kept per chunk, like `Blockers`; the stream sets a chunk's once its young
 //! plants are grown or a dig clears some, and removes them when it unloads.
 //! A plant may lean out over the next chunk, so a point's chunk and the 6 round
