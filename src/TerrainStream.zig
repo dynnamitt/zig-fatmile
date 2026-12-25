@@ -42,17 +42,17 @@ pub const sprout_seeds_per_frame = 3;
 /// Most chunks whose trees or undergrowth get their near mesh per frame: in
 /// thick woods one takes up to half a frame. Those that wait show at the far
 /// level, which looks the same where a near mesh is first needed.
-pub const near_trees_per_frame = 1;
+pub const heavy_meshes_per_frame = 1;
 /// What `update` may do in one call.
 pub const Budget = struct {
     chunks: usize = loads_per_frame,
     props: usize = prop_loads_per_frame,
     tree_seeds: usize = tree_seeds_per_frame,
     sprout_seeds: usize = sprout_seeds_per_frame,
-    near_trees: usize = near_trees_per_frame,
+    heavy_meshes: usize = heavy_meshes_per_frame,
 
     /// Everything in range at once, for before the first frame.
-    pub const all: Budget = .{ .chunks = std.math.maxInt(usize), .props = std.math.maxInt(usize), .tree_seeds = std.math.maxInt(usize), .sprout_seeds = std.math.maxInt(usize), .near_trees = std.math.maxInt(usize) };
+    pub const all: Budget = .{ .chunks = std.math.maxInt(usize), .props = std.math.maxInt(usize), .tree_seeds = std.math.maxInt(usize), .sprout_seeds = std.math.maxInt(usize), .heavy_meshes = std.math.maxInt(usize) };
 };
 
 const Loaded = struct {
@@ -90,7 +90,8 @@ const Kind = enum {
     infants,
     undergrowth,
 
-    /// Whether its near meshes cost so much that they're built a few a frame.
+    /// Whether flora grew it (`core.tree_mesh`): with needles, and near meshes
+    /// so costly that they're built a few a frame.
     fn heavy(k: Kind) bool {
         return k == .trees or k == .undergrowth;
     }
@@ -170,11 +171,10 @@ brush: core.Brush,
 edit_buf: std.ArrayListUnmanaged(core.Edits.Edit) = .empty,
 /// Scratch for the trees that reach over one chunk, with their shapes, its own first.
 planted_buf: std.ArrayListUnmanaged(core.trees.Planted) = .empty,
-/// Scratch for one chunk's trees, stones and shrooms, reused.
+/// Scratch for one chunk's trees, other props and grown young plants, reused.
 tree_buf: std.ArrayListUnmanaged(core.Tree) = .empty,
-stone_buf: std.ArrayListUnmanaged(core.Stone) = .empty,
-shroom_buf: std.ArrayListUnmanaged(core.Shroom) = .empty,
-plant_buf: std.ArrayListUnmanaged(core.Plant) = .empty,
+placed: core.props.Placed = .{},
+circle_buf: std.ArrayListUnmanaged(core.Brush.Circle) = .empty,
 loaded: std.MultiArrayList(Loaded) = .empty,
 /// Chunks that failed to load, so they aren't retried every frame.
 broken: std.ArrayList(core.Hex) = .empty,
@@ -224,9 +224,8 @@ pub fn deinit(s: *TerrainStream) void {
     s.tree_buf.deinit(s.gpa);
     s.planted_buf.deinit(s.gpa);
     s.forest.deinit();
-    s.stone_buf.deinit(s.gpa);
-    s.shroom_buf.deinit(s.gpa);
-    s.plant_buf.deinit(s.gpa);
+    s.placed.deinit(s.gpa);
+    s.circle_buf.deinit(s.gpa);
     s.material.unload();
     s.prop_material.unload();
 }
@@ -282,7 +281,7 @@ pub fn update(s: *TerrainStream, x: f32, z: f32, budget: Budget) void {
             break;
         };
     }
-    s.updateCloseMeshes(x, z, budget.near_trees);
+    s.updateCloseMeshes(x, z, budget.heavy_meshes);
     if (!s.stale) return;
     if (s.refresh()) {
         s.refresh_failure_logged = false;
@@ -320,17 +319,30 @@ fn refresh(s: *TerrainStream) error{OutOfMemory}!void {
     s.stale = false;
 }
 
+/// The loaded chunks' pieces of every kind of prop but the stones, which
+/// alone carry the dig arrows.
+pub fn plainPieces(s: *TerrainStream) [n_kinds - 1][]const props_render.Piece {
+    var out: [n_kinds - 1][]const props_render.Piece = undefined;
+    var n: usize = 0;
+    for (std.enums.values(Kind)) |kind| if (kind != .stones) {
+        out[n] = kind.pieces(s);
+        n += 1;
+    };
+    return out;
+}
+const n_kinds = std.enums.values(Kind).len;
+
 /// The level of the trees' near meshes.
 fn nearTrees(s: *const TerrainStream) core.tree_mesh.Lod {
     return if (s.full_needles) .near_full else .near;
 }
 
-/// Sets `full_needles`. The next `update`s rebuild the trees' and the undergrowth's near
-/// meshes, `near_trees_per_frame` at a time.
+/// Sets `full_needles`. The next `update`s rebuild the trees' and the
+/// undergrowth's near meshes, `heavy_meshes_per_frame` at a time.
 pub fn setFullNeedles(s: *TerrainStream, on: bool) void {
     s.full_needles = on;
     s.prop_material.setNeedles(s.nearTrees());
-    for ([_]Kind{ .trees, .undergrowth }) |kind| for (kind.pieces(s)) |*p| if (p.near) |m| {
+    for (std.enums.values(Kind)) |kind| if (kind.heavy()) for (kind.pieces(s)) |*p| if (p.near) |m| {
         rl.unloadMesh(m);
         p.near = null;
     };
@@ -376,38 +388,42 @@ fn nearIsWrong(s: *const TerrainStream, i: usize, p: props_render.Piece, x: f32,
     return core.PropMesh.wanted(p.bounds, x, z, near_to, p.near != null) != (p.near != null);
 }
 
+/// The nearest of what it is offered.
+fn Nearest(comptime T: type) type {
+    return struct {
+        best: ?T = null,
+        d: f32 = std.math.inf(f32),
+
+        fn offer(n: *@This(), what: T, d: f32) void {
+            if (d < n.d) n.* = .{ .best = what, .d = d };
+        }
+    };
+}
+
 /// The loaded chunk nearest `x`, `z` that lacks a near mesh it needs of a
 /// `heavy` kind, and that kind.
-fn nearestWithoutHeavy(s: *TerrainStream, x: f32, z: f32) ?struct { usize, Kind } {
-    var best: ?struct { usize, Kind } = null;
-    var best_d: f32 = std.math.inf(f32);
+fn nearestWithoutHeavy(s: *TerrainStream, x: f32, z: f32) ?Heavy {
+    var nearest: Nearest(Heavy) = .{};
     for (std.enums.values(Kind)) |kind| {
         if (!kind.heavy()) continue;
         for (kind.pieces(s), 0..) |p, i| {
             if (p.near != null or !s.nearIsWrong(i, p, x, z)) continue;
-            const d = p.bounds.distanceXz(x, z);
-            if (d < best_d) {
-                best = .{ i, kind };
-                best_d = d;
-            }
+            nearest.offer(.{ i, kind }, p.bounds.distanceXz(x, z));
         }
     }
-    return best;
+    return nearest.best;
 }
+
+const Heavy = struct { usize, Kind };
 
 /// The loaded chunk nearest `x`, `z` whose undergrowth isn't all grown.
 fn nearestSprouting(s: *const TerrainStream, x: f32, z: f32) ?usize {
-    var best: ?usize = null;
-    var best_d: f32 = std.math.inf(f32);
+    var nearest: Nearest(usize) = .{};
     for (s.loaded.items(.sprouts), s.loaded.items(.undergrowth), s.loaded.items(.bounds), 0..) |*sprouts, piece, bounds, i| {
         if (sprouts.plants.items.len == 0 or (sprouts.ready() and piece.far != null)) continue;
-        const d = bounds.distanceXz(x, z);
-        if (d < best_d) {
-            best = i;
-            best_d = d;
-        }
+        nearest.offer(i, bounds.distanceXz(x, z));
     }
-    return best;
+    return nearest.best;
 }
 
 /// Tries one seed for loaded chunk `i`'s undergrowth; once all of it is grown,
@@ -423,13 +439,26 @@ fn growSprout(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
 /// Builds the far mesh of loaded chunk `i`'s undergrowth, all grown, which slows
 /// the walker from now on. Its near mesh comes from `updateCloseMeshes`.
 fn undergrowthMesh(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
-    const grown = s.loaded.items(.sprouts)[i].grown.items;
-    const mesh = try core.tree_mesh.build(s.gpa, grown, .far, s.style());
+    const sprouts = &s.loaded.items(.sprouts)[i];
+    const piece = try s.farTrees(sprouts.grown.items, core.undergrowth.near_distance);
+    errdefer piece.unload();
+    try s.setBrush(i);
+    s.loaded.items(.undergrowth)[i] = piece;
+}
+
+/// Lets loaded chunk `i`'s undergrowth, all grown, slow the walker.
+fn setBrush(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
+    s.circle_buf.clearRetainingCapacity();
+    try s.loaded.items(.sprouts)[i].circles(s.gpa, &s.circle_buf);
+    try s.brush.set(s.loaded.items(.coord)[i], s.circle_buf.items);
+}
+
+/// The piece of `planted`, trees or young plants, with its far mesh.
+/// @param near_to {f32} how far from the eye their near mesh shows, m.
+fn farTrees(s: *const TerrainStream, planted: []const core.trees.Planted, near_to: f32) error{OutOfMemory}!props_render.Piece {
+    const mesh = try core.tree_mesh.build(s.gpa, planted, .far, s.style());
     defer mesh.deinit(s.gpa);
-    const piece = &s.loaded.items(.undergrowth)[i];
-    try s.brush.set(s.loaded.items(.coord)[i], grown);
-    piece.unload();
-    piece.* = .{ .bounds = core.tree_mesh.bounds(grown, mesh), .far = props_render.upload(mesh), .near_to = core.undergrowth.near_distance };
+    return .{ .bounds = core.tree_mesh.bounds(planted, mesh), .far = props_render.upload(mesh), .near_to = near_to };
 }
 
 /// Builds the near mesh of loaded chunk `i`'s props of `kind`, which are spawned.
@@ -442,17 +471,12 @@ fn buildNear(s: *TerrainStream, i: usize, kind: Kind) error{OutOfMemory}!void {
 /// The loaded chunk nearest world point `x`, `z` whose props aren't spawned
 /// yet, of those whose trees are still growing or all grown.
 fn nearestWithoutProps(s: *const TerrainStream, x: f32, z: f32, trees: enum { growing, grown }) ?usize {
-    var best: ?usize = null;
-    var best_d: f32 = std.math.inf(f32);
+    var nearest: Nearest(usize) = .{};
     for (s.loaded.items(.props), s.loaded.items(.coord), s.loaded.items(.bounds), 0..) |parent, coord, bounds, i| {
         if (parent != null or s.forest.ready(coord) != (trees == .grown)) continue;
-        const d = bounds.distanceXz(x, z);
-        if (d < best_d) {
-            best = i;
-            best_d = d;
-        }
+        nearest.offer(i, bounds.distanceXz(x, z));
     }
-    return best;
+    return nearest.best;
 }
 
 /// Places loaded chunk `i`'s trees, all grown, then its stones and its shrooms
@@ -461,29 +485,26 @@ fn nearestWithoutProps(s: *const TerrainStream, x: f32, z: f32, trees: enum { gr
 /// and grows from the next `growSprout` on.
 fn addProps(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     const chunk = s.loaded.items(.chunk)[i];
-    s.stone_buf.clearRetainingCapacity();
-    s.shroom_buf.clearRetainingCapacity();
-    s.plant_buf.clearRetainingCapacity();
     s.planted_buf.clearRetainingCapacity();
     const own = try s.forest.over(chunk.coord, s.gpa, &s.planted_buf);
     // With the trees round the chunk, whose crowns may reach over it.
-    try core.props.forChunk(s.seeds, chunk, &s.edits, .{ .trees = s.planted_buf.items }, s.gpa, &s.stone_buf, &s.shroom_buf, &s.plant_buf);
-    var sprouts: core.Sprouts = try .init(s.gpa, s.plant_buf.items);
+    try core.props.forChunk(s.seeds, chunk, &s.edits, .{ .trees = s.planted_buf.items }, s.gpa, &s.placed);
+    var sprouts: core.Sprouts = try .init(s.gpa, s.placed.plants.items);
     errdefer sprouts.deinit(s.gpa, grower);
     s.tree_buf.clearRetainingCapacity();
     for (s.planted_buf.items[0..own]) |p| try s.tree_buf.append(s.gpa, p.tree);
-    try s.blockers.set(chunk.coord, s.tree_buf.items, s.shroom_buf.items);
+    try s.blockers.set(chunk.coord, s.tree_buf.items, s.placed.shrooms.items);
     errdefer s.blockers.remove(chunk.coord);
     const parent = game.chunk.spawn(s.world);
     errdefer game.chunk.despawn(s.world, parent);
     game.chunk.spawnAll(s.world, parent, core.Tree, s.tree_buf.items);
-    game.chunk.spawnAll(s.world, parent, core.Stone, s.stone_buf.items);
-    game.chunk.spawnAll(s.world, parent, core.Shroom, s.shroom_buf.items);
+    game.chunk.spawnAll(s.world, parent, core.Stone, s.placed.stones.items);
+    game.chunk.spawnAll(s.world, parent, core.Shroom, s.placed.shrooms.items);
     // The props just spawned are still in the buffers.
-    const trees = try core.tree_mesh.build(s.gpa, s.planted_buf.items[0..own], .far, s.style());
-    defer trees.deinit(s.gpa);
+    const trees = try s.farTrees(s.planted_buf.items[0..own], core.tree_mesh.near_distance);
+    errdefer trees.unload();
     try s.farMeshes(i);
-    s.loaded.items(.trees)[i] = .{ .bounds = core.tree_mesh.bounds(s.planted_buf.items[0..own], trees), .far = props_render.upload(trees), .near_to = core.tree_mesh.near_distance };
+    s.loaded.items(.trees)[i] = trees;
     s.loaded.items(.sprouts)[i] = sprouts;
     s.loaded.items(.props)[i] = parent;
 }
@@ -514,17 +535,17 @@ fn fieldRound(s: *const TerrainStream, coord: core.Hex) core.CellField {
     };
 }
 
-/// Builds loaded chunk `i`'s far meshes from the props in `stone_buf` and
-/// `shroom_buf`, and sets every piece's bounds. Its near meshes, and the
+/// Builds loaded chunk `i`'s far meshes from the props in
+/// `placed`, and sets every piece's bounds. Its near meshes, and the
 /// infants' (they have no far one), come from `updateCloseMeshes`.
 fn farMeshes(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
-    const stones = try core.stone_mesh.build(s.gpa, s.stone_buf.items, .far, s.style());
+    const stones = try core.stone_mesh.build(s.gpa, s.placed.stones.items, .far, s.style());
     defer stones.deinit(s.gpa);
-    const shrooms = try core.shroom_mesh.build(s.gpa, s.shroom_buf.items, .far, s.style());
+    const shrooms = try core.shroom_mesh.build(s.gpa, s.placed.shrooms.items, .far, s.style());
     defer shrooms.deinit(s.gpa);
     s.loaded.items(.stones)[i] = .{ .bounds = stones.bounds(), .far = props_render.upload(stones) };
-    s.loaded.items(.shrooms)[i] = .{ .bounds = core.shroom_mesh.bounds(s.shroom_buf.items, .far), .far = props_render.upload(shrooms) };
-    s.loaded.items(.infants)[i] = .{ .bounds = core.shroom_mesh.bounds(s.shroom_buf.items, .infants), .near_to = core.shroom_mesh.infant_distance };
+    s.loaded.items(.shrooms)[i] = .{ .bounds = core.shroom_mesh.bounds(s.placed.shrooms.items, .far), .far = props_render.upload(shrooms) };
+    s.loaded.items(.infants)[i] = .{ .bounds = core.shroom_mesh.bounds(s.placed.shrooms.items, .infants), .near_to = core.shroom_mesh.infant_distance };
 }
 
 /// What a chunk keeps of its props over a dig's reload: the parent of their
@@ -565,28 +586,29 @@ fn takeProps(s: *TerrainStream, i: usize) Kept {
 }
 
 /// After a dig of `cell`, gives reloaded chunk `i` back its prop entities
-/// under `parent` and its undergrowth, but for what stands on parts touching `cell`, and rebuilds its
-/// far meshes from them.
-fn keepProps(s: *TerrainStream, i: usize, parent: ecs.entity_t, kept: Kept, cell: core.Hex) error{OutOfMemory}!void {
+/// and its undergrowth, but for what stands on parts touching `cell`, and
+/// rebuilds its far meshes from them; `update` that of an undergrowth that
+/// lost a plant.
+/// @param kept {Kept} with a `parent`.
+fn keepProps(s: *TerrainStream, i: usize, kept: Kept, cell: core.Hex) error{OutOfMemory}!void {
+    const parent = kept.parent.?;
     s.loaded.items(.props)[i] = parent;
     s.loaded.items(.trees)[i] = kept.trees;
     s.loaded.items(.sprouts)[i] = kept.sprouts;
-    s.loaded.items(.undergrowth)[i] = kept.undergrowth;
+    const piece = &s.loaded.items(.undergrowth)[i];
+    piece.* = kept.undergrowth;
     const sprouts = &s.loaded.items(.sprouts)[i];
-    const cut = sprouts.clear(&s.terrain, cell, grower);
-    if (cut and sprouts.ready()) {
-        // Shows the cleared plants no more even if the new mesh can't be built.
-        s.loaded.items(.undergrowth)[i].unload();
-        s.loaded.items(.undergrowth)[i] = .{};
-        try s.undergrowthMesh(i);
-    } else if (sprouts.ready()) try s.brush.set(s.loaded.items(.coord)[i], sprouts.grown.items);
+    if (sprouts.clear(&s.terrain, cell, grower)) {
+        piece.unload();
+        piece.* = .{};
+    } else if (sprouts.ready()) try s.setBrush(i);
     const cleared: Cleared = .{ .terrain = &s.terrain, .cell = cell };
     try game.chunk.despawnWhere(s.world, parent, core.Stone, s.gpa, cleared);
     try game.chunk.despawnWhere(s.world, parent, core.Shroom, s.gpa, cleared);
     try s.collect(parent, core.Tree, &s.tree_buf);
-    try s.collect(parent, core.Stone, &s.stone_buf);
-    try s.collect(parent, core.Shroom, &s.shroom_buf);
-    try s.blockers.set(s.loaded.items(.coord)[i], s.tree_buf.items, s.shroom_buf.items);
+    try s.collect(parent, core.Stone, &s.placed.stones);
+    try s.collect(parent, core.Shroom, &s.placed.shrooms);
+    try s.blockers.set(s.loaded.items(.coord)[i], s.tree_buf.items, s.placed.shrooms.items);
     try s.farMeshes(i);
 }
 
@@ -612,8 +634,8 @@ fn collect(s: *TerrainStream, parent: ecs.entity_t, comptime T: type, buf: *std.
 }
 
 /// The near mesh of the props of `kind` of loaded chunk `i`: the trees from the
-/// forest and the undergrowth from its `sprouts`, which have their shapes, the rest from their entities under
-/// `parent` (only that kind's).
+/// forest and the undergrowth from its `sprouts`, which have their shapes, the
+/// rest from their entities under `parent` (only that kind's).
 fn nearMesh(s: *TerrainStream, i: usize, kind: Kind) error{OutOfMemory}!core.PropMesh {
     const parent = s.loaded.items(.props)[i].?;
     switch (kind) {
@@ -624,12 +646,12 @@ fn nearMesh(s: *TerrainStream, i: usize, kind: Kind) error{OutOfMemory}!core.Pro
         },
         .undergrowth => return core.tree_mesh.build(s.gpa, s.loaded.items(.sprouts)[i].grown.items, s.nearTrees(), s.style()),
         .stones => {
-            try s.collect(parent, core.Stone, &s.stone_buf);
-            return core.stone_mesh.build(s.gpa, s.stone_buf.items, .near, s.style());
+            try s.collect(parent, core.Stone, &s.placed.stones);
+            return core.stone_mesh.build(s.gpa, s.placed.stones.items, .near, s.style());
         },
         .shrooms, .infants => {
-            try s.collect(parent, core.Shroom, &s.shroom_buf);
-            return core.shroom_mesh.build(s.gpa, s.shroom_buf.items, if (kind == .infants) .infants else .near, s.style());
+            try s.collect(parent, core.Shroom, &s.placed.shrooms);
+            return core.shroom_mesh.build(s.gpa, s.placed.shrooms.items, if (kind == .infants) .infants else .near, s.style());
         },
     }
 }
@@ -749,8 +771,8 @@ pub fn dig(s: *TerrainStream, cell: core.Hex) error{OutOfMemory}!?[6]core.Vec3 {
             kept.drop(s.gpa, s.world);
             continue;
         };
-        const parent = kept.parent orelse continue; // not spawned yet: `update` will
-        s.keepProps(s.loaded.len - 1, parent, kept, cell) catch {
+        if (kept.parent == null) continue; // not spawned yet: `update` will
+        s.keepProps(s.loaded.len - 1, kept, cell) catch {
             // Start over within `update`'s budget.
             std.log.err("out of memory: chunk {d},{d}'s stones and shrooms will be placed again", .{ c.q, c.r });
             s.takeProps(s.loaded.len - 1).drop(s.gpa, s.world);
@@ -769,7 +791,7 @@ fn unload(s: *TerrainStream, i: usize) void {
     rl.unloadMesh(l.piece.own);
     if (l.piece.seams) |m| rl.unloadMesh(m);
     if (l.props) |p| game.chunk.despawn(s.world, p);
-    inline for (.{ l.trees, l.stones, l.shrooms, l.infants, l.undergrowth }) |p| p.unload();
+    for (std.enums.values(Kind)) |kind| kind.pieces(s)[i].unload();
     var sprouts = l.sprouts;
     sprouts.deinit(s.gpa, grower);
     gen_free(l.bytes.ptr, l.bytes.len);

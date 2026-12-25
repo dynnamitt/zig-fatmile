@@ -75,7 +75,7 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 | trunk margin | `trees.trunk_margin` | at least 0.2 of the top's radius left bare | only the thickest trunks feel it |
 | far wood | `KINDS` in flora.rs: `far_twig` | branches from 0.3 (pine) and 0.25 (broadleaf) of the trunk's radius up | 0.35 for the broadleaf saves about 300 tris a tree, but limbs in view pop at the switch |
 | dissolve | `PropMesh.dissolve_distance` | the last 15 m before the fog's end | 0 tris; a dither test per pixel of every prop, and `discard` in its shader. Must stay above 0 |
-| near trees a frame | `TerrainStream.near_trees_per_frame` | 1 chunk | CPU and upload per frame, not tris; the others wait at the far level |
+| near trees a frame | `TerrainStream.heavy_meshes_per_frame` | 1 chunk | CPU and upload per frame, not tris; the others wait at the far level |
 | level of detail | `tree_mesh.near_distance` | 30 m | nearer: fewer full trees; the far wood is short of thin branches only |
 
 ## Undergrowth (`core.undergrowth`, `core.Sprouts`, `core.tree_mesh`, `gen-ffi/src/flora.rs`)
@@ -158,9 +158,9 @@ Ten young species, drawn as the trees are.
 - The 19 chunks round its spawn point: 220 plants, at most 23 a chunk; 118,231 tris far, 233,760 if
   all were near. The fixture chunk: 5 plants, 2,077 far, 4,946 near. Measured.
 - Up to two more draws a chunk: far, and near within 15 m, built with the trees' near meshes'
-  budget (`TerrainStream.near_trees_per_frame`).
+  budget (`TerrainStream.heavy_meshes_per_frame`, before this `near_trees_per_frame`).
 - The trees' own tris are the same. The needles' level of detail now fades from each
-  piece's own near distance (`needlesFrom` in the prop shader): one more uniform a draw.
+  piece's own near distance (`showRange.y` in the prop shader), at no cost.
 - 9–27 KB a plant kept in memory while its chunk is loaded. Measured.
 - Not measured: frame rate on a real GPU.
 

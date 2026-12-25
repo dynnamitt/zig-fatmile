@@ -138,7 +138,7 @@ pub fn blocks(terrain: *const Terrain, cell: Hex, shroom: Shroom) bool {
 
 const testing = std.testing;
 const Chunk = @import("Chunk.zig");
-const Stone = @import("Stone.zig");
+const props = @import("props.zig");
 const Species = @import("Species.zig");
 const stones = @import("stones.zig");
 const test_data = @import("test_data.zig");
@@ -249,13 +249,10 @@ test "verdictAt: blocked where a placed big shroom blocks, no_cell while a holdi
     const chunk = try Chunk.parse(test_data.chunk_bytes);
     var terrain = try fixtureTerrain(chunk);
     defer terrain.deinit();
-    var stone_list: std.ArrayListUnmanaged(Stone) = .empty;
-    defer stone_list.deinit(testing.allocator);
-    var list: std.ArrayListUnmanaged(Shroom) = .empty;
-    defer list.deinit(testing.allocator);
-    var plants: std.ArrayListUnmanaged(@import("Plant.zig")) = .empty;
-    defer plants.deinit(testing.allocator);
-    try @import("props.zig").forChunk(.{}, chunk, test_data.NoEdits{}, .none, testing.allocator, &stone_list, &list, &plants);
+    var on: props.Placed = .{};
+    defer on.deinit(testing.allocator);
+    try props.forChunk(.{}, chunk, test_data.NoEdits{}, .none, testing.allocator, &on);
+    const list = on.shrooms;
     var b: Blockers = .init(testing.allocator);
     defer b.deinit();
     const holding = &.{chunk.coord};
@@ -312,13 +309,10 @@ test "blocks: youth, adults and ancients on a part the dig touches; never infant
     const chunk = try Chunk.parse(test_data.chunk_bytes);
     var terrain = try fixtureTerrain(chunk);
     defer terrain.deinit();
-    var stone_list: std.ArrayListUnmanaged(Stone) = .empty;
-    defer stone_list.deinit(testing.allocator);
-    var list: std.ArrayListUnmanaged(Shroom) = .empty;
-    defer list.deinit(testing.allocator);
-    var plants: std.ArrayListUnmanaged(@import("Plant.zig")) = .empty;
-    defer plants.deinit(testing.allocator);
-    try @import("props.zig").forChunk(.{}, chunk, test_data.NoEdits{}, .none, testing.allocator, &stone_list, &list, &plants);
+    var on: props.Placed = .{};
+    defer on.deinit(testing.allocator);
+    try props.forChunk(.{}, chunk, test_data.NoEdits{}, .none, testing.allocator, &on);
+    const list = on.shrooms;
     var touching: usize = 0;
     var apart: usize = 0;
     for (list.items) |placed| {

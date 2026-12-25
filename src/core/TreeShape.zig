@@ -508,3 +508,12 @@ test "garbled bytes are errors" {
     try testing.expectError(error.BadTree, parse(testing.allocator, b[0 .. b.len - 1]));
     try testing.expectError(error.BadTree, parse(testing.allocator, b[4..]));
 }
+
+test "the species are gen-ffi's, in its order" {
+    var lines = std.mem.tokenizeScalar(u8, test_data.species_table, '\n');
+    for (std.enums.values(Species)) |s| {
+        var fields = std.mem.splitScalar(u8, lines.next().?, '\t');
+        try testing.expectEqualStrings(@tagName(s), fields.next().?);
+    }
+    try testing.expectEqual(null, lines.next());
+}

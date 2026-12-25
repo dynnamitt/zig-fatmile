@@ -134,7 +134,7 @@ pub fn forChunk(s: Settings, chunk: Chunk, edited: anytype, gpa: std.mem.Allocat
 pub fn dropNearEdits(hex_size: f32, chunk: Chunk, edited: anytype, list: *std.ArrayListUnmanaged(Stone)) void {
     var kept: usize = 0;
     for (list.items) |st| {
-        const part: Part = .of(chunk.cellTris(chunk.cellIndex(st.cell).?), st.part);
+        const part: Part = .ofCell(chunk, st.cell, st.part);
         if (hangsOver(part, st) and nearEdit(hex_size, st, edited)) continue;
         list.items[kept] = st;
         kept += 1;
@@ -310,10 +310,6 @@ fn fixtureStones(edited: anytype) !std.ArrayListUnmanaged(Stone) {
 }
 
 /// Stone `st`'s part, in `chunk`.
-fn partOf(chunk: Chunk, st: Stone) !Part {
-    return .of(chunk.cellTris(chunk.cellIndex(st.cell) orelse return error.NoSuchCell), st.part);
-}
-
 fn median(gpa: std.mem.Allocator, values: []const f32) !f32 {
     const sorted = try gpa.dupe(f32, values);
     defer gpa.free(sorted);
@@ -343,7 +339,7 @@ test "every stone's centre lies `inside` its part, on it, and clear of the other
     const s: Settings = .{};
     try testing.expect(stones.items.len > 500);
     for (stones.items, 0..) |st, i| {
-        const part = try partOf(chunk, st);
+        const part: Part = .ofCell(chunk, st.cell, st.part);
         const n = part.normal();
         const c = part.slice();
         try testing.expect(part.insideBy(&part.inward(n), st.center, s.inside * st.reach * 0.999));
@@ -386,7 +382,7 @@ test "size and density don't depend on the part's kind" {
     for (stones.items) |st| {
         const kind = @backingInt(Part.kind(st.part));
         try reaches[kind].append(testing.allocator, st.reach);
-        if (cover(s, try partOf(chunk, st)) >= s.max_cover / 2) count[kind] += 1;
+        if (cover(s, .ofCell(chunk, st.cell, st.part)) >= s.max_cover / 2) count[kind] += 1;
     }
     var all: std.ArrayListUnmanaged(f32) = .empty;
     defer all.deinit(testing.allocator);

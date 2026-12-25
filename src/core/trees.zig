@@ -174,7 +174,8 @@ fn ease(t: f32) f32 {
     return t * t * (3 - 2 * t);
 }
 
-/// A tree and the shape grown for it, freed with `shape.deinit`.
+/// A tree and the shape grown for it, which stays the `Forest`'s, or, for a
+/// young plant, its `Sprouts`' (with no underside: `TreeShape.read`).
 pub const Planted = struct {
     tree: Tree,
     shape: TreeShape,

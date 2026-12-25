@@ -66,6 +66,9 @@ const STRAIGHT: Span = [0.0, 0.0];
 
 /// A species the game grows.
 struct Kind {
+    /// Its name in `core.TreeShape.Species`.
+    #[cfg_attr(not(test), expect(dead_code, reason = "for the tests and fixtures"))]
+    name: &'static str,
     /// flora's species JSON: what all its trees share.
     form: &'static str,
     /// Each as likely as the next.
@@ -74,7 +77,8 @@ struct Kind {
     /// stand in for thousands. A needle's is how wide the tuft gets that the
     /// game draws for it (`core.TreeShape.Card.tuft`).
     widen: f32,
-    /// Farthest a crown may reach, over the tree's height.
+    /// Farthest a crown may reach, over the tree's height; the game spaces
+    /// the young plants by it (`core.undergrowth.Kind.reach`).
     max_reach: f32,
     /// The thinnest branch of the far wood, over the trunk's radius. Picked
     /// with flora's client: from here up, at least 98% of a tree's outline is
@@ -120,6 +124,7 @@ const LEN_NOISE: Span = [0.12, 0.2];
 /// sheets of random plants shot by flora's client (`species_sheet`).
 const KINDS: [Kind; 12] = [
     Kind {
+        name: "pine",
         form: r#"{"class":"conifer",
             "form":{"trunkLen":10},
             "noise":{"death":0.08,"wobble":0.05},
@@ -183,6 +188,7 @@ const KINDS: [Kind; 12] = [
         looks: TREE,
     },
     Kind {
+        name: "broadleaf",
         form: r#"{"class":"broadleaf",
             "form":{"trunkLen":14},
             "noise":{"death":0.09,"wobble":0.08},
@@ -230,6 +236,7 @@ const KINDS: [Kind; 12] = [
     },
     // A young pine: short whorls round a straight stem.
     Kind {
+        name: "young_pine",
         form: r#"{"class":"conifer",
             "form":{"trunkLen":9},
             "noise":{"death":0.05,"wobble":0.06},
@@ -257,6 +264,7 @@ const KINDS: [Kind; 12] = [
     },
     // A crooked pine, bent by wind and snow.
     Kind {
+        name: "crooked_pine",
         form: r#"{"class":"conifer",
             "form":{"trunkLen":14},
             "noise":{"death":0.05,"wobble":0.06},
@@ -284,6 +292,7 @@ const KINDS: [Kind; 12] = [
     },
     // A juniper: a narrow bunch of upright branches.
     Kind {
+        name: "juniper",
         form: r#"{"class":"conifer",
             "form":{"trunkLen":9},
             "noise":{"death":0.05,"wobble":0.06},
@@ -302,7 +311,7 @@ const KINDS: [Kind; 12] = [
             light: [0.6, 1.1],
             prune: [0.0, 0.0],
             lean: [0.0, 8.0],
-            bend: [0.0, 0.0],
+            bend: STRAIGHT,
         }],
         widen: 28.0,
         max_reach: 0.8,
@@ -311,6 +320,7 @@ const KINDS: [Kind; 12] = [
     },
     // A creeping juniper: long arms low over the ground.
     Kind {
+        name: "creeper",
         form: r#"{"class":"conifer",
             "form":{"trunkLen":9},
             "noise":{"death":0.05,"wobble":0.06},
@@ -329,7 +339,7 @@ const KINDS: [Kind; 12] = [
             light: [0.3, 0.6],
             prune: [0.0, 0.0],
             lean: [0.0, 12.0],
-            bend: [0.0, 0.0],
+            bend: STRAIGHT,
         }],
         widen: 28.0,
         max_reach: 2.5,
@@ -338,6 +348,7 @@ const KINDS: [Kind; 12] = [
     },
     // A broadleaf sapling: a crooked stem under a small forked crown.
     Kind {
+        name: "sapling",
         form: r#"{"class":"broadleaf",
             "form":{"trunkLen":16},
             "noise":{"death":0.05,"wobble":0.08},
@@ -365,6 +376,7 @@ const KINDS: [Kind; 12] = [
     },
     // A whip: one long shoot, leaves all the way up.
     Kind {
+        name: "whip",
         form: r#"{"class":"broadleaf",
             "form":{"trunkLen":11},
             "noise":{"death":0.05,"wobble":0.08},
@@ -392,6 +404,7 @@ const KINDS: [Kind; 12] = [
     },
     // A round bush, forking from the ground up.
     Kind {
+        name: "bush",
         form: r#"{"class":"shrub",
             "form":{"trunkLen":9},
             "noise":{"death":0.05,"wobble":0.08},
@@ -410,7 +423,7 @@ const KINDS: [Kind; 12] = [
             light: [0.3, 0.7],
             prune: [0.0, 0.0],
             lean: [0.0, 12.0],
-            bend: [0.0, 0.0],
+            bend: STRAIGHT,
         }],
         widen: 1.6,
         max_reach: 1.3,
@@ -419,6 +432,7 @@ const KINDS: [Kind; 12] = [
     },
     // A willow bush: thin rods with a cloud of leaves at their tips.
     Kind {
+        name: "willow",
         form: r#"{"class":"shrub",
             "form":{"trunkLen":10},
             "noise":{"death":0.05,"wobble":0.08},
@@ -437,7 +451,7 @@ const KINDS: [Kind; 12] = [
             light: [0.2, 0.6],
             prune: [0.0, 0.0],
             lean: [0.0, 12.0],
-            bend: [0.0, 0.0],
+            bend: STRAIGHT,
         }],
         widen: 1.1,
         max_reach: 1.2,
@@ -446,6 +460,7 @@ const KINDS: [Kind; 12] = [
     },
     // A tall herb: one green stalk in leaf.
     Kind {
+        name: "herb",
         form: r#"{"class":"herb",
             "form":{"trunkLen":6},
             "noise":{"death":0.05,"wobble":0.08},
@@ -474,6 +489,7 @@ const KINDS: [Kind; 12] = [
     },
     // A tuft: a handful of stalks from one root, big leaves.
     Kind {
+        name: "tuft",
         form: r#"{"class":"herb",
             "form":{"trunkLen":8},
             "noise":{"death":0.05,"wobble":0.08},
@@ -493,7 +509,7 @@ const KINDS: [Kind; 12] = [
             light: [0.0, 0.4],
             prune: [0.0, 0.0],
             lean: [0.0, 8.0],
-            bend: [0.0, 0.0],
+            bend: STRAIGHT,
         }],
         widen: 1.0,
         max_reach: 2.0,
@@ -532,39 +548,40 @@ fn habit_of(kind: &Kind, draws: &mut Mulberry32) -> &'static Habit {
 /// - `within`: picks a value of each range, in the order written here.
 fn formed(species: u32, habit: &Habit, seed: u32, mut within: impl FnMut(Span) -> f64) -> Resolved {
     let base = &FORMS[species as usize];
-    let straight = Resolved {
-        seed,
-        form: Form {
-            depth: habit.depth,
-            kids: habit.kids,
-            min_r: habit.min_r,
-            rad_side: habit.rad_side,
-            deflect: habit.deflect,
-            base_r: within(habit.base_r),
-            angle: within(habit.angle),
-            len_side: within(habit.len_side),
-            len_lead: within(habit.len_lead),
-            ..base.form
-        },
-        world: World {
-            gravity: within(habit.gravity),
-            light: within(habit.light),
-            prune: within(habit.prune),
-        },
-        noise: Noise {
-            jitter: within(JITTER),
-            len_noise: within(LEN_NOISE),
-            ..base.noise
-        },
-        ..base.clone()
+    let form = Form {
+        depth: habit.depth,
+        kids: habit.kids,
+        min_r: habit.min_r,
+        rad_side: habit.rad_side,
+        deflect: habit.deflect,
+        base_r: within(habit.base_r),
+        angle: within(habit.angle),
+        len_side: within(habit.len_side),
+        len_lead: within(habit.len_lead),
+        ..base.form
+    };
+    let world = World {
+        gravity: within(habit.gravity),
+        light: within(habit.light),
+        prune: within(habit.prune),
+    };
+    let noise = Noise {
+        jitter: within(JITTER),
+        len_noise: within(LEN_NOISE),
+        ..base.noise
+    };
+    // Last: moving a draw changes every tree of every world.
+    let form = Form {
+        trunk_lean: within(habit.lean),
+        trunk_bend: within(habit.bend),
+        ..form
     };
     Resolved {
-        form: Form {
-            trunk_lean: within(habit.lean),
-            trunk_bend: within(habit.bend),
-            ..straight.form
-        },
-        ..straight
+        seed,
+        form,
+        world,
+        noise,
+        ..base.clone()
     }
 }
 
@@ -750,11 +767,14 @@ mod tests {
     /// Trees per species in the fixture.
     const PER_KIND: usize = 6;
 
-    /// A species' first seeds that grow.
+    /// A species' seeds that grow, and what they grow.
+    fn seeded(species: u32) -> impl Iterator<Item = (u32, Grown)> {
+        (1..).filter_map(move |seed| Some((seed, grown(species, seed)?)))
+    }
+
+    /// What a species' first seeds grow.
     fn firsts(species: u32) -> impl Iterator<Item = Grown> {
-        (1..)
-            .filter_map(move |seed| grown(species, seed))
-            .take(PER_KIND)
+        seeded(species).map(|(_, plant)| plant).take(PER_KIND)
     }
 
     fn species() -> std::ops::Range<u32> {
@@ -868,11 +888,11 @@ mod tests {
     fn species_sheet() {
         let folder = std::env::var("SHEET").expect("SHEET names the folder to write to");
         species().for_each(|s| {
-            let seeds: Vec<u32> = (1..).filter(|&n| grown(s, n).is_some()).take(10).collect();
-            let plants: Vec<Grown> = seeds.iter().filter_map(|&n| grown(s, n)).collect();
+            let name = KINDS[s as usize].name;
+            let (seeds, plants): (Vec<u32>, Vec<Grown>) = seeded(s).take(10).unzip();
             let mean = |of: &dyn Fn(&Grown) -> f32| plants.iter().map(of).sum::<f32>() / 10.0;
             println!(
-                "{s}: widen {}, near {:.0} tris, far {:.0}, {:.0} cards, bare {:.1}, height {:.1}, seeds {seeds:?}",
+                "{name}: widen {}, near {:.0} tris, far {:.0}, {:.0} cards, bare {:.1}, height {:.1}, seeds {seeds:?}",
                 KINDS[s as usize].widen,
                 mean(&|p| p.near.triangle_count() as f32),
                 mean(&|p| p.far.triangle_count() as f32),
@@ -882,7 +902,7 @@ mod tests {
             );
             seeds.iter().for_each(|&seed| {
                 let json = serde_json::to_string_pretty(&drawn(s, seed)).unwrap();
-                std::fs::write(format!("{folder}/{s:02}-{seed:03}.json"), json).unwrap();
+                std::fs::write(format!("{folder}/{s:02}-{name}-{seed:03}.json"), json).unwrap();
             });
         });
     }
@@ -894,6 +914,16 @@ mod tests {
             .flat_map(|s| firsts(s).take(per_kind).map(move |t| encode(s, &t)))
             .flat_map(|t| [&(t.len() as u32).to_le_bytes()[..], &t].concat())
             .collect()
+    }
+
+    #[test]
+    fn species_table_is_current() {
+        // Zig checks its own lists of the species against this one.
+        let table: String = KINDS
+            .iter()
+            .map(|kind| format!("{}\t{}\n", kind.name, kind.max_reach))
+            .collect();
+        crate::tests::fixture_holds("species.tsv", table.as_bytes());
     }
 
     #[test]

@@ -11,6 +11,7 @@ const Hex = @import("Hex.zig");
 const Shroom = @import("Shroom.zig");
 const Tree = @import("Tree.zig");
 const ground = @import("ground.zig");
+const streaming = @import("streaming.zig");
 const world = @import("world.zig");
 const Vec3 = @import("vec.zig").Vec3;
 const Blockers = @This();
@@ -178,9 +179,8 @@ pub fn pushOut(b: *const Blockers, x: f32, z: f32, feet: f32, head: f32) [2]f32 
 /// What stands on the chunk holding world point `x`, `z` and on the 6
 /// round it.
 fn near(b: *const Blockers, x: f32, z: f32) [7]Standing {
-    const home = Hex.fromWorld(x, z, world.hex_size).toLowerRes(world.chunk_radius);
     var out: [7]Standing = undefined;
-    for (&out, [_]Hex{home} ++ home.neighbors()) |*s, c| s.* = b.by_chunk.get(c) orelse .{};
+    for (&out, streaming.chunksRound(x, z)) |*s, c| s.* = b.by_chunk.get(c) orelse .{};
     return out;
 }
 
@@ -274,7 +274,7 @@ test "a trunk stops the walker; its chunk's removal lets it through" {
 test "a neighbour chunk's blockers count" {
     var b: Blockers = .init(testing.allocator);
     defer b.deinit();
-    const home = Hex.fromWorld(0, 0, world.hex_size).toLowerRes(world.chunk_radius);
+    const home = streaming.chunkAt(0, 0);
     try b.set(home.neighbors()[0], &.{}, &.{Shroom.forTest(.youth, 1, 0, 0.2, 0.4, 0.5, 0.8)});
     const p = walkFrom(&b, .{ .x = 0, .y = 0, .z = 0 }, .{ step, 0 }, 20, ground.head_height);
     try testing.expect(p.x < 1);

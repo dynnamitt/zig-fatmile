@@ -96,13 +96,12 @@ pub fn build(gpa: std.mem.Allocator, trees: []const Planted, lod: Lod, style: Ch
     var w: PropMesh.Writer = try .initCards(gpa, n, style);
     for (trees) |planted| {
         const t = planted.tree;
-        const kind = @backingInt(planted.shape.species);
         w.prop(t.base, t.shade, planted.size);
         const wood = woodOf(planted.shape, lod);
         for (wood.tris) |tri| {
             var v = wood.corners(tri);
             for (&v) |*p| p.* = t.toWorld(p.*);
-            w.tri(v, palette.tree_bark[kind]);
+            w.tri(v, palette.tree_bark.get(planted.shape.species));
         }
         for (planted.shape.cards) |c| {
             const base = t.toWorld(c.base);
@@ -114,7 +113,7 @@ pub fn build(gpa: std.mem.Allocator, trees: []const Planted, lod: Lod, style: Ch
                 }
             } else {
                 const tone = @as(f32, @floatFromInt(c.shade)) / 127.5 - 1;
-                const color = palette.scale(palette.leaves[kind], 1 + foliage_spread * tone);
+                const color = palette.scale(palette.leaves.get(planted.shape.species), 1 + foliage_spread * tone);
                 w.card(base, t.toWorld(c.tip), c.width * t.radius, c.widest(), color);
             }
         }

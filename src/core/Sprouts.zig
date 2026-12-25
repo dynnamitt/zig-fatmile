@@ -3,6 +3,7 @@
 //! plant. `ready` once all are grown; those whose seeds all gave nothing are
 //! left out by then.
 const std = @import("std");
+const Brush = @import("Brush.zig");
 const Hex = @import("Hex.zig");
 const Plant = @import("Plant.zig");
 const Terrain = @import("Terrain.zig");
@@ -63,6 +64,11 @@ pub fn growNext(s: *Sprouts, grower: anytype) error{BadTree}!void {
     s.tried = 0;
 }
 
+/// Appends the grown ones seen from above, for `Brush.set`.
+pub fn circles(s: *const Sprouts, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Brush.Circle)) error{OutOfMemory}!void {
+    for (s.grown.items) |g| try out.append(gpa, .{ .x = g.tree.base.x, .z = g.tree.base.z, .r = g.shape.reach * g.tree.radius });
+}
+
 /// Leaves out the next plant.
 fn skip(s: *Sprouts) void {
     _ = s.plants.orderedRemove(s.grown.items.len);
@@ -94,7 +100,7 @@ const world = @import("world.zig");
 /// A plant of `species` on the top of `cell`.
 fn plantOn(species: TreeShape.Species, cell: Hex) Plant {
     const xz = cell.toWorld(world.hex_size);
-    return .{ .species = species, .seed = 5, .cell = cell, .part = 0, .at = .{ .x = xz[0], .y = 7, .z = xz[1] }, .slope = 0.5, .height = 1.5, .reach = 1, .turn = 2, .shade = 1 };
+    return .{ .species = species, .seed = 5, .cell = cell, .part = 0, .at = .{ .x = xz[0], .y = 7, .z = xz[1] }, .slope = 0.5, .height = 1.5, .turn = 2, .shade = 1 };
 }
 
 /// `test_data.Grower`, but for one species none of whose seeds grow, that
@@ -134,7 +140,7 @@ test "every plant grows to its height out of the ground, one without a seed is l
         try testing.expectEqual([2]f32{ p.at.x, p.at.z }, [2]f32{ tip.x, tip.z });
         const top = g.tree.base.y + g.shape.height * g.tree.radius;
         try testing.expectApproxEqAbs(p.at.y + p.height, top, 0.5 * g.tree.radius + 1e-3);
-        try testing.expect(g.shape.reach * g.tree.radius < 1.6 * undergrowth.kindOf(p.species).reach * p.height);
+        try testing.expect(g.shape.reach * g.tree.radius < 1.6 * p.reach());
     }
     const before = held;
     try testing.expect(s.clear(&terrain, plants[0].cell, grower));

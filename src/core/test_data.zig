@@ -70,6 +70,9 @@ pub const Woods = struct {
     }
 };
 
+/// Trees everywhere, of any trunk.
+pub const wooded: placed_trees.Settings = .{ .wood_levels = everywhere, .clump_levels = everywhere, .odds = 0.4 };
+
 /// Noise levels (`Fbm.level`) that every point is past: a full 1 everywhere.
 pub const everywhere: [2]f32 = .{ -1, -0.5 };
 
@@ -89,6 +92,10 @@ pub const chunk_coord: Hex = .zero;
 /// apicult's cases for its seam draw rule (`ENTANGLED_SEAM_DRAWN_TABLE`),
 /// copied by gen-ffi's `drawn_table_is_current`.
 pub const seam_drawn_table = @embedFile("entangled_seam_drawn");
+
+/// gen-ffi's species in order, a line each: its name and its `max_reach`
+/// (kept by its `species_table_is_current`).
+pub const species_table = @embedFile("species");
 
 /// No cell edited.
 pub const NoEdits = struct {

@@ -6,6 +6,7 @@ const Hex = @import("Hex.zig");
 const Tree = @import("Tree.zig");
 const TreeShape = @import("TreeShape.zig");
 const Vec3 = @import("vec.zig").Vec3;
+const undergrowth = @import("undergrowth.zig");
 const Plant = @This();
 
 species: TreeShape.Species,
@@ -20,12 +21,15 @@ at: Vec3,
 slope: f32,
 /// How tall it stands over the ground, m.
 height: f32,
-/// How far from its stem it may reach, m.
-reach: f32,
 /// Sixths of a circle it is turned by (`Tree.turn`).
 turn: u8,
 /// How much light it takes: each plant differs a little.
 shade: f32,
+
+/// About how far from its stem it may reach, m.
+pub fn reach(p: Plant) f32 {
+    return p.height * undergrowth.kindOf(p.species).reach;
+}
 
 /// The plant as a tree of `shape`, for `tree_mesh`: scaled to its height, its
 /// foot as deep in the ground as the species has it, and on a slope deep

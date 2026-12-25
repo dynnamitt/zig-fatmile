@@ -51,6 +51,11 @@ pub fn of(tris: []align(1) const Chunk.Tri, index: u8) Part {
     return p;
 }
 
+/// Part `index` of `chunk`'s own cell `cell`.
+pub fn ofCell(chunk: Chunk, cell: Hex, index: u8) Part {
+    return .of(chunk.cellTris(chunk.cellIndex(cell).?), index);
+}
+
 pub fn slice(p: *const Part) []const Vec3 {
     return p.corners[0..p.n];
 }

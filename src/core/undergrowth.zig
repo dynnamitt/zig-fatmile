@@ -57,9 +57,11 @@ pub const shade_range: [2]f32 = .{ 0.86, 1.04 };
 
 /// Where a species grows, and how.
 pub const Kind = struct {
+    species: Species,
     /// How tall over the ground, m.
     height: [2]f32,
-    /// How far it reaches from its stem at most, over its height (flora.rs's `max_reach`).
+    /// About how far it reaches from its stem at most, over its height:
+    /// flora.rs's `max_reach`, which gen-ffi keeps the same (`species.tsv`).
     reach: f32,
     /// How much of its bare stem is under ground: a bush forks right over it.
     buried: f32 = 0,
@@ -73,28 +75,18 @@ pub const Kind = struct {
     high: f32,
 };
 
-/// The young species, from `TreeShape.Species.first_young` on.
+/// The young species, in the order of `TreeShape.Species`, from `first_young` on.
 pub const kinds = [_]Kind{
-    // young_pine
-    .{ .height = .{ 1.2, 3.6 }, .reach = 0.7, .steepest = 45, .pine = 1.6, .broadleaf = 0.3, .low = 0.4, .high = 1.6 },
-    // crooked_pine
-    .{ .height = .{ 1.2, 3.2 }, .reach = 0.8, .steepest = 65, .pine = 1.1, .broadleaf = 0.3, .low = 0.2, .high = 1.6 },
-    // juniper
-    .{ .height = .{ 0.8, 1.9 }, .reach = 0.8, .buried = 0.85, .steepest = 55, .pine = 1.2, .broadleaf = 0.4, .low = 0.6, .high = 1.2 },
-    // creeper
-    .{ .height = .{ 0.4, 0.8 }, .reach = 2.5, .buried = 0.85, .steepest = 75, .pine = 1, .broadleaf = 0.4, .low = 0.5, .high = 1.5 },
-    // sapling
-    .{ .height = .{ 1.6, 4 }, .reach = 0.8, .steepest = 45, .pine = 0.3, .broadleaf = 1.7, .low = 1.3, .high = 0.4 },
-    // whip
-    .{ .height = .{ 1.3, 3.2 }, .reach = 0.6, .steepest = 50, .pine = 0.4, .broadleaf = 1.3, .low = 1.2, .high = 0.4 },
-    // bush
-    .{ .height = .{ 0.8, 1.8 }, .reach = 1.3, .buried = 0.85, .steepest = 55, .pine = 0.6, .broadleaf = 1, .low = 1.1, .high = 0.6 },
-    // willow
-    .{ .height = .{ 1, 2.3 }, .reach = 1.2, .buried = 0.85, .steepest = 50, .pine = 0.3, .broadleaf = 0.9, .low = 1.3, .high = 0.2 },
-    // herb
-    .{ .height = .{ 0.6, 1.6 }, .reach = 0.8, .steepest = 65, .pine = 0.8, .broadleaf = 1, .low = 1, .high = 0.8 },
-    // tuft
-    .{ .height = .{ 0.4, 1 }, .reach = 2, .buried = 0.9, .steepest = 75, .pine = 1, .broadleaf = 1, .low = 1, .high = 1.1 },
+    .{ .species = .young_pine, .height = .{ 1.2, 3.6 }, .reach = 0.7, .steepest = 45, .pine = 1.6, .broadleaf = 0.3, .low = 0.4, .high = 1.6 },
+    .{ .species = .crooked_pine, .height = .{ 1.2, 3.2 }, .reach = 0.8, .steepest = 65, .pine = 1.1, .broadleaf = 0.3, .low = 0.2, .high = 1.6 },
+    .{ .species = .juniper, .height = .{ 0.8, 1.9 }, .reach = 0.8, .buried = 0.85, .steepest = 55, .pine = 1.2, .broadleaf = 0.4, .low = 0.6, .high = 1.2 },
+    .{ .species = .creeper, .height = .{ 0.4, 0.8 }, .reach = 2.5, .buried = 0.85, .steepest = 75, .pine = 1, .broadleaf = 0.4, .low = 0.5, .high = 1.5 },
+    .{ .species = .sapling, .height = .{ 1.6, 4 }, .reach = 0.8, .steepest = 45, .pine = 0.3, .broadleaf = 1.7, .low = 1.3, .high = 0.4 },
+    .{ .species = .whip, .height = .{ 1.3, 3.2 }, .reach = 0.6, .steepest = 50, .pine = 0.4, .broadleaf = 1.3, .low = 1.2, .high = 0.4 },
+    .{ .species = .bush, .height = .{ 0.8, 1.8 }, .reach = 1.3, .buried = 0.85, .steepest = 55, .pine = 0.6, .broadleaf = 1, .low = 1.1, .high = 0.6 },
+    .{ .species = .willow, .height = .{ 1, 2.3 }, .reach = 1.2, .buried = 0.85, .steepest = 50, .pine = 0.3, .broadleaf = 0.9, .low = 1.3, .high = 0.2 },
+    .{ .species = .herb, .height = .{ 0.6, 1.6 }, .reach = 0.8, .steepest = 65, .pine = 0.8, .broadleaf = 1, .low = 1, .high = 0.8 },
+    .{ .species = .tuft, .height = .{ 0.4, 1 }, .reach = 2, .buried = 0.9, .steepest = 75, .pine = 1, .broadleaf = 1, .low = 1, .high = 1.1 },
 };
 
 // ---------------------------------------------------------
@@ -113,12 +105,14 @@ const Terrain = @import("Terrain.zig");
 const Tree = @import("Tree.zig");
 const TreeShape = @import("TreeShape.zig");
 const Vec3 = @import("vec.zig").Vec3;
+const shrooms = @import("shrooms.zig");
 const trees = @import("trees.zig");
 const world = @import("world.zig");
 const Species = TreeShape.Species;
 
 comptime {
     std.debug.assert(kinds.len == Species.count - Species.first_young);
+    for (kinds, Species.first_young..) |k, i| std.debug.assert(@backingInt(k.species) == i);
 }
 
 /// How `species`, a young one, grows.
@@ -156,13 +150,19 @@ pub const Settings = struct {
             }
             r.* = sum;
         }
-        for (running, 0..) |r, i| if (u * sum < r) return @fromBackingInt(@intCast(Species.first_young + i));
+        for (running, 0..) |r, i| if (u * sum < r) return kinds[i].species;
         return null; // too steep for all of them
     }
 };
 const patch_octaves = 2;
 
 comptime {
+    // No other noise's seed among the patches'.
+    const seeds: world.Seeds = .{};
+    for (@typeInfo(world.Seeds).@"struct".field_names) |name| {
+        const past = @field(seeds, name) -% seeds.undergrowth;
+        std.debug.assert(past == 0 or past >= kinds.len * patch_octaves);
+    }
     // A chunk knows every tree (`trees.cellsOver`) whose plants may stand on it:
     // a cell's parts reach at most a cell's width over its middle.
     std.debug.assert(farthest + 2 * world.hex_size <= 1.5 * world.hex_size * (trees.outer_rings + 1));
@@ -189,10 +189,28 @@ pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, grove: trees.Grove, b
             if (fitted(&p, grove, bigs, out.items)) try out.append(gpa, p);
         }
     }
-    dropAll(stone_list, out.items);
-    dropAll(shroom_list, out.items);
+    var kept: usize = 0;
+    for (stone_list.items) |st| {
+        if (underStem(out.items, st.center, st.reach)) continue;
+        stone_list.items[kept] = st;
+        kept += 1;
+    }
+    stone_list.shrinkRetainingCapacity(kept);
+    kept = 0;
+    for (shroom_list.items) |sh| {
+        if (sh.age == .infant and underStem(out.items, sh.center, sh.reach())) continue;
+        shroom_list.items[kept] = sh;
+        kept += 1;
+    }
+    shroom_list.shrinkRetainingCapacity(kept);
     // Last, so that a dig only takes plants away.
-    keepWhere(Plant, out, OffEdits(@TypeOf(edits)){ .s = &s, .chunk = &chunk, .edits = edits });
+    kept = 0;
+    for (out.items) |p| {
+        if (Part.ofCell(chunk, p.cell, p.part).touchesEdit(s.hex_size, edits)) continue;
+        out.items[kept] = p;
+        kept += 1;
+    }
+    out.shrinkRetainingCapacity(kept);
 }
 
 /// The spots round one tree, the same whichever chunk asks.
@@ -264,7 +282,6 @@ fn plantOn(s: Settings, by: Species, g: Ground, rng: *Rng) ?Plant {
         .at = g.at,
         .slope = g.slope,
         .height = height,
-        .reach = height * kind.reach,
         .turn = @intCast(rng.index(Tree.turns)),
         .shade = rng.range(shade_range),
     };
@@ -273,11 +290,10 @@ fn plantOn(s: Settings, by: Species, g: Ground, rng: *Rng) ?Plant {
 /// Makes `p` as much shorter as it takes to fit in.
 /// @returns {bool} whether it `fits` then.
 fn fitted(p: *Plant, grove: trees.Grove, bigs: []const Shroom, before: []const Plant) bool {
-    const kind = kindOf(p.species);
+    const least = kindOf(p.species).height[0];
     const drawn = p.height;
     for (0..height_tries) |i| {
-        p.height = std.math.lerp(drawn, kind.height[0], @as(f32, @floatFromInt(i)) / (height_tries - 1));
-        p.reach = p.height * kind.reach;
+        p.height = std.math.lerp(drawn, least, @as(f32, @floatFromInt(i)) / (height_tries - 1));
         if (fits(p.*, grove, bigs, before)) return true;
     }
     return false;
@@ -287,54 +303,19 @@ fn fitted(p: *Plant, grove: trees.Grove, bigs: []const Shroom, before: []const P
 fn fits(p: Plant, grove: trees.Grove, bigs: []const Shroom, before: []const Plant) bool {
     const top = p.at.y + p.height;
     // Leaves may mingle; stems and most of a crown may not.
-    const core_reach = p.reach / 2;
-    for (bigs) |b| {
-        const d = b.center.planDistance(p.at);
-        if (d < b.stem_reach + core_reach) return false;
-        if (d < b.cap_reach + core_reach and top > b.undersideY()) return false;
-    }
-    for (before) |o| if (o.at.planDistance(p.at) < crowding * (o.reach + p.reach)) return false;
+    const core_reach = p.reach() / 2;
+    if (shrooms.blocked(.{ .stem_margin = 0, .cap_margin = 0 }, bigs, p.at, core_reach, top)) return false;
+    for (before) |o| if (o.at.planDistance(p.at) < crowding * (o.reach() + p.reach())) return false;
     return !grove.meets(p.at, core_reach, top);
 }
 
 /// Bare ground round a stem, m.
 const stem_room: f32 = 0.06;
 
-/// Drops the stones or infant shrooms of `list` that a plant's stem stands in.
-fn dropAll(list: anytype, plants: []const Plant) void {
-    const T = @typeInfo(@TypeOf(list.items)).pointer.child;
-    keepWhere(T, list, struct {
-        plants: []const Plant,
-        fn keeps(k: @This(), prop: T) bool {
-            const reach = if (T == Stone) prop.reach else if (prop.age == .infant) prop.reach() else return true;
-            for (k.plants) |p| if (p.at.planDistance(prop.center) < reach + stem_room) return false;
-            return true;
-        }
-    }{ .plants = plants });
-}
-
-/// Keeps the plants on parts that touch no edited cell.
-fn OffEdits(comptime E: type) type {
-    return struct {
-        s: *const Settings,
-        chunk: *const Chunk,
-        edits: E,
-        fn keeps(k: @This(), p: Plant) bool {
-            const part: Part = .of(k.chunk.cellTris(k.chunk.cellIndex(p.cell).?), p.part);
-            return !part.touchesEdit(k.s.hex_size, k.edits);
-        }
-    };
-}
-
-/// Keeps the items `which.keeps`, in order.
-fn keepWhere(comptime T: type, list: *std.ArrayListUnmanaged(T), which: anytype) void {
-    var kept: usize = 0;
-    for (list.items) |x| {
-        if (!which.keeps(x)) continue;
-        list.items[kept] = x;
-        kept += 1;
-    }
-    list.shrinkRetainingCapacity(kept);
+/// Whether one of `plants` has its stem in a prop at `center` reaching `reach`.
+fn underStem(plants: []const Plant, center: Vec3, reach: f32) bool {
+    for (plants) |p| if (p.at.planDistance(center) < reach + stem_room) return true;
+    return false;
 }
 
 /// Whether a dig of `cell` clears `plant`: whether its part touches `cell`, as
@@ -345,12 +326,9 @@ pub fn clearedBy(terrain: *const Terrain, cell: Hex, plant: Plant) bool {
 
 const testing = std.testing;
 const test_data = @import("test_data.zig");
-const shrooms = @import("shrooms.zig");
 const stones = @import("stones.zig");
 
-/// Trees everywhere on and round the fixture chunk, with thin trunks.
-const wooded: trees.Settings = .{ .wood_levels = test_data.everywhere, .clump_levels = test_data.everywhere, .odds = 0.4 };
-/// And many plants round each.
+/// Many plants round each tree.
 const everywhere_thick: Settings = .{ .companions = .{ 12, 12 } };
 
 const Placed = struct {
@@ -366,7 +344,7 @@ const Placed = struct {
         const grove = woods.grove();
         try stones.forChunk(.{}, chunk, edits, testing.allocator, &p.stones);
         try shrooms.big(.{}, chunk, edits, grove, testing.allocator, &p.bigs);
-        try shrooms.round(.{}, chunk, edits, grove, p.bigs.items, &p.stones, testing.allocator, &p.shrooms);
+        try shrooms.forChunk(.{}, chunk, edits, grove, p.bigs.items, &p.stones, testing.allocator, &p.shrooms);
         try forChunk(s, chunk, edits, grove, p.bigs.items, &p.stones, &p.shrooms, testing.allocator, &p.plants);
         return p;
     }
@@ -378,14 +356,14 @@ const Placed = struct {
 
 test "plants stand on every kind of ground, in and on it, clear of each other and the rest" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
-    var woods: test_data.Woods = try .init(wooded);
+    var woods: test_data.Woods = try .init(test_data.wooded);
     defer woods.deinit();
     var p: Placed = try .of(everywhere_thick, &woods, test_data.NoEdits{});
     defer p.deinit();
     var on: std.EnumArray(Part.Kind, usize) = .initFill(0);
     var seen: [kinds.len]bool = @splat(false);
     for (p.plants.items, 0..) |a, i| {
-        const part: Part = .of(chunk.cellTris(chunk.cellIndex(a.cell).?), a.part);
+        const part: Part = .ofCell(chunk, a.cell, a.part);
         const n = part.normal();
         const edges = part.inward(n);
         try testing.expect(part.insideBy(&edges, a.at, -1e-3));
@@ -396,8 +374,8 @@ test "plants stand on every kind of ground, in and on it, clear of each other an
         try testing.expect(a.slope <= @tan(std.math.degreesToRadians(kind.steepest)));
         try testing.expect(a.height >= kind.height[0] and a.height <= kind.height[1]);
         try testing.expect(a.cell.distance(.zero) > spawn_clear_rings);
-        for (p.plants.items[i + 1 ..]) |b| try testing.expect(a.at.planDistance(b.at) >= crowding * (a.reach + b.reach));
-        for (p.bigs.items) |b| try testing.expect(a.at.planDistance(b.center) >= b.stem_reach + a.reach / 2);
+        for (p.plants.items[i + 1 ..]) |b| try testing.expect(a.at.planDistance(b.at) >= crowding * (a.reach() + b.reach()));
+        for (p.bigs.items) |b| try testing.expect(a.at.planDistance(b.center) >= b.stem_reach + a.reach() / 2);
         for (p.stones.items) |st| try testing.expect(a.at.planDistance(st.center) >= st.reach + stem_room);
         for (p.shrooms.items) |sh| if (sh.age == .infant) try testing.expect(a.at.planDistance(sh.center) >= sh.reach() + stem_room);
     }
@@ -405,7 +383,7 @@ test "plants stand on every kind of ground, in and on it, clear of each other an
     for (p.plants.items) |a| {
         var near = false;
         for (woods.list.items) |t| near = near or t.tree.base.planDistance(a.at) <= t.tree.radius + farthest;
-        try testing.expect(near and !woods.grove().meets(a.at, a.reach / 2, a.at.y + a.height));
+        try testing.expect(near and !woods.grove().meets(a.at, a.reach() / 2, a.at.y + a.height));
     }
     for (on.values) |n| try testing.expect(n >= 10);
     // Most of the ground is gaps, and so are most plants' spots.
@@ -435,7 +413,7 @@ test "a dig only takes plants away: those on parts touching the cell" {
     var terrain: Terrain = .init(testing.allocator, world.chunk_radius, world.hex_size);
     defer terrain.deinit();
     try terrain.insert(chunk);
-    var woods: test_data.Woods = try .init(wooded);
+    var woods: test_data.Woods = try .init(test_data.wooded);
     defer woods.deinit();
     var all: Placed = try .of(everywhere_thick, &woods, test_data.NoEdits{});
     defer all.deinit();
@@ -462,5 +440,15 @@ test "steep ground takes the plants that hold on, and a cliff none" {
         try testing.expect(kindOf(s.speciesAt(if (i % 2 == 0) .pine else .broadleaf, at, steep, u).?).steepest >= 70);
         try testing.expect(s.speciesAt(if (i % 2 == 0) .pine else .broadleaf, at, 0, u) != null);
         try testing.expectEqual(null, s.speciesAt(if (i % 2 == 0) .pine else .broadleaf, at, 50, u));
+    }
+}
+
+test "each reaches as far as gen-ffi lets it" {
+    var lines = std.mem.tokenizeScalar(u8, test_data.species_table, '\n');
+    for (0..Species.first_young) |_| _ = lines.next();
+    for (kinds) |k| {
+        var fields = std.mem.splitScalar(u8, lines.next().?, '\t');
+        _ = fields.next();
+        try testing.expectEqual(k.reach, try std.fmt.parseFloat(f32, fields.next().?));
     }
 }

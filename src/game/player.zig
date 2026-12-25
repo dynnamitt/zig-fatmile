@@ -283,7 +283,7 @@ test "walk stops at a youth's cap" {
     var blockers: core.Blockers = .init(testing.allocator);
     defer blockers.deinit();
     const youth: core.Shroom = .forTest(.youth, -8, 0, 0.2, 0.4, 0.5, 0.8);
-    try blockers.set(core.Hex.fromWorld(-8, 0, core.world.hex_size).toLowerRes(core.world.chunk_radius), &.{}, &.{youth});
+    try blockers.set(core.streaming.chunkAt(-8, 0), &.{}, &.{youth});
     const g: Surroundings = .{ .ground = .of(Step, &s), .blockers = &blockers, .brush = &no_brush };
     const world = testWorld(&g);
     defer _ = ecs.fini(world);
@@ -297,7 +297,7 @@ test "undergrowth slows the player but doesn't stop them" {
     const s: Step = .{ .step = 0 };
     var brush: core.Brush = .init(testing.allocator);
     defer brush.deinit();
-    try brush.setForTest(-8, 0, 1);
+    try brush.set(core.streaming.chunkAt(-8, 0), &.{.{ .x = -8, .z = 0, .r = 1 }});
     var g = s.around();
     g.brush = &brush;
     const world = testWorld(&g);
