@@ -225,7 +225,6 @@ fn frame() void {
     if (show_hint) hud.drawHint(fonts, aim.free);
     if (shovel_at) |p| shovel.draw(p, target == .prop, verdict) else if (entering != null) menu_view.drawLoading(fonts) else menu_view.draw(menu, .{
         .free_mouse = aim.free,
-        .auto_walk = auto_walk,
         .outline = @tagName(outline.look),
         .full_needles = stream.full_needles,
         .fullscreen = rl.isWindowState(.{ .borderless_windowed_mode = true }),
@@ -298,7 +297,6 @@ fn pick(item: core.Menu.Item) void {
             aim.free = !aim.free;
             updateCursor();
         },
-        .auto_walk => auto_walk = !auto_walk,
         .outline => outline.look = outline.look.next(),
         .full_needles => stream.setFullNeedles(!stream.full_needles),
         .fullscreen => {
@@ -460,6 +458,7 @@ fn readInput(intent: *game.player.Intent) [2]f32 {
         turn[0] -= stick(.right_x);
         turn[1] -= stick(.right_y);
     }
+    if (rl.isKeyPressed(.r)) auto_walk = !auto_walk;
     if (auto_walk) walk[1] += 1; // capped to full speed in core.motion
     intent.walk = walk;
     intent.look_rate = .{ turn[0] * turn_rate, turn[1] * turn_rate };

@@ -36,7 +36,6 @@ pub const Item = enum {
     default_seed,
 
     free_mouse,
-    auto_walk,
     hint,
 
     /// To the root page.
@@ -52,7 +51,6 @@ pub const Item = enum {
             .full_needles => 'N',
             .info => 'I',
             .free_mouse => 'M',
-            .auto_walk => 'R',
             .hint => 'H',
             else => null,
         };
@@ -71,17 +69,19 @@ pub const Item = enum {
     }
 };
 
-/// The fixed controls, listed on the Controls page: what for, keyboard and
-/// mouse, gamepad. The first line heads the columns. The toggles above the
-/// list name their own keys.
+/// The controls listed on the Controls page: what for, keyboard and mouse,
+/// gamepad. The first line heads the columns. The toggles above the list
+/// name their own keys.
 pub const controls = [_][3][:0]const u8{
     .{ "", "Keys, mouse", "Gamepad" },
     .{ "Walk", "WASD", "Left stick" },
     .{ "Look", "Mouse, arrows", "Right stick" },
+    .{ "Auto-walk", "R", "" },
     .{ "Dig", "F, right-click", "RT" },
     .{ "Menu, back", "Esc", "Start, B" },
     .{ "Pick", "Arrows, Enter", "D-pad, A" },
     .{ "Camera up, down", "E, Q", "" },
+    .{ "GPU/CPU/frames info", &.{Item.info.key().?}, "" },
 };
 
 /// The game starts paused, at the title.
@@ -106,7 +106,7 @@ pub fn items(m: Menu) []const Item {
         // The number is fixed once its world is being played.
         .seed => if (m.playing) &.{.back} else &.{ .digits, .random_seed, .default_seed, .back },
         .sound => &.{.back},
-        .controls => &.{ .free_mouse, .auto_walk, .hint, .back },
+        .controls => &.{ .free_mouse, .hint, .back },
     };
 }
 
@@ -195,7 +195,7 @@ pub const Layout = struct {
     const line_height = 1.1;
     const gap = 0.25;
     // The tallest page: a test holds every page to it.
-    const height = title_height + heading_height + 4 * (item_height + gap) + @as(comptime_float, controls.len) * line_height + gap;
+    const height = title_height + heading_height + 3 * (item_height + gap) + @as(comptime_float, controls.len) * line_height + gap;
     // Kept free round it, in units.
     const margin = 0.5;
     // Width of a digit's box.

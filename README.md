@@ -26,7 +26,7 @@ The game starts paused at its title, over a slowly turning view of a world of it
 - **Display**: fullscreen (L), outline style (O), full pine needles (N; off at first: more and thinner needles up close, for more GPU work) and GPU/CPU/frames info (I; off at first).
 - **Seed**: the six digits that name the world, the same world on every machine. Type them, or pick them (Enter, A) and change them with the arrows or the D-pad, or click above or below one. Random and Default (000043) set them all. The seed can only be changed at the title.
 - **Sound**: nothing yet.
-- **Controls**: free mouse (M), auto-walk (R), controls hint (H; off at first) and the list of the other controls.
+- **Controls**: free mouse (M), controls hint (H; off at first) and a list of the other controls, auto-walk (R) among them.
 
 Pick with the arrows and Enter, the D-pad and A, the mouse or a tap; Escape or the gamepad's B goes back. The keys in brackets work without the menu too.
 

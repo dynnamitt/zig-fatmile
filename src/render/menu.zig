@@ -23,7 +23,6 @@ const columns = [_]f32{ 0.02, 0.4, 0.74 };
 /// What the items that switch something show as their state.
 pub const State = struct {
     free_mouse: bool,
-    auto_walk: bool,
     /// The outline look's name.
     outline: []const u8,
     full_needles: bool,
@@ -141,7 +140,6 @@ fn label(buf: []u8, menu: Menu, item: Item, state: State) [:0]const u8 {
         .digits => return "",
         .back_to_spawn => .{ "Back to spawn", "" },
         .free_mouse => .{ "Free mouse", onOff(state.free_mouse) },
-        .auto_walk => .{ "Auto-walk", onOff(state.auto_walk) },
         .outline => .{ "Outline style", state.outline },
         .full_needles => .{ "Full pine needles", onOff(state.full_needles) },
         .fullscreen => .{ "Fullscreen", onOff(state.fullscreen) },
