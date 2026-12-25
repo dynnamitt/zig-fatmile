@@ -1,7 +1,8 @@
-//! The world's generator settings: the one place they're set. All but
-//! `stone_seed`, `shroom_seed`, `tree_seed` and `tree_clump_seed` go to
-//! gen-ffi's `ac_chunk`; every other terrain setting is apicult-desigual's `HGridSettings::default()`. gen-ffi's `WORLD` repeats them for its
-//! tests and the fixture (`test_data.zig`): change both together.
+//! The world's generator settings: the one place they're set. All but the
+//! game's own, marked so, and `min_height` go to gen-ffi's `ac_chunk`; every
+//! other terrain setting is apicult-desigual's `HGridSettings::default()`.
+//! gen-ffi's `WORLD` repeats them for its tests and the fixture
+//! (`test_data.zig`): change both together.
 pub const chunk_radius: u32 = 6;
 pub const height_seed: u32 = 43;
 pub const radius_seed: u32 = 137;
@@ -26,8 +27,8 @@ pub const relief_octaves: u32 = 1;
 /// a dig takes a cell.
 pub const min_height: f32 = 0;
 
-/// Seeds the stones (`stones`): their noise and every random draw. The game
-/// places them itself; apicult never sees it.
+/// Seeds the stones (`stones`): their noise and every random draw. The game's
+/// own: it places them itself, and apicult never sees it.
 pub const stone_seed: u32 = 271;
 /// Seeds the shrooms (`shrooms`): their noise and every random draw. The
 /// game's own, like `stone_seed`.
@@ -35,8 +36,10 @@ pub const shroom_seed: u32 = 389;
 /// Seeds where trees stand (`trees`). The game's own, too; the trees' own
 /// seeds are in gen-ffi's `flora.rs`.
 pub const tree_seed: u32 = 613;
-/// Seeds the clumps within the woods.
+/// Seeds the clumps within the woods. The game's own, too.
 pub const tree_clump_seed: u32 = 713;
+/// Seeds which biome lies where (`Biomes`). The game's own, too.
+pub const biome_seed: u32 = 829;
 
 /// The number that names the world of the seeds above. The menu's Seed page
 /// starts on it.
@@ -55,6 +58,7 @@ pub const Seeds = struct {
     shroom: u32 = shroom_seed,
     tree: u32 = tree_seed,
     tree_clump: u32 = tree_clump_seed,
+    biome: u32 = biome_seed,
 
     /// The seeds of world `number`: those above, all moved by the same mixed
     /// amount, 0 for `default_seed`. They stay as far apart as they are, which

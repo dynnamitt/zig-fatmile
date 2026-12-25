@@ -92,9 +92,6 @@ const Kind = enum {
     }
 };
 
-/// How the terrain is coloured and lit; dig bursts take their colour from it too.
-pub const style: core.ChunkMesh.Style = .{};
-
 /// `core.world`'s settings, with one world's seeds, as gen-ffi takes them (its `World`: keep the
 /// fields in the same order).
 const Settings = extern struct {
@@ -224,6 +221,12 @@ pub fn reset(s: *TerrainStream, number: u32) void {
     s.forest.settings = .seeded(s.seeds);
 }
 
+/// How this world's terrain is coloured and lit, and what lies on it; dig
+/// bursts take their colour from it too.
+pub fn style(s: *const TerrainStream) core.ChunkMesh.Style {
+    return .{ .biomes = .{ .seed = s.seeds.biome } };
+}
+
 /// Within `budget`: loads the missing chunks round world point `x`, `z` and frees
 /// those out of range; grows the trees of the loaded chunks and gives them their
 /// props, nearest first; and builds or frees near and infant meshes for an
@@ -276,7 +279,7 @@ fn refresh(s: *TerrainStream) error{OutOfMemory}!void {
         piece.seams = null;
         piece.bounds = own;
         if (want == 0) continue;
-        const cpu = core.ChunkMesh.buildSeams(s.gpa, &chunk, want, &s.edits, style) catch {
+        const cpu = core.ChunkMesh.buildSeams(s.gpa, &chunk, want, &s.edits, s.style()) catch {
             complete = false;
             continue;
         };
@@ -404,7 +407,7 @@ fn addProps(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     game.chunk.spawnAll(s.world, parent, core.Stone, s.stone_buf.items);
     game.chunk.spawnAll(s.world, parent, core.Shroom, s.shroom_buf.items);
     // The props just spawned are still in the buffers.
-    const trees = try core.tree_mesh.build(s.gpa, s.planted_buf.items[0..own], .far, style);
+    const trees = try core.tree_mesh.build(s.gpa, s.planted_buf.items[0..own], .far, s.style());
     defer trees.deinit(s.gpa);
     try s.farMeshes(i);
     s.loaded.items(.trees)[i] = .{ .bounds = core.tree_mesh.bounds(s.planted_buf.items[0..own], trees), .far = props_render.upload(trees), .near_to = core.tree_mesh.near_distance };
@@ -441,9 +444,9 @@ fn fieldRound(s: *const TerrainStream, coord: core.Hex) core.CellField {
 /// `shroom_buf`, and sets every piece's bounds. Its near meshes, and the
 /// infants' (they have no far one), come from `updateCloseMeshes`.
 fn farMeshes(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
-    const stones = try core.stone_mesh.build(s.gpa, s.stone_buf.items, .far, style);
+    const stones = try core.stone_mesh.build(s.gpa, s.stone_buf.items, .far, s.style());
     defer stones.deinit(s.gpa);
-    const shrooms = try core.shroom_mesh.build(s.gpa, s.shroom_buf.items, .far, style);
+    const shrooms = try core.shroom_mesh.build(s.gpa, s.shroom_buf.items, .far, s.style());
     defer shrooms.deinit(s.gpa);
     s.loaded.items(.stones)[i] = .{ .bounds = stones.bounds(), .far = props_render.upload(stones) };
     s.loaded.items(.shrooms)[i] = .{ .bounds = core.shroom_mesh.bounds(s.shroom_buf.items, .far), .far = props_render.upload(shrooms) };
@@ -523,15 +526,15 @@ fn nearMesh(s: *TerrainStream, coord: core.Hex, parent: ecs.entity_t, kind: Kind
         .trees => {
             s.planted_buf.clearRetainingCapacity();
             const own = try s.forest.over(coord, s.gpa, &s.planted_buf);
-            return core.tree_mesh.build(s.gpa, s.planted_buf.items[0..own], s.nearTrees(), style);
+            return core.tree_mesh.build(s.gpa, s.planted_buf.items[0..own], s.nearTrees(), s.style());
         },
         .stones => {
             try s.collect(parent, core.Stone, &s.stone_buf);
-            return core.stone_mesh.build(s.gpa, s.stone_buf.items, .near, style);
+            return core.stone_mesh.build(s.gpa, s.stone_buf.items, .near, s.style());
         },
         .shrooms, .infants => {
             try s.collect(parent, core.Shroom, &s.shroom_buf);
-            return core.shroom_mesh.build(s.gpa, s.shroom_buf.items, if (kind == .infants) .infants else .near, style);
+            return core.shroom_mesh.build(s.gpa, s.shroom_buf.items, if (kind == .infants) .infants else .near, s.style());
         },
     }
 }
@@ -567,7 +570,7 @@ fn load(s: *TerrainStream, coord: core.Hex) !void {
     const chunk = try core.Chunk.parse(bytes);
     if (!chunk.coord.eql(coord)) return error.WrongChunk;
 
-    const cpu = try core.ChunkMesh.build(s.gpa, chunk, &s.edits, style);
+    const cpu = try core.ChunkMesh.build(s.gpa, chunk, &s.edits, s.style());
     defer cpu.deinit(s.gpa);
     try s.loaded.ensureUnusedCapacity(s.gpa, 1);
     try s.terrain.insert(chunk);

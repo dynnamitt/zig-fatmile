@@ -1,16 +1,18 @@
 //! Colours as 0xRRGGBBAA, so modules that
 //! never import raylib can still name them. web/shell.html repeats the first three.
 const std = @import("std");
+const Biome = @import("Biomes.zig").Biome;
 
 pub const background: u32 = 0x0E1414FF; // near-black teal
-pub const teal: u32 = 0x2E7E7EFF;
+pub const teal: u32 = 0x2E7E7EFF; // the page's alone
 pub const sand: u32 = 0xC8A878FF;
+/// Palest sand: the shovel's handle, shroom stems.
+pub const cream: u32 = 0xE8DCB8FF;
 
-/// Partition lines between hexes; darker than the lowest, shaded ground
-/// (`ground_stops[0]`), so lines show in the hollows too.
+/// Partition lines between hexes; darker than any biome's lowest, shaded
+/// ground (`ground_ramps`), so lines show in the hollows too. On the ridges
+/// the terrain shader turns them to a darker shade of the ground they lie on.
 pub const line: u32 = 0x071816FF; // near-black teal
-/// Partition lines on the ridges; the terrain shader blends from `line` by height.
-pub const line_high: u32 = 0x7A3A1EFF; // deep copper
 
 /// Sky straight up: deep dusk teal.
 pub const sky_zenith: u32 = 0x173A48FF;
@@ -25,16 +27,16 @@ pub const sun: u32 = 0xFFF0D2FF; // warm white
 /// The moon's crescent: decoration, it lights nothing.
 pub const moon: u32 = 0xA8D8CEFF; // pale teal
 
-/// Stones (`stone_mesh`): dusky plum basalt, dark against the sand and
-/// warm against the teal hollows. Walls, then the bevel ring, then the top,
-/// each a little lighter, so the top edge reads even out of the sun.
+/// Stones (`stone_mesh`): dusky plum basalt, darker than any biome's ground
+/// but the lowest. Walls, then the bevel ring, then the top, each a little
+/// lighter, so the top edge reads even out of the sun.
 pub const stone_side: u32 = 0x3E3036FF;
 pub const stone_bevel: u32 = 0x56454AFF;
 pub const stone_top: u32 = 0x6E5C5CFF;
 
-/// The shovel crosshair's ring: its handle's colour (the palest ground stop), `HANDLE` in
+/// The shovel crosshair's ring: its handle's colour, `HANDLE` in
 /// artwork/shovel-pointer.sh.
-pub const crosshair: u32 = ground_stops[3];
+pub const crosshair: u32 = cream;
 /// The crosshair's hexagon while the shovel has no cell to dig.
 pub const crosshair_idle: u32 = 0xFFFFFFFF;
 /// The outline round the prop in focus.
@@ -42,15 +44,20 @@ pub const focus_outline: u32 = 0x000000FF;
 /// The outline of a shovel that can't dig the cell under it.
 pub const shovel_blocked: u32 = 0xD8322AFF; // signal red
 
-/// Ground colour by height, low to high: teal hollows, sand slopes, pale crests.
-pub const ground_stops = [_]u32{ 0x1E4A48FF, teal, sand, 0xE8DCB8FF };
+/// Ground colour by height, low to high, per biome: one hue all the way, from
+/// a mid-dark that already shows it to a pale crest.
+pub const ground_ramps = std.enums.EnumArray(Biome, [3]u32).init(.{
+    .blue = .{ 0x26426EFF, 0x547EBEFF, 0xCCDAF0FF },
+    .purple = .{ 0x503662FF, 0x8E68A8FF, 0xE0D2EAFF },
+    .red = .{ 0x7A3428FF, 0xC0604EFF, 0xF0D0CAFF },
+    .yellow = .{ 0x7A6038FF, sand, 0xF0E0C8FF },
+    .cyan = .{ 0x245E5EFF, 0x4FA0A0FF, 0xC4E4E4FF },
+});
 
-/// Shrooms (`shroom_mesh`, the steinsopp): a stem of the palest ground
-/// stop, its net band under the cap a little darker.
-pub const shroom_stem: u32 = ground_stops[3];
+/// Shrooms (`shroom_mesh`, the steinsopp): a cream stem, its net band under the cap a little darker.
+pub const shroom_stem: u32 = cream;
 pub const shroom_net: u32 = 0xD2C196FF;
-/// Caps, youngest age first: tan to deep umber, darker with age, kept off
-/// the ground's copper lines (`line_high`).
+/// Caps, youngest age first: tan to deep umber, darker with age.
 pub const shroom_caps = [4]u32{ 0xB59068FF, 0x8E5A34FF, 0x7A4426FF, 0x5E3220FF };
 /// A cap's paler margin blends towards this tan.
 pub const shroom_margin: u32 = 0xC9A577FF;
@@ -65,12 +72,15 @@ pub const tree_leaves: u32 = 0xB8632EFF; // the broadleaf's
 pub const needles = [3]u32{ 0x7DA35CFF, 0x2F5B43FF, 0xC29A3AFF };
 pub const needle_dying: u32 = 0xA5432BFF;
 
-/// Ground colour at `t` = height / max height (clamped to 0..1).
-pub fn ground(t: f32) u32 {
-    const last: f32 = @floatFromInt(ground_stops.len - 1);
-    const x = std.math.clamp(t, 0, 1) * last;
+/// `biome`'s ground colour at `t` = height / max height (clamped to 0..1).
+/// It runs through the ramp by the square root of `t`, so faster down low:
+/// the plains, a ninth of the height, get a third of it.
+pub fn ground(biome: Biome, t: f32) u32 {
+    const stops = ground_ramps.get(biome);
+    const last: f32 = @floatFromInt(stops.len - 1);
+    const x = @sqrt(std.math.clamp(t, 0, 1)) * last;
     const i: usize = @intFromFloat(@min(@floor(x), last - 1));
-    return lerp(ground_stops[i], ground_stops[i + 1], x - @as(f32, @floatFromInt(i)));
+    return lerp(stops[i], stops[i + 1], x - @as(f32, @floatFromInt(i)));
 }
 
 /// Per-channel blend: `a` at 0, `b` at 1.
@@ -87,10 +97,13 @@ pub fn lerp(a: u32, b: u32, t: f32) u32 {
 
 /// Relative luminance of `c`'s RGB (Rec. 709 weights, no gamma), 0..255.
 pub fn luma(c: u32) f32 {
-    const r: f32 = @floatFromInt((c >> 24) & 0xFF);
-    const g: f32 = @floatFromInt((c >> 16) & 0xFF);
-    const b: f32 = @floatFromInt((c >> 8) & 0xFF);
+    const r, const g, const b = rgb(c);
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/// `c`'s channels, each 0..255.
+fn rgb(c: u32) [3]f32 {
+    return .{ @floatFromInt(c >> 24), @floatFromInt((c >> 16) & 0xFF), @floatFromInt((c >> 8) & 0xFF) };
 }
 
 /// `c` with its RGB scaled by `k` (0..1); alpha kept.
@@ -118,12 +131,43 @@ test "lerp blends each channel" {
     try testing.expectEqual(0x808080FF, lerp(0x000000FF, 0xFFFFFFFF, 0.5));
 }
 
-test "ground runs through the stops and clamps" {
-    try testing.expectEqual(ground_stops[0], ground(-1));
-    try testing.expectEqual(ground_stops[0], ground(0));
-    try testing.expectEqual(teal, ground(1.0 / 3.0));
-    try testing.expectEqual(ground_stops[3], ground(1));
-    try testing.expectEqual(ground_stops[3], ground(7));
+test "ground runs through the biome's ramp and clamps" {
+    for (std.enums.values(Biome)) |b| {
+        const stops = ground_ramps.get(b);
+        try testing.expectEqual(stops[0], ground(b, -1));
+        try testing.expectEqual(stops[0], ground(b, 0));
+        try testing.expectEqual(stops[1], ground(b, 0.25)); // √0.25: halfway
+        try testing.expectEqual(stops[2], ground(b, 1));
+        try testing.expectEqual(stops[2], ground(b, 7));
+    }
+}
+
+/// `c`'s hue in degrees; it must have one.
+fn hue(c: u32) f32 {
+    const r, const g, const b = rgb(c);
+    const hi = @max(r, g, b);
+    const chroma = hi - @min(r, g, b);
+    std.debug.assert(chroma > 0);
+    const sixth = if (hi == r) (g - b) / chroma else if (hi == g) 2 + (b - r) / chroma else 4 + (r - g) / chroma;
+    return @mod(60 * sixth, 360);
+}
+
+test "height keeps a biome's hue and only lightens it; biomes' hues lie apart" {
+    var hues: [std.enums.values(Biome).len]f32 = undefined;
+    for (std.enums.values(Biome), &hues) |b, *own| {
+        own.* = hue(ground(b, 0));
+        var below: f32 = 0;
+        for (0..101) |i| {
+            const c = ground(b, @as(f32, @floatFromInt(i)) / 100);
+            try testing.expectApproxEqAbs(own.*, hue(c), 4);
+            try testing.expect(luma(c) > below);
+            below = luma(c);
+        }
+    }
+    for (hues, 0..) |a, i| for (hues[i + 1 ..]) |b| {
+        const d = @abs(a - b);
+        try testing.expect(@min(d, 360 - d) > 25);
+    };
 }
 
 test "luma weighs green most, ignores alpha" {

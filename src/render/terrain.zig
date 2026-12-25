@@ -22,10 +22,11 @@ const arrows = @import("arrows.zig");
 const line_width: f32 = 0.05;
 const min_line_px: f32 = 1.0;
 /// Line colour by height: `palette.line` in the valleys, blending to
-/// `palette.line_high` on the ridges. The blend runs over the band of heights
+/// `line_high_shade` × the ground's own colour on the ridges. The blend runs over the band of heights
 /// the noise mostly yields, as fractions of `core.world.max_height`.
 const line_blend_from: f32 = 0.2;
 const line_blend_to: f32 = 0.8;
+const line_high_shade: f32 = 0.35;
 /// How much a line covers the ground under it: 1 paints it solid, less lets
 /// the ground's colour show through.
 const line_alpha: f32 = 0.36;
@@ -69,7 +70,7 @@ const fs_body =
     \\uniform float lineWidth;
     \\uniform float minLinePx;
     \\uniform vec4 lineColor;
-    \\uniform vec4 lineColorHigh;
+    \\uniform float lineHighShade;
     \\uniform float lineBlendFrom;
     \\uniform float lineBlendTo;
     \\uniform float lineAlpha;
@@ -81,11 +82,11 @@ const fs_main =
     \\    float px = fwidth(d);
     \\    float width = max(lineWidth, px * minLinePx);
     \\    float up = smoothstep(lineBlendFrom, lineBlendTo, height);
-    \\    vec4 line = mix(lineColor, lineColorHigh, up);
+    \\    vec3 line = mix(lineColor.rgb, color.rgb * lineHighShade, up);
     \\    // Alpha is the aligned flag (core.ChunkMesh.colors): 0 aligned, 1 plain.
     \\    vec3 base = arrows(color.rgb * mix(alignedGlow, 1.0, color.a), local);
     \\    // Over the unglowing colour, so the lines over aligned tris stay.
-    \\    vec3 over = mix(color.rgb, line.rgb, lineAlpha);
+    \\    vec3 over = mix(color.rgb, line, lineAlpha);
     \\    vec3 lit = mix(over, base, smoothstep(width - px, width, d));
     \\    FRAG_COLOR = vec4(mix(lit, fogColor.rgb, fog), 1.0);
     \\}
@@ -134,7 +135,7 @@ pub fn loadMaterial() !Material {
     glsl.setFloat(shader, "lineWidth", line_width);
     glsl.setFloat(shader, "minLinePx", min_line_px);
     glsl.setColor(shader, "lineColor", core.palette.line);
-    glsl.setColor(shader, "lineColorHigh", core.palette.line_high);
+    glsl.setFloat(shader, "lineHighShade", line_high_shade);
     glsl.setFloat(shader, "lineBlendFrom", line_blend_from * core.world.max_height);
     glsl.setFloat(shader, "lineBlendTo", line_blend_to * core.world.max_height);
     glsl.setFloat(shader, "lineAlpha", line_alpha);

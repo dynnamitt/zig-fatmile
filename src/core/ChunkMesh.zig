@@ -1,5 +1,5 @@
 //! A chunk's renderable triangles, as flat vertex arrays ready for a GPU
-//! upload: terrain tris coloured by height with the sun's light baked in per
+//! upload: terrain tris coloured by biome and height with the sun's light baked in per
 //! triangle, and per vertex its distances to the four edges of the gap quad
 //! it lies in, from which the terrain shader outlines every gap quad.
 //! Faces stay clean.
@@ -8,6 +8,7 @@ const Chunk = @import("Chunk.zig");
 const Hex = @import("Hex.zig");
 const Vec3 = @import("vec.zig").Vec3;
 const Aabb = @import("Aabb.zig");
+const Biomes = @import("Biomes.zig");
 const palette = @import("palette.zig");
 const world = @import("world.zig");
 const sky = @import("sky.zig");
@@ -27,16 +28,24 @@ pub const Style = struct {
     sun: Vec3 = sky.sun,
     /// Light on faces turned away from the sun.
     ambient: f32 = 0.55,
+    /// Which biome each cell lies in: the ground's hue. It depends on the
+    /// world's seed.
+    biomes: Biomes = .{},
 
-    /// A tri's colour: the ground colour at `height`, lit by the sun on a
-    /// surface facing unit `normal`.
-    pub fn color(s: Style, height: f32, normal: Vec3) u32 {
-        return palette.shade(s.groundColor(height), s.light(normal));
+    /// A tri's colour: `biome`'s ground colour at `height`, lit by the sun on
+    /// a surface facing unit `normal`.
+    pub fn color(s: Style, biome: Biomes.Biome, height: f32, normal: Vec3) u32 {
+        return palette.shade(s.groundColor(biome, height), s.light(normal));
     }
 
-    /// The ground's colour at `height`, unlit.
-    pub fn groundColor(s: Style, height: f32) u32 {
-        return palette.ground(height / s.max_height);
+    /// `biome`'s ground colour at `height`, unlit.
+    fn groundColor(s: Style, biome: Biomes.Biome, height: f32) u32 {
+        return palette.ground(biome, height / s.max_height);
+    }
+
+    /// The ground's colour under `prop`, a `Stone` or a `Shroom`, unlit.
+    pub fn groundUnder(s: Style, prop: anytype) u32 {
+        return s.groundColor(s.biomes.ofPart(prop.cell, prop.part), prop.center.y);
     }
 
     /// The light on a surface facing unit `normal`, as a fraction (`0..1`):
@@ -45,9 +54,9 @@ pub const Style = struct {
         return s.ambient + (1 - s.ambient) * @max(0, normal.dot(s.sun.normalize()));
     }
 
-    /// The colour of a flat, level face at `height`.
-    pub fn flatColor(s: Style, height: f32) u32 {
-        return s.color(height, Vec3.up);
+    /// The colour of `cell`'s face (flat and level) at `height`.
+    pub fn faceColor(s: Style, cell: Hex, height: f32) u32 {
+        return s.color(s.biomes.at(cell), height, Vec3.up);
     }
 };
 
@@ -184,6 +193,9 @@ const Writer = struct {
     mesh: ChunkMesh,
     style: Style,
     n: usize = 0,
+    /// The last cell whose biome was looked up, and that biome: tris in a row
+    /// mostly share it.
+    last: ?struct { cell: Hex, biome: Biomes.Biome } = null,
 
     fn init(allocator: std.mem.Allocator, n_tris: usize, style: Style) error{OutOfMemory}!Writer {
         const n = n_tris * 3;
@@ -195,6 +207,15 @@ const Writer = struct {
         errdefer allocator.free(rims);
         const bridges = try allocator.alloc(f32, n * 2);
         return .{ .mesh = .{ .positions = positions, .colors = colors, .rims = rims, .bridges = bridges }, .style = style };
+    }
+
+    /// The biome that colours `t` (`Biomes.cellOf`).
+    fn biomeOf(w: *Writer, t: Chunk.Tri) Biomes.Biome {
+        const cell = Biomes.cellOf(&.{ t.a, t.b, t.c });
+        if (w.last) |l| if (l.cell.eql(cell)) return l.biome;
+        const biome = w.style.biomes.at(cell);
+        w.last = .{ .cell = cell, .biome = biome };
+        return biome;
     }
 
     /// Writes a run of tris: `faces` face tris, then `quad_tris` gap-quad
@@ -209,7 +230,7 @@ const Writer = struct {
             const pair: ?[2]Chunk.Tri = if (i >= faces and i < faces + quad_tris) quads[(i - faces) & ~@as(usize, 1) ..][0..2].* else null;
             const edges: ?Edges = if (pair) |q| quadEdges(q) else null;
             const aligned = if (pair) |q| quadAligned(q, edits) else i >= faces and junctionAligned(t, edits);
-            w.tri(up, w.style.color(avg, up.normal), edges, aligned);
+            w.tri(up, w.style.color(w.biomeOf(t), avg, up.normal), edges, aligned);
         }
     }
 
@@ -252,7 +273,7 @@ test "builds every terrain tri, wound counter-clockwise from above" {
     try testing.expectEqual(0xFF, m.colors[3]);
 }
 
-test "faces are flat-shaded at their cell's height colour" {
+test "faces are flat-shaded at their cell's height colour, in its biome" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
     const style: Style = .{};
     const m = try build(testing.allocator, chunk, no_edits, style);
@@ -260,7 +281,7 @@ test "faces are flat-shaded at their cell's height colour" {
     const cell = chunk.cells[0];
     // A flat face: normal straight up, fully lit by the sun's vertical part.
     const i = 0; // cell 0's first vertex
-    try testing.expectEqual(style.flatColor(cell.height), std.mem.readInt(u32, m.colors[i * 4 ..][0..4], .big));
+    try testing.expectEqual(style.faceColor(cell.hex(), cell.height), std.mem.readInt(u32, m.colors[i * 4 ..][0..4], .big));
 }
 
 test "rims: lines only in gap quads, each vertex on one of the quad's rims" {
@@ -340,11 +361,41 @@ test "bounds hold the chunk, from the ground to its highest cell" {
     try testing.expect(b.max.x - b.min.x > 0 and b.max.z - b.min.z > 0);
 }
 
-test "partition lines stand out from the darkest ground" {
+test "partition lines stand out from every biome's darkest ground" {
     // The lowest ground colour, turned fully from the sun.
     const style: Style = .{};
-    const darkest = palette.shade(palette.ground(0), style.ambient);
-    try testing.expect(palette.luma(palette.line) * 1.5 < palette.luma(darkest));
+    for (std.enums.values(Biomes.Biome)) |b| {
+        const darkest = palette.shade(palette.ground(b, 0), style.ambient);
+        try testing.expect(palette.luma(palette.line) * 1.5 < palette.luma(darkest));
+    }
+}
+
+fn hasBorder(chunk: Chunk, biomes: Biomes) bool {
+    const first = biomes.at(chunk.cells[0].hex());
+    for (chunk.cells) |c| if (biomes.at(c.hex()) != first) return true;
+    return false;
+}
+
+test "across a border every part has one biome, the one its props get; a dug cell keeps its own" {
+    // Which part (`Part.of`) each tri of a cell's `tri_sequence` belongs to.
+    const part_of = [Chunk.tri_sequence]u8{ 0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 5 };
+    var copy = test_data.chunk_bytes.*;
+    const chunk = try Chunk.parse(&copy);
+    const style: Style = for (0..1000) |seed| {
+        const biomes: Biomes = .{ .seed = @intCast(seed) };
+        if (hasBorder(chunk, biomes)) break .{ .biomes = biomes };
+    } else return error.NoBorder;
+    const dug: Hex = .{ .q = 1, .r = 1 };
+    for ([_][]const Hex{ &.{}, &.{dug} }) |edited| {
+        if (edited.len > 0) try setHeights(&chunk, edited, 0.123);
+        const m = try build(testing.allocator, chunk, EditedCells{ .list = edited }, style);
+        defer m.deinit(testing.allocator);
+        for (chunk.cells, 0..) |cell, i| for (chunk.cellTris(i), part_of, 0..) |t, part, j| {
+            const want = style.color(style.biomes.ofPart(cell.hex(), part), (t.a.y + t.b.y + t.c.y) / 3, upFacing(t).normal);
+            const got = std.mem.readInt(u32, m.colors[(i * Chunk.tri_sequence + j) * 12 ..][0..4], .big);
+            try testing.expectEqual(want >> 8, got >> 8); // the alpha is the aligned flag
+        };
+    }
 }
 
 const EditedCells = test_data.EditedCells;

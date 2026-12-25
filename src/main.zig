@@ -203,13 +203,13 @@ fn frame() void {
         };
         // The old top bursts out as the cell drops; a new seed per dig.
         if (old_rim) |rim| {
-            _ = game.burst.spawn(world, .init(rim, TerrainStream.style.flatColor(rim[0].y), burst_seed.next()));
+            _ = game.burst.spawn(world, .init(rim, stream.style().faceColor(c, rim[0].y), burst_seed.next()));
             verdict = stream.canDig(c); // the shovel and dig button show the dug cell's new state
         }
     };
     const at = ecs.get(world, player, game.player.Position).?.at;
     stream.update(at.x, at.z, .{});
-    outline.update(world, TerrainStream.style);
+    outline.update(world, stream.style());
 
     rl.beginDrawing();
     defer rl.endDrawing();
