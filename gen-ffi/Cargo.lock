@@ -21,7 +21,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 [[package]]
 name = "flora-core"
 version = "0.1.0"
-source = "git+https://github.com/dynnamitt/fractal-flora-rs?rev=29e15178fbf294d74bd0b5368fa37119c2519bfb#29e15178fbf294d74bd0b5368fa37119c2519bfb"
+source = "git+https://github.com/dynnamitt/fractal-flora-rs?rev=f57411a1b4c8c6df05a3651123af524dc9826a4a#f57411a1b4c8c6df05a3651123af524dc9826a4a"
 dependencies = [
  "libm",
  "serde",
@@ -36,6 +36,7 @@ dependencies = [
  "flora-core",
  "glam",
  "hexx",
+ "serde_json",
 ]
 
 [[package]]

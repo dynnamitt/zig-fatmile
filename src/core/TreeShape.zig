@@ -13,7 +13,24 @@ const Vec3 = @import("vec.zig").Vec3;
 const TreeShape = @This();
 
 /// The species, in the order of flora.rs's `KINDS`.
-pub const Species = enum(u8) { pine, broadleaf };
+pub const Species = enum(u8) {
+    pine,
+    broadleaf,
+    // The young ones, of the undergrowth (`undergrowth.kinds`, same order).
+    young_pine,
+    crooked_pine,
+    juniper,
+    creeper,
+    sapling,
+    whip,
+    bush,
+    willow,
+    herb,
+    tuft,
+
+    pub const first_young = 2;
+    pub const count = std.enums.values(Species).len;
+};
 
 /// Its trunk and branches as tris.
 pub const Wood = struct {

@@ -38,6 +38,9 @@ pub const shroom_seed: u32 = 389;
 pub const tree_seed: u32 = 613;
 /// Seeds the clumps within the woods. The game's own, too.
 pub const tree_clump_seed: u32 = 713;
+/// Seeds where the undergrowth stands (`undergrowth`), and its species' patches,
+/// which count up from it. The game's own, too.
+pub const undergrowth_seed: u32 = 907;
 /// Seeds which biome lies where (`Biomes`). The game's own, too.
 pub const biome_seed: u32 = 829;
 
@@ -59,6 +62,7 @@ pub const Seeds = struct {
     tree: u32 = tree_seed,
     tree_clump: u32 = tree_clump_seed,
     biome: u32 = biome_seed,
+    undergrowth: u32 = undergrowth_seed,
 
     /// The seeds of world `number`: those above, all moved by the same mixed
     /// amount, 0 for `default_seed`. They stay as far apart as they are, which

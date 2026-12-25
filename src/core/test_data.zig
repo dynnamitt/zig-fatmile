@@ -6,35 +6,68 @@
 const std = @import("std");
 const CellField = @import("CellField.zig");
 const Chunk = @import("Chunk.zig");
+const Forest = @import("Forest.zig");
 const Hex = @import("Hex.zig");
 const Species = @import("TreeShape.zig").Species;
+const placed_trees = @import("trees.zig");
 const world = @import("world.zig");
 
 pub const chunk_bytes = @embedFile("chunk_0_0");
 /// The cells of chunk 0,0 and the 6 round it (`ac_cells_round`).
 pub const cells_round_bytes = @embedFile("cells_round_0_0");
 /// A few trees of each species in turn, as `fl_tree` gives them.
-pub const trees: [2 * trees_per_species][]const u8 = split: {
-    const all = @embedFile("trees");
-    var out: [2 * trees_per_species][]const u8 = undefined;
+pub const trees = split(Species.first_young * trees_per_species, @embedFile("trees"));
+/// Likewise of each young species.
+const undergrowth = split((Species.count - Species.first_young) * plants_per_species, @embedFile("undergrowth"));
+const trees_per_species = 6;
+const plants_per_species = 2;
+
+/// The `n` plants of a fixture, each after its length.
+fn split(comptime n: usize, comptime all: []const u8) [n][]const u8 {
+    var out: [n][]const u8 = undefined;
     var at: usize = 0;
     for (&out) |*t| {
         const len = Chunk.readInt(u32, all, at);
         t.* = all[at + 4 ..][0..len];
         at += 4 + len;
     }
-    if (at != all.len) @compileError("trees.bin holds another number of trees");
-    break :split out;
-};
-const trees_per_species = 6;
+    if (at != all.len) @compileError("a fixture holds another number of plants");
+    return out;
+}
 
 /// Stands in for `fl_tree` where trees are grown (`Forest`): any seed gives
-/// one of `trees`, of the species asked for.
+/// one of the fixtures' plants, of the species asked for.
 pub const Grower = struct {
     pub fn grow(_: Grower, species: Species, seed: u32) ?[]const u8 {
-        return trees[@backingInt(species) * trees_per_species + seed % trees_per_species];
+        const i = @backingInt(species);
+        if (i >= Species.first_young) return undergrowth[(i - Species.first_young) * plants_per_species + seed % plants_per_species];
+        return trees[i * trees_per_species + seed % trees_per_species];
     }
     pub fn free(_: Grower, _: []const u8) void {}
+};
+
+/// The trees over chunk 0,0, grown by `Grower`.
+pub const Woods = struct {
+    forest: Forest,
+    list: std.ArrayListUnmanaged(placed_trees.Planted) = .empty,
+    /// How many of them, the first, stand on the chunk itself.
+    own: usize = 0,
+
+    pub fn init(settings: placed_trees.Settings) !Woods {
+        var w: Woods = .{ .forest = .init(std.testing.allocator, settings) };
+        errdefer w.deinit();
+        try w.forest.add(.zero, try .init(.zero, cells_round_bytes));
+        while (!w.forest.ready(.zero)) try w.forest.growNext(.zero, Grower{});
+        w.own = try w.forest.over(.zero, std.testing.allocator, &w.list);
+        return w;
+    }
+    pub fn deinit(w: *Woods) void {
+        w.list.deinit(std.testing.allocator);
+        w.forest.deinit();
+    }
+    pub fn grove(w: *const Woods) placed_trees.Grove {
+        return .{ .trees = w.list.items };
+    }
 };
 
 /// Noise levels (`Fbm.level`) that every point is past: a full 1 everywhere.

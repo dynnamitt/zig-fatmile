@@ -50,10 +50,12 @@ pub const Intent = struct {
     look_rate: [2]f32 = .{ 0, 0 },
 };
 
-/// What `walk` reads: the ground and the shrooms standing on it.
+/// What `walk` reads: the ground, the trunks and shrooms standing on it, and the
+/// undergrowth.
 pub const Surroundings = struct {
     ground: core.ground.Ground,
     blockers: *const core.Blockers,
+    brush: *const core.Brush,
 };
 
 pub fn register(world: *ecs.world_t, around: *const Surroundings) void {
@@ -119,13 +121,15 @@ fn steer(it: *ecs.iter_t, intents: []Intent, looks: []Look, vels: []Velocity) vo
 }
 
 /// Moves along the velocity under the ground rule, round the shrooms
-/// (`core.ground.walk` with `core.Blockers`, standing head), and smooths the eye.
+/// (`core.ground.walk` with `core.Blockers`, standing head), slower through the
+/// undergrowth (`core.Brush`), and smooths the eye.
 fn walk(it: *ecs.iter_t, positions: []Position, prevs: []Previous, eyes: []Eye, vels: []const Velocity) void {
     const around: *const Surroundings = @ptrCast(@alignCast(it.ctx.?));
     const dt = it.delta_time;
     for (positions, prevs, eyes, vels) |*pos, *prev, *eye, vel| {
         prev.* = .{ .at = pos.at, .eye_y = eye.y };
-        pos.at = core.ground.walk(around.ground, pos.at, vel.x * dt, vel.z * dt, max_climb, around.blockers, core.ground.head_height);
+        const run = dt * around.brush.paceAt(pos.at.x, pos.at.z);
+        pos.at = core.ground.walk(around.ground, pos.at, vel.x * run, vel.z * run, max_climb, around.blockers, core.ground.head_height);
         eye.y = motion.approach(eye.y, pos.at.y + eye_height, eye_rate, dt);
     }
 }
@@ -139,11 +143,12 @@ const Step = struct {
         return if (x < 1) 0 else self.step;
     }
     fn around(self: *const Step) Surroundings {
-        return .{ .ground = .of(Step, self), .blockers = &no_blockers };
+        return .{ .ground = .of(Step, self), .blockers = &no_blockers, .brush = &no_brush };
     }
 };
 
 const no_blockers: core.Blockers = .init(testing.allocator);
+const no_brush: core.Brush = .init(testing.allocator);
 
 fn testWorld(around: *const Surroundings) *ecs.world_t {
     const world = ecs.init();
@@ -237,7 +242,7 @@ test "no ground ahead: the player stays put" {
             return if (x < 0) 0 else null;
         }
     };
-    const g: Surroundings = .{ .ground = .of(Edge, &.{}), .blockers = &no_blockers };
+    const g: Surroundings = .{ .ground = .of(Edge, &.{}), .blockers = &no_blockers, .brush = &no_brush };
     const world = testWorld(&g);
     defer _ = ecs.fini(world);
     const e = spawn(world, .{ .x = -0.01, .y = 0, .z = 0 }, std.math.pi / 2.0);
@@ -279,11 +284,31 @@ test "walk stops at a youth's cap" {
     defer blockers.deinit();
     const youth: core.Shroom = .forTest(.youth, -8, 0, 0.2, 0.4, 0.5, 0.8);
     try blockers.set(core.Hex.fromWorld(-8, 0, core.world.hex_size).toLowerRes(core.world.chunk_radius), &.{}, &.{youth});
-    const g: Surroundings = .{ .ground = .of(Step, &s), .blockers = &blockers };
+    const g: Surroundings = .{ .ground = .of(Step, &s), .blockers = &blockers, .brush = &no_brush };
     const world = testWorld(&g);
     defer _ = ecs.fini(world);
     const e = spawn(world, .{ .x = -10, .y = 0, .z = 0 }, std.math.pi / 2.0);
     ecs.get_mut(world, e, Intent).?.walk = .{ 0, 1 };
     for (0..60) |_| _ = ecs.progress(world, step_dt);
     try testing.expectApproxEqAbs(-8 - 0.4 * @sqrt(3.0) / 2.0 - core.ground.body_radius, ecs.get(world, e, Position).?.at.x, 1e-3);
+}
+
+test "undergrowth slows the player but doesn't stop them" {
+    const s: Step = .{ .step = 0 };
+    var brush: core.Brush = .init(testing.allocator);
+    defer brush.deinit();
+    try brush.setForTest(-8, 0, 1);
+    var g = s.around();
+    g.brush = &brush;
+    const world = testWorld(&g);
+    defer _ = ecs.fini(world);
+    const e = spawn(world, .{ .x = -8, .y = 0, .z = 0 }, std.math.pi / 2.0);
+    ecs.get_mut(world, e, Intent).?.walk = .{ 0, 1 };
+    _ = ecs.progress(world, step_dt);
+    try testing.expectApproxEqAbs(-8 + core.Brush.pace * walk_speed * step_dt, ecs.get(world, e, Position).?.at.x, 1e-4);
+    for (0..59) |_| _ = ecs.progress(world, step_dt);
+    // Through it, and at full speed again.
+    try testing.expect(ecs.get(world, e, Position).?.at.x > -7);
+    const now = ecs.get(world, e, Position).?.at.x;
+    try testing.expectApproxEqAbs(walk_speed * step_dt, now - ecs.get(world, e, Previous).?.at.x, 1e-4);
 }

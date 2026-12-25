@@ -64,10 +64,12 @@ pub const shroom_margin: u32 = 0xC9A577FF;
 /// The pores under a cap, youngest age first: cream, yellow, olive.
 pub const shroom_pores = [4]u32{ 0xF0E8CCFF, 0xEDE3C0FF, 0xD8C060FF, 0x9A9A48FF };
 
-/// Trees (`tree_mesh`), by `TreeShape.Species`: the pine, the broadleaf.
-/// Bark a shade off the stones' plum; needles deep green, leaves rust.
-pub const tree_bark = [2]u32{ 0x6B4636FF, 0x77685EFF };
-pub const tree_leaves: u32 = 0xB8632EFF; // the broadleaf's
+/// Trees and young plants (`tree_mesh`), by `TreeShape.Species`: the pine, the
+/// broadleaf, then the undergrowth. Bark a shade off the stones' plum, the
+/// herbs' stalks green; needles deep green, the broadleaf's leaves rust.
+pub const tree_bark = [12]u32{ 0x6B4636FF, 0x77685EFF, 0x7A5240FF, 0x6B4636FF, 0x7B5A48FF, 0x7B5A48FF, 0x84756AFF, 0x8C6A5AFF, 0x6E5A50FF, 0x9A6B4AFF, 0x7E9150FF, 0x6F8F5CFF };
+/// Leaves by species; those of the needled ones are never drawn.
+pub const leaves = [12]u32{ 0, 0xB8632EFF, 0, 0, 0, 0, 0xD08A3CFF, 0xC4573AFF, 0x8E8B3CFF, 0x93A568FF, 0xA64F73FF, 0x3F9080FF };
 /// The pine's needles by age in years: new, grown, old; then those about to drop.
 pub const needles = [3]u32{ 0x7DA35CFF, 0x2F5B43FF, 0xC29A3AFF };
 pub const needle_dying: u32 = 0xA5432BFF;

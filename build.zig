@@ -53,6 +53,7 @@ pub fn build(b: *std.Build) !void {
     core_mod.addAnonymousImport("chunk_0_0", .{ .root_source_file = b.path("src/core/testdata/chunk_0_0.bin") });
     // A few grown trees and the cells round chunk 0,0, likewise.
     core_mod.addAnonymousImport("trees", .{ .root_source_file = b.path("src/core/testdata/trees.bin") });
+    core_mod.addAnonymousImport("undergrowth", .{ .root_source_file = b.path("src/core/testdata/undergrowth.bin") });
     core_mod.addAnonymousImport("cells_round_0_0", .{ .root_source_file = b.path("src/core/testdata/cells_round_0_0.bin") });
     // apicult's seam draw table, which gen-ffi keeps current (`drawn_table_is_current`).
     core_mod.addAnonymousImport("entangled_seam_drawn", .{ .root_source_file = b.path("src/core/testdata/entangled_seam_drawn.tsv") });

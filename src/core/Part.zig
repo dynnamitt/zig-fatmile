@@ -64,6 +64,18 @@ pub fn area(p: *const Part) f32 {
     return p.areaVector().length() / 2;
 }
 
+/// The height of its plane over world point `x`, `z`.
+/// @param n {Vec3} its `normal`.
+pub fn heightAt(p: *const Part, n: Vec3, x: f32, z: f32) f32 {
+    const c = p.corners[0];
+    return c.y - (n.x * (x - c.x) + n.z * (z - c.z)) / n.y;
+}
+
+/// The tangent of the slope of a plane with unit normal `n`.
+pub fn tanSlope(n: Vec3) f32 {
+    return @sqrt(@max(0, 1 - n.y * n.y)) / n.y;
+}
+
 /// The centre of its area.
 pub fn centroid(p: *const Part) Vec3 {
     const c = p.slice();

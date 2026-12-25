@@ -12,9 +12,12 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 apicult-desigual = { git = "https://github.com/dynnamitt/apicult-desigual-rs", rev = "ee7719ea6ae9ec4c852c26284ecfff68be31a8ff" }
-flora-core = { git = "https://github.com/dynnamitt/fractal-flora-rs", rev = "29e15178fbf294d74bd0b5368fa37119c2519bfb" }
+flora-core = { git = "https://github.com/dynnamitt/fractal-flora-rs", rev = "f57411a1b4c8c6df05a3651123af524dc9826a4a" }
 glam = "0.30"
 hexx = "0.24"
+
+[dev-dependencies]
+serde_json = "1"
 
 [profile.release]
 panic = "abort"

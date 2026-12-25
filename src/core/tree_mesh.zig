@@ -64,8 +64,10 @@ pub fn leastWidth(lod: Lod) f32 {
 /// width from afar: narrower the nearer, so it's as wide on screen all the way,
 /// while more of its tuft grow in, one by one, to cover as much. The prop shader
 /// (`render/props.zig`) does the same: change both together.
-pub fn needleWidth(lod: Lod, distance: f32, rank: usize) f32 {
-    const share = std.math.clamp(distance / near_distance, leastWidth(lod), 1);
+/// @param from {f32} where the near level starts: `near_distance` for trees,
+///   `undergrowth.near_distance` for young plants.
+pub fn needleWidth(lod: Lod, distance: f32, from: f32, rank: usize) f32 {
+    const share = std.math.clamp(distance / from, leastWidth(lod), 1);
     return share * std.math.clamp(far_needles / share - @as(f32, @floatFromInt(rank)), 0, 1);
 }
 
@@ -95,7 +97,7 @@ pub fn build(gpa: std.mem.Allocator, trees: []const Planted, lod: Lod, style: Ch
     for (trees) |planted| {
         const t = planted.tree;
         const kind = @backingInt(planted.shape.species);
-        w.prop(t.base, t.shade, null);
+        w.prop(t.base, t.shade, planted.size);
         const wood = woodOf(planted.shape, lod);
         for (wood.tris) |tri| {
             var v = wood.corners(tri);
@@ -112,7 +114,7 @@ pub fn build(gpa: std.mem.Allocator, trees: []const Planted, lod: Lod, style: Ch
                 }
             } else {
                 const tone = @as(f32, @floatFromInt(c.shade)) / 127.5 - 1;
-                const color = palette.scale(palette.tree_leaves, 1 + foliage_spread * tone);
+                const color = palette.scale(palette.leaves[kind], 1 + foliage_spread * tone);
                 w.card(base, t.toWorld(c.tip), c.width * t.radius, c.widest(), color);
             }
         }
@@ -160,7 +162,7 @@ test "a tuft's needles cover as much at any distance, and are the far ones where
     for ([_]Lod{ .near, .near_full }) |lod| for ([_]f32{ 1, 8, 10, 13.7, 22, near_distance, 60 }) |d| {
         var sum: f32 = 0;
         for (0..needles(lod)) |rank| {
-            const width = needleWidth(lod, d, rank);
+            const width = needleWidth(lod, d, near_distance, rank);
             if (d >= near_distance) try testing.expectEqual(@as(f32, if (rank < far_needles) 1 else 0), width);
             sum += width;
         }

@@ -30,7 +30,8 @@ const vs_body =
     \\uniform float sizeCull;
     \\uniform float hasCards;
     \\uniform vec2 dissolve;
-    \\uniform vec3 needles;
+    \\uniform vec2 needles;
+    \\uniform float needlesFrom;
     \\OUT vec4 color;
     \\OUT float fog;
     \\OUT float shown;
@@ -55,8 +56,8 @@ const vs_body =
     \\        // core.tree_mesh.needleWidth, for a near tuft's needles. By the
     \\        // tree's distance too, so all of it meets the far mesh as it is there.
     \\        if (vertexTangent.w > 0.0) {
-    \\            float share = clamp(max(d, length(eye)) / needles.x, needles.y, 1.0);
-    \\            aside *= share * clamp(needles.z / share - (vertexTangent.w - 1.0), 0.0, 1.0);
+    \\            float share = clamp(max(d, length(eye)) / needlesFrom, needles.x, 1.0);
+    \\            aside *= share * clamp(needles.y / share - (vertexTangent.w - 1.0), 0.0, 1.0);
     \\        }
     \\        vec3 side = cross(vertexTangent.xyz, eye);
     \\        p += side * (aside / max(length(side), 1e-6));
@@ -113,6 +114,7 @@ pub const Material = struct {
     show_range: c_int,
     has_cards: c_int,
     needles: c_int,
+    needles_from: c_int,
     arrows: arrows.Locs,
 
     /// Call after the window opens.
@@ -133,6 +135,7 @@ pub const Material = struct {
             .show_range = rl.getShaderLocation(shader, "showRange"),
             .has_cards = rl.getShaderLocation(shader, "hasCards"),
             .needles = rl.getShaderLocation(shader, "needles"),
+            .needles_from = rl.getShaderLocation(shader, "needlesFrom"),
             .arrows = .load(shader, arrows.rock_alpha),
         };
         m.setNeedles(.near);
@@ -142,8 +145,8 @@ pub const Material = struct {
     /// Sets the needles' widths up close for trees whose near meshes are at
     /// level `lod` (`core.tree_mesh.needleWidth`).
     pub fn setNeedles(m: Material, lod: core.tree_mesh.Lod) void {
-        const v: [3]f32 = .{ core.tree_mesh.near_distance, core.tree_mesh.leastWidth(lod), core.tree_mesh.far_needles };
-        rl.setShaderValue(m.material.shader, m.needles, &v, .vec3);
+        const v: [2]f32 = .{ core.tree_mesh.leastWidth(lod), core.tree_mesh.far_needles };
+        rl.setShaderValue(m.material.shader, m.needles, &v, .vec2);
     }
 
     pub fn unload(m: Material) void {
@@ -202,6 +205,8 @@ pub fn draw(pieces: []const Piece, frustum: core.Frustum, eye: core.Vec3, m: Mat
             .{ p.near, 0, near_to },
             .{ p.far, split, core.PropMesh.far_distance },
         };
+        // Where this piece's levels meet, its needles are as wide in both.
+        rl.setShaderValue(m.material.shader, m.needles_from, &@max(near_to, 1), .float);
         for (draws) |d| {
             const mesh = d[0] orelse continue;
             m.showRange(d[1], d[2]);
