@@ -81,7 +81,9 @@ pub fn stepAllowed(from_y: f32, to_y: f32, run: f32, max_climb: f32) bool {
 /// ground there. Each move tried is first pushed out of what blocks the
 /// walker (`blockers.pushOut`), so it slides round a shroom. A refused step
 /// tries each axis alone, so the walker slides along a cliff instead of
-/// sticking to it; if both are refused it stays.
+/// sticking to it; if both are refused it stays. A step uphill that lifts the
+/// head deep into something hanging there is refused too: the next one would
+/// throw the walker out to its side.
 /// @param g {Ground} the ground walked on.
 /// @param pos {Vec3} the feet, on the ground.
 /// @param dx {f32} the move along x, m.
@@ -98,7 +100,10 @@ pub fn walk(g: Ground, pos: Vec3, dx: f32, dz: f32, max_climb: f32, blockers: an
         const run = std.math.hypot(p[0] - pos.x, p[1] - pos.z);
         if (run == 0) continue;
         const y = g.heightAt(p[0], p[1]) orelse continue;
-        if (stepAllowed(pos.y, y, run, max_climb)) return .{ .x = p[0], .y = y, .z = p[1] };
+        if (!stepAllowed(pos.y, y, run, max_climb)) continue;
+        const free = blockers.pushOut(p[0], p[1], y, head);
+        if (std.math.hypot(free[0] - p[0], free[1] - p[1]) > std.math.hypot(dx, dz) + 1e-3) continue;
+        return .{ .x = p[0], .y = y, .z = p[1] };
     }
     return pos;
 }

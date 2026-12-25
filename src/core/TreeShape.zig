@@ -7,6 +7,7 @@
 //! against the ground to find a tree and turn whose branches touch nothing,
 //! and shrooms keep under it.
 const std = @import("std");
+const Aabb = @import("Aabb.zig");
 const Chunk = @import("Chunk.zig");
 const Hex = @import("Hex.zig");
 const Vec3 = @import("vec.zig").Vec3;
@@ -144,6 +145,38 @@ pub const bin_reach: f32 = bin_size * std.math.sqrt1_2;
 pub const trunk_lean: f32 = 0.09;
 const apothem = Hex.half_sqrt_3;
 
+/// What the game changes about one plant, on top of what its seed draws
+/// (`Pose` in flora.rs, which gen-ffi keeps the same: `pose.tsv`).
+pub const Pose = extern struct {
+    /// Times its gravity: above 1 its branches hang, and reach for the light
+    /// that much less; below 0 they rise.
+    droop: f32,
+    /// How far its trunk leans, and how far it bends one way, then the other,
+    /// in degrees, on top of its seed's.
+    lean: f32,
+    bend: f32,
+    /// How many times it bends.
+    bends: f32,
+};
+
+/// One stretch of the trunk: an upright cylinder round all of it, from `lo` up
+/// to `hi` over its foot. None has no height.
+pub const Section = struct { x: f32 = 0, z: f32 = 0, r: f32 = 0, lo: f32 = 0, hi: f32 = 0 };
+/// How many the trunk is cut into (`sections`): enough for a bent one.
+pub const n_sections = 24;
+
+/// The parts of a tree that hang over ground, each to clear it by its own
+/// measure; the fewest bins first.
+pub const Hang = enum {
+    /// The bare trunk, where it leans out past its hexagon by more than
+    /// `trunk_lean`.
+    bare,
+    /// The trunk above `trunk_height`.
+    leader,
+    /// The branches and the foliage.
+    crown,
+};
+
 species: Species,
 /// All of its wood, the trunk's tris first (`n_trunk` of them), up to its
 /// very tip.
@@ -153,12 +186,8 @@ n_trunk: usize,
 far: Wood,
 /// Its needles or leaves, the same near and far.
 cards: []align(1) const Card,
-/// The underside of the branches, the foliage and the trunk above
-/// `trunk_height`, lowest bin first.
-crown: []const Bin,
-/// Likewise the trunk's below it, where it leans out past its hexagon by more
-/// than `trunk_lean`.
-lean: []const Bin,
+/// The underside of each part, lowest bin first; empty until `keep`.
+under: std.EnumArray(Hang, []const Bin) = .initFill(&.{}),
 /// Farthest from the trunk's axis, foliage turned any way, and highest.
 reach: f32,
 height: f32,
@@ -195,8 +224,6 @@ pub fn read(bytes: []const u8) error{BadTree}!TreeShape {
         .n_trunk = n_trunk,
         .far = undefined,
         .cards = undefined,
-        .crown = &.{},
-        .lean = &.{},
         .reach = 0,
         .height = 0,
         .lowest = .{ .x = 0, .y = std.math.inf(f32), .z = 0 },
@@ -238,20 +265,21 @@ pub fn keep(s: TreeShape, gpa: std.mem.Allocator) error{OutOfMemory}!TreeShape {
     const bytes = try gpa.dupe(u8, s.bytes);
     errdefer gpa.free(bytes);
     out.view(bytes) catch unreachable; // `read` saw the same bytes
-    const crown: Grid = try .init(gpa, s.reach);
-    defer crown.deinit(gpa);
-    const lean: Grid = try .init(gpa, s.reach);
-    defer lean.deinit(gpa);
-    out.drape(crown, lean);
-    out.crown = try crown.lowestFirst(gpa);
-    errdefer gpa.free(out.crown);
-    out.lean = try lean.lowestFirst(gpa);
+    const half = binOf(s.reach) + 1;
+    const n_bins: usize = @intCast(4 * half * half);
+    const low = try gpa.alloc(f32, std.enums.values(Hang).len * n_bins);
+    defer gpa.free(low);
+    @memset(low, std.math.inf(f32));
+    var grids: std.EnumArray(Hang, Grid) = undefined;
+    for (&grids.values, 0..) |*g, i| g.* = .{ .low = low[i * n_bins ..][0..n_bins], .half = half };
+    out.drape(&grids);
+    errdefer for (out.under.values) |bins| gpa.free(bins);
+    for (&out.under.values, grids.values) |*bins, g| bins.* = try g.lowestFirst(gpa);
     return out;
 }
 
 pub fn deinit(s: TreeShape, gpa: std.mem.Allocator) void {
-    gpa.free(s.crown);
-    gpa.free(s.lean);
+    for (s.under.values) |bins| gpa.free(bins);
     gpa.free(s.bytes);
 }
 
@@ -278,19 +306,99 @@ fn take(comptime T: type, rest: *[]const u8, n: usize) error{BadTree}![]align(1)
     return std.mem.bytesAsSlice(T, rest.*[0..size]);
 }
 
-/// Lowers `crown` and `lean` to what the fields of those names hold.
-fn drape(s: TreeShape, crown: Grid, lean: Grid) void {
+/// The trunk's stretches, foot first, up to its very tip, past its first
+/// branch. It is cut along its line, not by height, and each strays and thins as
+/// much as the next: so one that runs nearly level is short, and holds little
+/// but wood.
+pub fn sections(s: TreeShape) [n_sections]Section {
+    var last: usize = 0;
+    for (s.near.tris[0..s.n_trunk]) |t| last = @max(last, t[0], t[1], t[2]);
+    const tube: Tube = .{ .corners = s.near.vertices[0..@min(last + 1, s.near.vertices.len)] };
+    var total: f32 = 0;
+    for (1..tube.rings()) |i| total += tube.stray(i);
+    var out: [n_sections]Section = @splat(.{});
+    for (&out, 0..) |*section, k| {
+        const from = total * (@as(f32, @floatFromInt(k)) / n_sections);
+        const to = total * (@as(f32, @floatFromInt(k + 1)) / n_sections);
+        var box: Aabb = .empty;
+        var strayed: f32 = 0;
+        for (1..tube.rings()) |i| {
+            if (tube.piece(i, from - strayed, to - strayed)) |corners| for (corners) |v| {
+                box = box.include(v);
+            };
+            strayed += tube.stray(i);
+        }
+        if (box.isEmpty()) continue; // no trunk at all
+        const middle = box.min.lerp(box.max, 0.5);
+        section.* = .{ .x = middle.x, .z = middle.z, .r = 0, .lo = box.min.y, .hi = box.max.y };
+        strayed = 0;
+        for (1..tube.rings()) |i| {
+            if (tube.piece(i, from - strayed, to - strayed)) |corners| for (corners) |v| {
+                section.r = @max(section.r, v.planDistance(middle));
+            };
+            strayed += tube.stray(i);
+        }
+    }
+    return out;
+}
+
+/// The trunk's tube: rings of 6 corners, foot first, the last one a ring or the
+/// single corner of the tree's tip.
+const Tube = struct {
+    corners: []align(1) const Vec3,
+
+    fn rings(t: Tube) usize {
+        return std.math.divCeil(usize, t.corners.len, 6) catch unreachable;
+    }
+
+    fn ring(t: Tube, i: usize) [6]Vec3 {
+        var out: [6]Vec3 = undefined;
+        for (&out, 0..) |*v, k| v.* = t.corners[@min(6 * i + k, t.corners.len - 1)];
+        return out;
+    }
+
+    /// How far the trunk goes sideways between ring `i` and the one before, and
+    /// how much thinner it gets.
+    fn stray(t: Tube, i: usize) f32 {
+        var middles: [2]Vec3 = @splat(.zero);
+        var radii: [2]f32 = undefined;
+        for (&middles, &radii, i - 1..) |*middle, *radius, at| {
+            const corners = t.ring(at);
+            for (corners) |v| middle.* = middle.add(v.scale(1.0 / 6.0));
+            radius.* = corners[0].sub(middle.*).length();
+        }
+        return middles[0].planDistance(middles[1]) + @abs(radii[0] - radii[1]);
+    }
+
+    /// The corners of the wood between ring `i` and the one before, cut across
+    /// where it has strayed `from` and `to` since that one; null if that is all
+    /// elsewhere.
+    fn piece(t: Tube, i: usize, from: f32, to: f32) ?[12]Vec3 {
+        const by = t.stray(i);
+        if (by < from or to < 0) return null;
+        const ends: [2]f32 = if (by > 0) .{ @max(from / by, 0), @min(to / by, 1) } else .{ 0, 1 };
+        var out: [12]Vec3 = undefined;
+        for (t.ring(i - 1), t.ring(i), 0..) |a, b, k| {
+            for (ends, 0..) |share, end| out[2 * k + end] = a.lerp(b, share);
+        }
+        return out;
+    }
+};
+
+/// Lowers `grids` to the undersides of their parts.
+fn drape(s: TreeShape, grids: *const std.EnumArray(Hang, Grid)) void {
+    const crown = grids.get(.crown);
     for (s.cards) |c| crown.lower(c.lowestKite());
     for (s.near.tris[s.n_trunk..]) |t| crown.lower(.of(s.near.corners(t)));
     for (s.near.tris[0..s.n_trunk]) |t| {
         const poly: Polygon = .of(s.near.corners(t));
-        crown.lower(poly.clip(.up, s.trunk_height));
-        const below = poly.clip(Vec3.up.scale(-1), -s.trunk_height);
+        grids.get(.leader).lower(poly.clip(.up, s.trunk_height));
+        const below = poly.below(s.trunk_height);
         if (below.n == 0) continue;
         // Past any side of its hexagon, widened by `trunk_lean`.
         for (0..6) |k| {
             const angle = std.math.pi / 3.0 * (@as(f32, @floatFromInt(k)) + 0.5);
-            lean.lower(below.clip(.{ .x = @cos(angle), .y = 0, .z = @sin(angle) }, apothem * (1 + trunk_lean)));
+            grids.get(.bare).lower(below.clip(.{ .x = @cos(angle), .y = 0, .z = @sin(angle) }, apothem * (1 + trunk_lean)));
         }
     }
 }
@@ -301,17 +409,6 @@ const Grid = struct {
     low: []f32,
     /// Bins from the trunk to each edge.
     half: i32,
-
-    fn init(gpa: std.mem.Allocator, reach: f32) error{OutOfMemory}!Grid {
-        const half = binOf(reach) + 1;
-        const low = try gpa.alloc(f32, @intCast(4 * half * half));
-        @memset(low, std.math.inf(f32));
-        return .{ .low = low, .half = half };
-    }
-
-    fn deinit(g: Grid, gpa: std.mem.Allocator) void {
-        gpa.free(g.low);
-    }
 
     /// Lowers every bin `poly` hangs over to its lowest point there.
     fn lower(g: Grid, poly: Polygon) void {
@@ -411,6 +508,11 @@ const Polygon = struct {
         return out;
     }
 
+    /// The part of it up to height `y`.
+    fn below(poly: Polygon, y: f32) Polygon {
+        return poly.clip(Vec3.up.scale(-1), -y);
+    }
+
     /// Its lowest corner's height, infinite if nothing is left of it.
     fn lowest(poly: Polygon) f32 {
         var y = std.math.inf(f32);
@@ -466,9 +568,14 @@ test "undersides: no branch, needle or trunk above the bare part is lower than i
         defer s.deinit(testing.allocator);
         var bins: std.AutoArrayHashMapUnmanaged([2]i32, f32) = .empty;
         defer bins.deinit(testing.allocator);
-        for (s.crown, 0..) |b, i| {
-            if (i > 0) try testing.expect(b.y >= s.crown[i - 1].y);
+        const crown = s.under.get(.crown);
+        for (crown, 0..) |b, i| {
+            if (i > 0) try testing.expect(b.y >= crown[i - 1].y);
             try bins.put(testing.allocator, .{ binOf(b.x), binOf(b.z) }, b.y);
+        }
+        for (s.under.get(.leader)) |b| {
+            const low = try bins.getOrPutValue(testing.allocator, .{ binOf(b.x), binOf(b.z) }, b.y);
+            low.value_ptr.* = @min(low.value_ptr.*, b.y);
         }
         for (0..s.near.tris.len + 2 * s.cards.len) |i| {
             // Wood, then foliage: its kite, both halves and all.
@@ -485,6 +592,52 @@ test "undersides: no branch, needle or trunk above the bare part is lower than i
             }
         }
     }
+}
+
+test "the trunk's stretches: all of it is in one, up to its tip, the first round its foot" {
+    for (test_data.trees) |bytes| {
+        const s = try parse(testing.allocator, bytes);
+        defer s.deinit(testing.allocator);
+        const trunk = s.sections();
+        try testing.expect(trunk[0].lo == 0 and trunk[0].r >= 1 and trunk[0].r < 1.5);
+        try testing.expect(trunk[n_sections - 1].hi > s.trunk_height);
+        for (s.near.tris[0..s.n_trunk]) |t| for (s.near.corners(t)) |v| {
+            for (trunk) |at| {
+                if (v.y >= at.lo - 1e-3 and v.y <= at.hi + 1e-3 and std.math.hypot(v.x - at.x, v.z - at.z) <= at.r + 1e-3) break;
+            } else return error.TrunkOutside;
+        };
+    }
+}
+
+test "stretches of a trunk that bends over hold little but wood" {
+    // Straight up, over in a quarter circle, then level.
+    const n = 12;
+    var corners: [6 * n]Vec3 = undefined;
+    var tris: [2 * 6 * (n - 1)][3]u16 = undefined;
+    for (0..n) |i| {
+        const over = std.math.pi / 2.0 * std.math.clamp((@as(f32, @floatFromInt(i)) - 1) / (n - 3), 0, 1);
+        const middle: Vec3 = switch (i) {
+            0 => .zero,
+            n - 1 => .{ .x = 12, .y = 8, .z = 0 },
+            else => .{ .x = 4 - 4 * @cos(over), .y = 4 + 4 * @sin(over), .z = 0 },
+        };
+        for (0..6) |k| {
+            const a = std.math.tau / 6.0 * @as(f32, @floatFromInt(k));
+            corners[6 * i + k] = middle.add(.{ .x = @cos(a) * @cos(over), .y = -@cos(a) * @sin(over), .z = @sin(a) });
+            if (i == 0) continue;
+            const at: u16 = @intCast(6 * (i - 1) + k);
+            const beside: u16 = @intCast(6 * (i - 1) + (k + 1) % 6);
+            tris[2 * (6 * (i - 1) + k)] = .{ at, at + 6, beside };
+            tris[2 * (6 * (i - 1) + k) + 1] = .{ beside, at + 6, beside + 6 };
+        }
+    }
+    var s: TreeShape = undefined;
+    s.near = .{ .vertices = &corners, .tris = &tris };
+    s.n_trunk = tris.len;
+    const trunk = s.sections();
+    // By height alone the last one would be 5 across; now half a stretch over the wood.
+    for (trunk) |at| try testing.expect(at.r <= 1 + 12.0 / @as(f32, n_sections) / 2.0 + 0.01);
+    try testing.expectApproxEqAbs(12, trunk[n_sections - 1].x + trunk[n_sections - 1].r, 0.7);
 }
 
 /// A card's tip and widest corners, seen from the way of `eye`.
@@ -507,6 +660,15 @@ test "garbled bytes are errors" {
     try testing.expectError(error.BadTree, parse(testing.allocator, b[0..8]));
     try testing.expectError(error.BadTree, parse(testing.allocator, b[0 .. b.len - 1]));
     try testing.expectError(error.BadTree, parse(testing.allocator, b[4..]));
+}
+
+test "a pose is laid out as flora.rs reads it" {
+    var lines = std.mem.tokenizeScalar(u8, test_data.pose_table, '\n');
+    inline for (@typeInfo(Pose).@"struct".field_names) |name| {
+        const at = std.fmt.comptimePrint("{s}\t{d}", .{ name, @offsetOf(Pose, name) });
+        try testing.expectEqualStrings(at, lines.next().?);
+    }
+    try testing.expectEqual(null, lines.next());
 }
 
 test "the species are gen-ffi's, in its order" {

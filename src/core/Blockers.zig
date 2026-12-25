@@ -1,5 +1,5 @@
 //! What the walker can't walk through: the trees' trunks (their branches
-//! hang above its head), and the shrooms, youth and older
+//! hang above its head, or are soft and low: `Brush`), and the shrooms, youth and older
 //! (infants are walked over, like stones), kept per chunk. The stream sets
 //! a chunk's when its props are placed or a dig clears some, and removes
 //! them when it unloads. `ground.walk` pushes each move out of them
@@ -95,6 +95,27 @@ pub const Blocker = struct {
         if (in[0] > in[1] or in[1] < 0) return null;
         return @max(in[0], 0);
     }
+
+    /// How far along a ray the first of `list` is met, or null (`hitAlong`).
+    pub fn firstAlong(list: []const Blocker, origin: Vec3, dir: Vec3) ?f32 {
+        var first: ?f32 = null;
+        for (list) |b| {
+            const d = b.hitAlong(origin, dir) orelse continue;
+            first = @min(first orelse d, d);
+        }
+        return first;
+    }
+
+    /// Pushes `p` out of each of `list` in turn (`pushedOut`).
+    /// @returns {bool} whether any did.
+    fn pushAll(list: []const Blocker, p: *[2]f32, feet: f32, head: f32) bool {
+        var pushed = false;
+        for (list) |b| {
+            p.* = b.pushedOut(p.*, feet, head) orelse continue;
+            pushed = true;
+        }
+        return pushed;
+    }
 };
 
 allocator: std.mem.Allocator,
@@ -162,14 +183,8 @@ pub fn pushOut(b: *const Blockers, x: f32, z: f32, feet: f32, head: f32) [2]f32 
     for (0..passes) |_| {
         var pushed = false;
         for (chunks) |c| {
-            for (c.trees) |t| {
-                p = t.blocker().pushedOut(p, feet, head) orelse continue;
-                pushed = true;
-            }
-            for (c.shrooms) |s| for (Blocker.ofShroom(s)) |bl| {
-                p = bl.pushedOut(p, feet, head) orelse continue;
-                pushed = true;
-            };
+            for (c.trees) |t| pushed = Blocker.pushAll(&t.blockers(), &p, feet, head) or pushed;
+            for (c.shrooms) |s| pushed = Blocker.pushAll(&Blocker.ofShroom(s), &p, feet, head) or pushed;
         }
         if (!pushed) break;
     }
@@ -269,6 +284,38 @@ test "a trunk stops the walker; its chunk's removal lets it through" {
     try testing.expectApproxEqAbs(-1.2 - ground.body_radius, walkFrom(&b, from, .{ step, 0 }, 100, ground.head_height).x, 1e-4);
     b.remove(.zero);
     try testing.expect(walkFrom(&b, from, .{ step, 0 }, 100, ground.head_height).x > 1);
+}
+
+test "walking uphill under a leaning trunk stops at it, with no jump to its side" {
+    const Hill = struct {
+        pub fn heightAt(_: *const @This(), x: f32, _: f32) ?f32 {
+            return 0.5 * x;
+        }
+    };
+    const hill: ground.Ground = .of(Hill, &.{});
+    var b: Blockers = .init(testing.allocator);
+    defer b.deinit();
+    // Leaning 45 degrees across the slope, 0.6 m thick.
+    var t: Tree = .forTest(0, 0, 0.6);
+    for (&t.trunk, 0..) |*s, k| {
+        const at = 0.4 * @as(f32, @floatFromInt(k));
+        s.* = .{ .z = at, .r = 1.2, .lo = at, .hi = at + 1 };
+    }
+    try b.set(.zero, &.{t}, &.{});
+    var stopped: usize = 0;
+    for (0..41) |i| {
+        const z = 1 + 0.05 * @as(f32, @floatFromInt(i));
+        var p: Vec3 = .{ .x = -3, .y = -1.5, .z = z };
+        for (0..200) |_| {
+            const q = ground.walk(hill, p, step, 0, 1, &b, ground.head_height);
+            try testing.expect(q.planDistance(p) <= 2 * step + 1e-2);
+            p = q;
+        }
+        stopped += @intFromBool(p.x < 0);
+        // It can always go back.
+        try testing.expect(ground.walk(hill, p, -step, 0, 1, &b, ground.head_height).x < p.x);
+    }
+    try testing.expect(stopped > 0);
 }
 
 test "a neighbour chunk's blockers count" {

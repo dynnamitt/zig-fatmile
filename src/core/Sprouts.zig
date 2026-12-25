@@ -3,7 +3,6 @@
 //! plant. `ready` once all are grown; those whose seeds all gave nothing are
 //! left out by then.
 const std = @import("std");
-const Brush = @import("Brush.zig");
 const Hex = @import("Hex.zig");
 const Plant = @import("Plant.zig");
 const Terrain = @import("Terrain.zig");
@@ -49,7 +48,7 @@ pub fn growNext(s: *Sprouts, grower: anytype) error{BadTree}!void {
     if (s.ready()) return;
     const i = s.grown.items.len;
     const p = s.plants.items[i];
-    const bytes = grower.grow(p.species, p.seed +% s.tried) orelse {
+    const bytes = grower.grow(p.species, p.seed +% s.tried, null) orelse {
         s.tried += 1;
         if (s.tried == undergrowth.max_seeds) s.skip();
         return;
@@ -60,13 +59,9 @@ pub fn growNext(s: *Sprouts, grower: anytype) error{BadTree}!void {
         return err;
     };
     const kind = undergrowth.kindOf(p.species);
-    s.grown.appendAssumeCapacity(.{ .tree = p.standing(shape, kind.buried), .shape = shape, .size = undergrowth.cull_size * p.height });
+    const tree = p.standing(shape, kind.buried);
+    s.grown.appendAssumeCapacity(.{ .tree = tree, .shape = shape, .size = undergrowth.cull_size * p.height, .wade = shape.reach * tree.radius });
     s.tried = 0;
-}
-
-/// Appends the grown ones seen from above, for `Brush.set`.
-pub fn circles(s: *const Sprouts, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Brush.Circle)) error{OutOfMemory}!void {
-    for (s.grown.items) |g| try out.append(gpa, .{ .x = g.tree.base.x, .z = g.tree.base.z, .r = g.shape.reach * g.tree.radius });
 }
 
 /// Leaves out the next plant.
@@ -108,10 +103,10 @@ fn plantOn(species: TreeShape.Species, cell: Hex) Plant {
 const Counting = struct {
     out: *usize,
     barren: TreeShape.Species,
-    pub fn grow(g: Counting, species: TreeShape.Species, seed: u32) ?[]const u8 {
+    pub fn grow(g: Counting, species: TreeShape.Species, seed: u32, pose: ?TreeShape.Pose) ?[]const u8 {
         if (species == g.barren) return null;
         g.out.* += 1;
-        return (test_data.Grower{}).grow(species, seed);
+        return (test_data.Grower{}).grow(species, seed, pose);
     }
     pub fn free(g: Counting, _: []const u8) void {
         g.out.* -= 1;

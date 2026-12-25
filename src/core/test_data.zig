@@ -8,7 +8,8 @@ const CellField = @import("CellField.zig");
 const Chunk = @import("Chunk.zig");
 const Forest = @import("Forest.zig");
 const Hex = @import("Hex.zig");
-const Species = @import("TreeShape.zig").Species;
+const TreeShape = @import("TreeShape.zig");
+const Species = TreeShape.Species;
 const placed_trees = @import("trees.zig");
 const world = @import("world.zig");
 
@@ -36,9 +37,9 @@ fn split(comptime n: usize, comptime all: []const u8) [n][]const u8 {
 }
 
 /// Stands in for `fl_tree` where trees are grown (`Forest`): any seed gives
-/// one of the fixtures' plants, of the species asked for.
+/// one of the fixtures' plants, of the species asked for, in no other pose.
 pub const Grower = struct {
-    pub fn grow(_: Grower, species: Species, seed: u32) ?[]const u8 {
+    pub fn grow(_: Grower, species: Species, seed: u32, _: ?TreeShape.Pose) ?[]const u8 {
         const i = @backingInt(species);
         if (i >= Species.first_young) return undergrowth[(i - Species.first_young) * plants_per_species + seed % plants_per_species];
         return trees[i * trees_per_species + seed % trees_per_species];
@@ -96,6 +97,9 @@ pub const seam_drawn_table = @embedFile("entangled_seam_drawn");
 /// gen-ffi's species in order, a line each: its name and its `max_reach`
 /// (kept by its `species_table_is_current`).
 pub const species_table = @embedFile("species");
+/// flora.rs's `Pose`, a line a field: its name and offset (kept by its
+/// `pose_table_is_current`).
+pub const pose_table = @embedFile("pose");
 
 /// No cell edited.
 pub const NoEdits = struct {

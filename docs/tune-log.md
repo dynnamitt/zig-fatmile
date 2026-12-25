@@ -24,15 +24,15 @@ keeps 3 (up to 37). The fog hides everything past `sky.fog_end` = 110 m.
 
 The fixture chunk, measured on 2026-12-02; stones and infants on 2026-12-21
 (before trees, which take a few of their places), trees on 2026-12-23, undergrowth on
-2026-12-25.
+2026-12-25, trees again that day, by biome (the chunk is yellow).
 
 | what | tris per unit | units in the chunk | tris in the chunk | drawn |
 |---|---|---|---|---|
 | terrain, own tris | 14 per cell | 127 cells | 1,778 | always, to the fog |
 | terrain, seam tris | — | 118 in the ring, a drawn subset | ≤ 118 | always |
-| trees, far | 1,350 on average here | 3 | 4,050 | always, to the fog |
-| trees, near | 3,162 on average here | 3 | 9,487 | within 30 m (+8 m kept) |
-| trees, near, full pine needles on | 3,790 on average here | 3 | 11,371 | instead of the above |
+| trees, far | 1,886 on average here | 3 | 5,658 | always, to the fog |
+| trees, near | 4,440 on average here | 3 | 13,321 | within 30 m (+8 m kept) |
+| trees, near, full pine needles on | 5,492 on average here | 3 | 16,477 | instead of the above |
 | undergrowth, far | 415 on average here, 540 over 19 chunks | 5 | 2,077 | sent to the fog; each shown to 100 m per m of its height |
 | undergrowth, near | 989 on average here, 1,060 over 19 chunks | 5 | 4,946 | within 15 m (+8 m kept) |
 | stones, far | 16 | 595 | 9,520 | sent to the fog; each shown to 250 × its reach |
@@ -55,8 +55,13 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 |---|---|---|---|
 | tris per tree | `KINDS` in flora.rs: each habit's `form.depth`, `kids` and above all `minR` (the thinnest twig, 0.18–0.3) | near about 3,200 on average (3,800 with full pine needles), far 1,670 | flora sweeps one tube per axis, twigs with 3 sides; a thicker `minR` ends the branches sooner. Dead stubs are cut out |
 | droop | `KINDS` in flora.rs: `gravity` | 0.1–0.3 | 0 tris; more droop and fewer pines fit the ground |
+| droop by biome | `Growth.biomes`: `droop`, times `gravity` | red -1–4, blue 1–12, else 1 | about 0 tris; CPU: 3.1 seeds a cell in red, 6.4 in blue, 2.3 in cyan |
+| bends by biome | `Growth.biomes`: `lean`, `bend`, `bends` | purple 0–20°, 35–110°, 1.5–5; else none | a bent trunk needs more rings: 6% more tris near, 15% far; 4.1 seeds a cell |
+| size by biome | `Growth.biomes`: `size` | yellow 0.33 | 0 tris: the same tree, smaller, and drawn to the fog all the same |
+| air under branches | `Growth.biomes`: `air`, of `ground.head_height` | blue 0.12, purple 0.5, yellow 0.33, else 1 | less: fewer seeds tried, more trees the walker wades through |
+| how strange | flora.rs: `Looks::strange`, for a tree with a pose of its own | past its species' `Looks`: 3/5 of the cards, foliage 0.15 lower and 0.25 further off the foot, 0.35 wider (over its height), 10 trunk radii shorter | CPU: tighter, and more seeds are refused |
 | crown | `trees.max_crown` | 16 m | wider than this and the seed is dropped; the most `CellField` allows |
-| seeds a cell | `trees.max_seeds` | 24 | CPU: 2.5 are tried on average; 1 of 503 cells stayed bare |
+| seeds a cell | `trees.max_seeds` | 24 | CPU: 2–6.4 are tried on average, by biome; none of 765 cells stayed bare. From the 13th on a pose goes back towards the plain tree |
 | seeds a frame | `TerrainStream.tree_seeds_per_frame` | 2 | CPU: at most 0.9 ms a seed natively. In the thickest woods a chunk waits up to 47 frames for its trees, still past the fog |
 | foliage | `KINDS` in flora.rs: `foliage` density, `perTip`; `widen` (45 for needles: how wide a tuft opens; 1.5 for leaves) | a tuft a needle card, 2 tris a leaf, turned to the eye by the shader (`PropMesh.asides`, 16 B a vertex) | `widen` costs fragments only, and a wider tuft needs more room over the ground |
 | needles a tuft | `tree_mesh.far_needles` (3), `near_needles` (6), `full_needles` (9) | 1 tri each | about 430 tufts a pine: each step of `far_needles` is 430 tris a pine to the fog, of the others 430 within 30 m, sent whole at any distance |
@@ -89,7 +94,7 @@ Ten young species, drawn as the trees are.
 | crowding | `undergrowth.crowding` | 0.45 of both reaches | higher: fewer plants in a clump |
 | under branches | `undergrowth.height_tries` | 4 | CPU: heights tried, down to the species' least, before a plant is left out |
 | which species | `undergrowth.kinds` (`pine`, `broadleaf`, `low`, `high`, `steepest`), `patch_scale`, `patch_levels`, `between_patches` | | a pine species costs the most up close, a tuft the least |
-| plant size | `undergrowth.kinds` (`height`), `height_bias` | 0.4–4 m | 0 tris: the same plant, larger; a taller one shows from further away |
+| plant size | `undergrowth.kinds` (`height`), `height_bias`, `most_of_tree` (0.5 of its tree) | 0.4–4 m | 0 tris: the same plant, larger; a taller one shows from further away |
 | tris per plant | `KINDS` in flora.rs, from the third on: `depth`, `kids`, `min_r`, `far_twig` | near about 1,060, far 540 | as for trees; `far_twig` drops the wood that foliage hides |
 | size cull | `undergrowth.cull_size` | 0.4 of the height, × `PropMesh.cull_per_metre` | vertices still run; saves fragments |
 | level of detail | `undergrowth.near_distance` | 15 m | half the trees' |
@@ -150,6 +155,26 @@ Ten young species, drawn as the trees are.
 | sky | — | `render/Sky.zig` | 2 tris | fragment cost: every uncovered pixel |
 
 ## Log
+
+### 2026-12-25: every biome its own trees
+
+- `Growth.biomes`: red trees vary in droop, blue ones hang, the most and the lowest, purple ones have leaning and
+  bent trunks, yellow ones are 0.33 of the size; cyan ones are as their seeds have them.
+- World 43's spawn chunks with every biome forced on them in turn, 153 cells each, average tris a tree
+  near / far: cyan 3,236 / 1,641, red 3,306 / 1,656, blue 3,120 / 1,594, purple 3,436 / 1,882, yellow
+  3,298 / 1,667. Trees on the chunks: 114 in each. Measured.
+- The lowest branch is 1.9 m over the foot on average in blue (71% of its trees reach below head height),
+  2.6 in purple, 3.1 in red, 3.2 in cyan, 1.0 in yellow, whose trees are small. Measured.
+- World 43 as it is, 19 chunks: 114 trees, 193,752 far (190,474 before), 375,407 if all were near
+  (367,793). Fixture chunk: 5,658 far (4,050), 13,321 near (9,487), on 3 cells as before: the
+  same with cyan forced on it, so not the biome's doing. A bare trunk may now lean
+  where only an upright one fitted, so a few cells grow an earlier seed (the 19 chunks all in
+  cyan: 192,541 far). Undergrowth there as before, 117,915 far
+  over the 19 chunks (118,231). Measured.
+- CPU: loading all 19 chunks at once, trees and all, takes 0.27 s natively in cyan, 0.7 in purple,
+  whose trunks are posed. Measured.
+- A trunk now blocks as 8 cylinders along its line (`TreeShape.n_sections`), not 1. Not measured.
+- Not measured: frame rate on a real GPU.
 
 ### 2026-12-25: undergrowth
 

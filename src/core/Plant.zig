@@ -43,7 +43,6 @@ pub fn standing(p: Plant, shape: TreeShape, buried: f32) Tree {
         .turn = p.turn,
         .base = .{ .x = p.at.x, .y = p.at.y - radius * (under + p.slope), .z = p.at.z },
         .radius = radius,
-        .trunk_height = shape.trunk_height * radius,
         .shade = p.shade,
     };
 }
