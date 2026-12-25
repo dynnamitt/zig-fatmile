@@ -55,13 +55,13 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 |---|---|---|---|
 | tris per tree | `KINDS` in flora.rs: each habit's `form.depth`, `kids` and above all `minR` (the thinnest twig, 0.18–0.3) | near about 3,200 on average (3,800 with full pine needles), far 1,670 | flora sweeps one tube per axis, twigs with 3 sides; a thicker `minR` ends the branches sooner. Dead stubs are cut out |
 | droop | `KINDS` in flora.rs: `gravity` | 0.1–0.3 | 0 tris; more droop and fewer pines fit the ground |
-| droop by biome | `Growth.biomes`: `droop`, times `gravity` | red -1–4, blue -5–12, else 1 | about 0 tris; CPU: 3.1 seeds a cell in red, 5.0 in blue, 2.3 in cyan |
+| droop by biome | `Growth.biomes`: `droop`, times `gravity` | red -1–4, blue 1–12, else 1 | about 0 tris; CPU: 3.1 seeds a cell in red, 6.4 in blue, 2.3 in cyan |
 | bends by biome | `Growth.biomes`: `lean`, `bend`, `bends` | purple 0–20°, 35–110°, 1.5–5; else none | a bent trunk needs more rings: 6% more tris near, 15% far; 4.1 seeds a cell |
 | size by biome | `Growth.biomes`: `size` | yellow 0.33 | 0 tris: the same tree, smaller, and drawn to the fog all the same |
-| air under branches | `Growth.biomes`: `air`, of `ground.head_height` | blue 0.3, purple 0.5, yellow 0.33, else 1 | less: fewer seeds tried, more trees the walker wades through |
+| air under branches | `Growth.biomes`: `air`, of `ground.head_height` | blue 0.12, purple 0.5, yellow 0.33, else 1 | less: fewer seeds tried, more trees the walker wades through |
 | how strange | flora.rs: `STRANGE`, past the species' `Looks` | for a tree with a pose of its own | CPU: tighter, and more seeds are refused |
 | crown | `trees.max_crown` | 16 m | wider than this and the seed is dropped; the most `CellField` allows |
-| seeds a cell | `trees.max_seeds` | 24 | CPU: 2–5 are tried on average, by biome; 1 of 765 cells stayed bare. From the 13th on a pose goes back towards the plain tree |
+| seeds a cell | `trees.max_seeds` | 24 | CPU: 2–6.4 are tried on average, by biome; none of 765 cells stayed bare. From the 13th on a pose goes back towards the plain tree |
 | seeds a frame | `TerrainStream.tree_seeds_per_frame` | 2 | CPU: at most 0.9 ms a seed natively. In the thickest woods a chunk waits up to 47 frames for its trees, still past the fog |
 | foliage | `KINDS` in flora.rs: `foliage` density, `perTip`; `widen` (45 for needles: how wide a tuft opens; 1.5 for leaves) | a tuft a needle card, 2 tris a leaf, turned to the eye by the shader (`PropMesh.asides`, 16 B a vertex) | `widen` costs fragments only, and a wider tuft needs more room over the ground |
 | needles a tuft | `tree_mesh.far_needles` (3), `near_needles` (6), `full_needles` (9) | 1 tri each | about 430 tufts a pine: each step of `far_needles` is 430 tris a pine to the fog, of the others 430 within 30 m, sent whole at any distance |
@@ -158,11 +158,13 @@ Ten young species, drawn as the trees are.
 
 ### 2026-12-25: every biome its own trees
 
-- `Growth.biomes`: red trees vary in droop, blue ones far more, purple ones have leaning and
+- `Growth.biomes`: red trees vary in droop, blue ones hang, the most and the lowest, purple ones have leaning and
   bent trunks, yellow ones are 0.33 of the size; cyan ones are as their seeds have them.
 - World 43's spawn chunks with every biome forced on them in turn, 153 cells each, average tris a tree
-  near / far: cyan 3,236 / 1,641, red 3,306 / 1,656, blue 3,325 / 1,652, purple 3,436 / 1,882, yellow
-  3,298 / 1,667. Trees on the chunks: 114, but 113 in blue. Measured.
+  near / far: cyan 3,236 / 1,641, red 3,306 / 1,656, blue 3,120 / 1,594, purple 3,436 / 1,882, yellow
+  3,298 / 1,667. Trees on the chunks: 114 in each. Measured.
+- The lowest branch is 1.9 m over the foot on average in blue (71% of its trees reach below head height),
+  2.6 in purple, 3.1 in red, 3.2 in cyan, 1.0 in yellow, whose trees are small. Measured.
 - World 43 as it is, 19 chunks: 114 trees, 193,752 far (190,474 before), 375,407 if all were near
   (367,793). Fixture chunk: 5,658 far (4,050), 13,321 near (9,487), on 3 cells as before: the
   same with cyan forced on it, so not the biome's doing. A bare trunk may now lean

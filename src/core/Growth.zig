@@ -32,7 +32,8 @@ pub const biomes: Table = .init(.{
     // The trees as they are.
     .cyan = .{},
     .red = .{ .droop = .{ -1, 4 } },
-    .blue = .{ .droop = .{ -5, 12 }, .air = 0.3 },
+    // The lowest hanging.
+    .blue = .{ .droop = .{ 1, 12 }, .air = 0.12 },
     .purple = .{ .lean = .{ 0, 20 }, .bend = .{ 35, 110 }, .bends = .{ 1.5, 5 }, .air = 0.5 },
     .yellow = .{ .size = 0.33, .air = 0.33 },
 });
@@ -78,13 +79,14 @@ test "poses stay in their biome's ranges, bend both ways, and go back to the pla
     }
 }
 
-test "cyan is the plain tree, blue droops over a wider range than red, yellow stays within a third" {
+test "cyan is the plain tree, blue only hangs and the most and the lowest, yellow stays within a third" {
     var rng: Rng = .init(1, .zero, 1);
     const plain: TreeShape.Pose = .{};
     const cyan = biomes.get(.cyan).pose(&rng, 0);
     try testing.expectEqual([3]f32{ plain.droop, plain.lean, @abs(plain.bend) }, .{ cyan.droop, cyan.lean, @abs(cyan.bend) });
     const red = biomes.get(.red).droop;
     const blue = biomes.get(.blue).droop;
-    try testing.expect(blue[0] < red[0] and blue[1] > red[1]);
+    try testing.expect(blue[0] >= plain.droop and blue[1] > red[1]);
+    for (std.enums.values(Biome)) |b| if (b != .blue) try testing.expect(biomes.get(.blue).air < biomes.get(b).air);
     try testing.expect(biomes.get(.yellow).size <= 0.33 * biomes.get(.cyan).size);
 }
