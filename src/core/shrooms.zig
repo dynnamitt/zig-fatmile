@@ -139,8 +139,8 @@ pub fn obstacleRng(s: Settings, cell: Hex) Rng {
 pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, grove: Grove, obstacles: []const Shroom, stone_list: *std.ArrayListUnmanaged(Stone), gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Shroom)) error{OutOfMemory}!void {
     var kept: usize = 0;
     for (stone_list.items) |st| {
-        if (grove.atTrunk(st.center, st.reach)) continue;
-        if (blocked(s, obstacles, st.center, st.reach, st.center.add(st.up.scale(st.height)).y)) continue;
+        if (grove.atTrunk(st.center, st.form.reach)) continue;
+        if (blocked(s, obstacles, st.center, st.form.reach, st.center.add(st.form.up.scale(st.form.height)).y)) continue;
         stone_list.items[kept] = st;
         kept += 1;
     }
@@ -182,7 +182,7 @@ fn overInfant(chunk: Chunk, st: Stone, shrooms: []const Shroom) bool {
     if (!stones.hangsOver(part, st)) return false;
     for (shrooms) |sh| {
         if (sh.isObstacle() or (sh.cell.eql(st.cell) and sh.part == st.part)) continue;
-        if (sh.center.sub(st.center).length() < sh.reach() + st.reach) return true;
+        if (sh.center.sub(st.center).length() < sh.reach() + st.form.reach) return true;
     }
     return false;
 }
@@ -418,7 +418,7 @@ const InfantPlacer = struct {
     /// part's stones and the infants already in it.
     fn clear(p: *const InfantPlacer, at: Vec3, reach: f32, margin: f32) bool {
         for (p.stones) |o| {
-            if (at.sub(o.center).length() < reach + o.reach + @max(margin, o.margin)) return false;
+            if (at.sub(o.center).length() < reach + o.form.reach + @max(margin, o.margin)) return false;
         }
         for (p.out.items[p.first..]) |o| {
             if (at.sub(o.center).length() < reach + o.reach() + margin) return false;
@@ -539,7 +539,7 @@ test "the fixture's shrooms: the same each build, where their rules allow" {
             try testing.expect(part.insideBy(&part.inward(n), sh.center, sh.reach() * 0.999));
             // Clear of every stone, its own part's or hanging over from another.
             for (a.stones.items) |st| {
-                try testing.expect(sh.center.sub(st.center).length() >= sh.reach() + st.reach - 1e-4);
+                try testing.expect(sh.center.sub(st.center).length() >= sh.reach() + st.form.reach - 1e-4);
             }
         }
     }
@@ -547,7 +547,7 @@ test "the fixture's shrooms: the same each build, where their rules allow" {
     var obstacles: std.ArrayListUnmanaged(Shroom) = .empty;
     defer obstacles.deinit(testing.allocator);
     for (a.shrooms.items) |sh| if (sh.isObstacle()) try obstacles.append(testing.allocator, sh);
-    for (a.stones.items) |st| try testing.expect(!blocked(s, obstacles.items, st.center, st.reach, st.center.add(st.up.scale(st.height)).y));
+    for (a.stones.items) |st| try testing.expect(!blocked(s, obstacles.items, st.center, st.form.reach, st.center.add(st.form.up.scale(st.form.height)).y));
     for (a.shrooms.items) |sh| if (!sh.isObstacle()) try testing.expect(!blocked(s, obstacles.items, sh.center, sh.reach(), sh.topY()));
     try testing.expect(counts[0] > 20);
     try testing.expect(counts[1] + counts[2] + counts[3] > 2);

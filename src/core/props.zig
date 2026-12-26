@@ -86,7 +86,7 @@ test "among trees: no stone or shroom meets a trunk, branch or leaf, and no plan
         try testing.expectEqual(g.trees.len > 0, placed.plants.items.len > 0);
         for (placed.plants.items) |p| try testing.expect(!g.atTrunk(p.at, p.reach() / 2));
         counts.* = .{ placed.stones.items.len, placed.shrooms.items.len };
-        for (placed.stones.items) |st| try testing.expect(!g.meets(st.center, st.reach, st.center.y + st.height));
+        for (placed.stones.items) |st| try testing.expect(!g.meets(st.center, st.form.reach, st.center.y + st.form.height));
         for (placed.shrooms.items) |sh| try testing.expect(!g.meets(sh.center, sh.reach(), sh.topY()));
     }
     try testing.expect(with[0] < without[0] and with[1] < without[1]);

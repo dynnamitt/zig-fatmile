@@ -104,8 +104,9 @@ const testing = std.testing;
 const Stone = core.Stone;
 
 fn testStone(i: usize) Stone {
-    const x: f32 = @floatFromInt(i);
-    return .{ .cell = .zero, .part = @intCast(i), .center = .{ .x = x, .y = 0, .z = 0 }, .up = core.Vec3.up, .outline = @splat(core.Vec3.zero), .reach = 0.2, .margin = 0, .height = 0.1, .inset = 0.6, .shade = 1 };
+    var s: Stone = .forTest(.{ .x = @floatFromInt(i), .y = 0, .z = 0 }, 0.2, 0.1);
+    s.part = @intCast(i);
+    return s;
 }
 
 fn testShroom(i: usize) core.Shroom {
