@@ -4,6 +4,7 @@
 //! convex outline, and that is pushed out by one width all the way round.
 //! `render/outline.zig` fills the outlines and draws the prop over them.
 const std = @import("std");
+const shroom = @import("shroom");
 const ChunkMesh = @import("ChunkMesh.zig");
 const PropMesh = @import("PropMesh.zig");
 const Shroom = @import("Shroom.zig");
@@ -67,7 +68,7 @@ pub fn of(gpa: std.mem.Allocator, prop: anytype, style: ChunkMesh.Style) error{O
     const mesh = try props.nearMesh(gpa, prop, style);
     return .{ .mesh = mesh, .split = switch (@TypeOf(prop)) {
         Stone => mesh.vertexCount() / 3,
-        Shroom => shroom_mesh.stemTris(shroom_mesh.Which.closeUp(prop).lod()),
+        Shroom => shroom.mesh.stemTris(shroom_mesh.Which.closeUp(prop).lod()),
         else => @compileError("not a prop"),
     } };
 }

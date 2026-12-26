@@ -8,7 +8,7 @@ const Species = @import("TreeShape.zig").Species;
 pub const background: u32 = 0x0E1414FF; // near-black teal
 pub const teal: u32 = 0x2E7E7EFF; // the page's alone
 pub const sand: u32 = 0xC8A878FF;
-/// Palest sand: the shovel's handle, shroom stems.
+/// Palest sand: the shovel's handle; shroom stems match it (`shroom.Species`).
 pub const cream: u32 = 0xE8DCB8FF;
 
 /// Partition lines between hexes; darker than any biome's lowest, shaded
@@ -55,16 +55,6 @@ pub const ground_ramps = std.enums.EnumArray(Biome, [3]u32).init(.{
     .yellow = .{ 0x7A6038FF, sand, 0xF0E0C8FF },
     .cyan = .{ 0x245E5EFF, 0x4FA0A0FF, 0xC4E4E4FF },
 });
-
-/// Shrooms (`shroom_mesh`, the steinsopp): a cream stem, its net band under the cap a little darker.
-pub const shroom_stem: u32 = cream;
-pub const shroom_net: u32 = 0xD2C196FF;
-/// Caps, youngest age first: tan to deep umber, darker with age.
-pub const shroom_caps = [4]u32{ 0xB59068FF, 0x8E5A34FF, 0x7A4426FF, 0x5E3220FF };
-/// A cap's paler margin blends towards this tan.
-pub const shroom_margin: u32 = 0xC9A577FF;
-/// The pores under a cap, youngest age first: cream, yellow, olive.
-pub const shroom_pores = [4]u32{ 0xF0E8CCFF, 0xEDE3C0FF, 0xD8C060FF, 0x9A9A48FF };
 
 /// Trees and young plants (`tree_mesh`), by `TreeShape.Species`: the pine, the
 /// broadleaf, then the undergrowth. Bark a shade off the stones' plum, the

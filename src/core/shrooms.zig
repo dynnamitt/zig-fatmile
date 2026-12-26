@@ -6,7 +6,7 @@
 //! stand among the infants.
 //!
 //! **Youth, adults and ancients** (`placeObstacles`): each cell rolls once per age, at
-//! `Species.Shape.odds` × the level at its centre, and takes the oldest age
+//! `ShroomPool.odds` × the level at its centre, and takes the oldest age
 //! it rolled that fits, at most one per cell. A shroom stands on one of its
 //! cell's parts (`Part`: the hex top, a gap quad or a junction) no steeper
 //! than its age's `max_slope`, its stem at least `stem_margin` inside the
@@ -47,15 +47,17 @@ const Hex = @import("Hex.zig");
 const Part = @import("Part.zig");
 const Rng = @import("geom").Rng;
 const Shroom = @import("Shroom.zig");
-const Species = @import("Species.zig");
+const ShroomPool = @import("ShroomPool.zig");
 const Stone = @import("Stone.zig");
 const Terrain = @import("Terrain.zig");
 const Vec3 = @import("geom").Vec3;
-const outline = @import("geom").outline;
 const scatter = @import("scatter.zig");
 const Grove = @import("trees.zig").Grove;
 const world = @import("world.zig");
+const Form = @import("shroom").Form;
+const Species = @import("shroom").Species;
 const Age = Species.Age;
+const Measures = Form.Measures;
 
 pub const Settings = struct {
     /// Where the patches are. Its seed also seeds every random draw.
@@ -98,12 +100,8 @@ pub const Settings = struct {
     }
 };
 
-/// How a stem strays from a regular hexagon, but for the age's own jitter.
-const stem_jitter: outline.Jitter = .{ .angle = 0, .reach = 0, .min_side = 1e-3, .attempts = 32 };
 /// Slack on a clumped infant's distance, as for stones.
 const clump_slack: f32 = 1e-3;
-/// The fraction of the top a cap is at least.
-const min_cap_height: f32 = 0.15;
 /// A regular hexagon's area over its reach squared.
 const hexagon_area: f32 = 1.5 * std.math.sqrt(3.0);
 /// The ages that `placeObstacles` places, oldest first: the order cells roll and
@@ -117,7 +115,7 @@ pub fn rolls(s: Settings, cell: Hex, rng: *Rng) [obstacle_ages.len]bool {
     const at = cell.toWorld(s.hex_size);
     const lv = s.noise.level(s.levels, at[0], at[1]);
     var out: [obstacle_ages.len]bool = undefined;
-    for (&out, obstacle_ages) |*o, age| o.* = rng.unit() < Species.of(s.species).shape(age).odds * lv;
+    for (&out, obstacle_ages) |*o, age| o.* = rng.unit() < ShroomPool.of(s.species, age).odds * lv;
     return out;
 }
 
@@ -214,7 +212,7 @@ pub fn placeObstacles(s: Settings, chunk: Chunk, edits: anytype, grove: Grove, g
     // Oldest first, then in cell order; each keeps clear of those before it.
     const first = out.items.len;
     for (obstacle_ages) |age| for (found.items) |b| {
-        if (b.age != age) continue;
+        if (b.form.age != age) continue;
         for (out.items[first..]) |o| {
             if (conflict(s, o, b)) break;
         } else try out.append(gpa, b);
@@ -224,9 +222,9 @@ pub fn placeObstacles(s: Settings, chunk: Chunk, edits: anytype, grove: Grove, g
 /// Whether `b` may not stand where it is beside `a`, which is as old or older.
 fn conflict(s: Settings, a: Shroom, b: Shroom) bool {
     const d = a.center.planDistance(b.center);
-    if (d >= a.cap_reach + b.cap_reach + s.cap_margin) return false;
+    if (d >= a.form.cap_reach + b.form.cap_reach + s.cap_margin) return false;
     // Wholly under `a`'s cap, clear of its stem.
-    return !(b.topY() <= a.undersideY() - s.cap_margin and d >= a.stem_reach + b.reach() + s.stem_margin);
+    return !(b.topY() <= a.undersideY() - s.cap_margin and d >= a.form.stem_reach + b.reach() + s.stem_margin);
 }
 
 /// Whether something at `at` reaching `reach` and topping out at `top_y`
@@ -235,8 +233,8 @@ fn conflict(s: Settings, a: Shroom, b: Shroom) bool {
 pub fn blocked(s: Settings, obstacles: []const Shroom, at: Vec3, reach: f32, top_y: f32) bool {
     for (obstacles) |b| {
         const d = b.center.planDistance(at);
-        if (d < b.stem_reach + reach + s.stem_margin) return true;
-        if (d < b.cap_reach + reach and top_y > b.undersideY() - s.cap_margin) return true;
+        if (d < b.form.stem_reach + reach + s.stem_margin) return true;
+        if (d < b.form.cap_reach + reach and top_y > b.undersideY() - s.cap_margin) return true;
     }
     return false;
 }
@@ -269,53 +267,35 @@ fn fitAge(s: Settings, chunk: Chunk, edits: anytype, grove: Grove, c: *const Cel
 
 /// An obstacle of `age` at plan point `at` of part `k` of a cell, if it fits.
 fn place(s: Settings, chunk: Chunk, edits: anytype, grove: Grove, c: *const CellParts, k: u8, age: Age, at: Vec3, size: f32, rng: *Rng) ?Shroom {
-    const sh = Species.of(s.species).shape(age);
+    const pool = ShroomPool.of(s.species, age);
     const part = &c.parts[k];
     const plan = &c.plans[k];
     const n = part.normal();
-    if (!sh.grows(n)) return null;
-    var d = dims(s, sh, size, rng);
+    if (!pool.grows(n)) return null;
+    var m: Measures = .draw(s.species, age, size, rng);
     const edges = plan.inward(Vec3.up);
-    if (!plan.insideBy(&edges, at, d.stem + s.stem_margin)) return null;
+    if (!plan.insideBy(&edges, at, m.stem + s.stem_margin)) return null;
     const base: Vec3 = .{ .x = at.x, .y = part.heightAt(n, at.x, at.z), .z = at.z };
-    const high = groundUnder(s, chunk, edits, base, d.cap) orelse return null;
-    const need = high + sh.clearance - base.y;
-    if (need > d.under) {
-        if (need > sh.raise_to) return null;
-        d.top += need - d.under;
-        d.under = need;
+    const high = groundUnder(s, chunk, edits, base, m.cap) orelse return null;
+    const need = high + pool.clearance - base.y;
+    if (need > m.under) {
+        if (need > pool.raise_to) return null;
+        m = m.raised(need);
     }
-    if (grove.meets(base, d.cap, base.y + d.top)) return null;
-    return make(s, age, c.cell, k, base, n, d, rng);
+    if (grove.meets(base, m.cap, base.y + m.top)) return null;
+    return make(s, age, c.cell, k, base, n, m, rng);
 }
 
-/// A shroom of `age` measuring `d`, standing at `base` on part `index` of
-/// `cell`, whose normal is `n`. Null if its stem found no outline.
-fn make(s: Settings, age: Age, cell: Hex, index: u8, base: Vec3, n: Vec3, d: Dims, rng: *Rng) ?Shroom {
-    const sp = Species.of(s.species);
-    var jitter = stem_jitter;
-    jitter.angle, jitter.reach = sp.shape(age).stem_jitter;
-    const turn = rng.range(.{ 0, std.math.tau });
-    const flat = outline.jittered(rng, jitter, turn, .{}) orelse return null;
-    // (u, v) counter-clockwise → world (x, z) with v along −z: the
-    // (e1, e2) frame `stones` maps its plane by, for e1 = +x.
-    var stem: [6]Vec3 = undefined;
-    for (&stem, flat) |*w, p| w.* = .{ .x = p[0] * d.stem, .y = 0, .z = -p[1] * d.stem };
+/// A shroom of `age` that measures `m`, standing at `base` on part `index`
+/// of `cell`, whose normal is `n`. Null if its stem found no outline.
+fn make(s: Settings, age: Age, cell: Hex, index: u8, base: Vec3, n: Vec3, m: Measures, rng: *Rng) ?Shroom {
+    const height = (base.y - s.min_height) / (s.max_height - s.min_height);
     return .{
-        .species = s.species,
-        .age = age,
+        .form = Form.init(s.species, age, m, height, rng) orelse return null,
         .cell = cell,
         .part = index,
         .center = base,
-        .stem = stem,
-        .stem_reach = d.stem,
-        .cap_reach = d.cap,
-        .cap_turn = rng.range(.{ 0, std.math.pi / 3.0 }),
-        .underside = d.under,
-        .top = d.top,
-        .sink = d.stem * Part.tanSlope(n),
-        .shade = rng.range(sp.shade),
-        .tone = sp.capTone((base.y - s.min_height) / (s.max_height - s.min_height), rng.unit()),
+        .sink = m.stem * Part.tanSlope(n),
     };
 }
 
@@ -375,33 +355,13 @@ comptime {
     for (Species.steinsopp.ages.values) |a| std.debug.assert(a.cap_reach[1] <= 1.5 * world.hex_size);
 }
 
-/// One shroom's measures, from its size draw.
-const Dims = struct { top: f32, cap: f32, stem: f32, under: f32 };
-
-fn dims(s: Settings, sh: *const Species.Shape, size: f32, rng: *Rng) Dims {
-    const spread = Species.of(s.species).spread;
-    const near = struct {
-        fn at(r: *Rng, t: f32, w: f32) f32 {
-            return std.math.clamp(t + (r.unit() - 0.5) * w, 0, 1);
-        }
-    }.at;
-    const top = std.math.lerp(sh.top[0], sh.top[1], near(rng, size, spread));
-    const cap = std.math.lerp(sh.cap_reach[0], sh.cap_reach[1], near(rng, size, spread));
-    const stem = cap / rng.range(sh.cap_per_stem);
-    const under = switch (sh.underside) {
-        .of_top => |f| top * rng.range(f),
-        .metres => |m| std.math.lerp(m[0], m[1], near(rng, size, spread)),
-    };
-    return .{ .top = top, .cap = cap, .stem = stem, .under = @min(under, top * (1 - min_cap_height)) };
-}
-
 /// Appends one part's infants to `out` (`scatter.fill`).
 /// @param part {Part} as it is now: it touches no edited cell.
 /// @param part_stones {[]const Stone} the part's stones.
 /// @param obstacles {[]const Shroom} every obstacle of the chunk (`placeObstacles`).
 fn infants(s: Settings, part: Part, cell: Hex, index: u8, part_stones: []const Stone, obstacles: []const Shroom, grove: Grove, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Shroom)) error{OutOfMemory}!void {
     const up = part.normal();
-    if (!Species.of(s.species).shape(.infant).grows(up)) return;
+    if (!ShroomPool.of(s.species, .infant).grows(up)) return;
     const area = part.fan()[part.n - 3];
     if (!(area > 0)) return;
     const mid = part.centroid();
@@ -438,20 +398,19 @@ const InfantPlacer = struct {
 
     pub fn place(p: *InfantPlacer, rng: *Rng, drawn: Drawn, spot: scatter.Spot, plane: *const scatter.Plane) error{OutOfMemory}!?f32 {
         const s = p.s.*;
-        const sh = Species.of(s.species).shape(.infant);
         const placed = p.out.items[p.first..];
-        const d, const at = for ([_]f32{ drawn.size, drawn.size * s.size_step }) |sz| {
-            const d = dims(s, sh, sz, rng);
-            const reach = @max(d.cap, d.stem);
+        const m, const at = for ([_]f32{ drawn.size, drawn.size * s.size_step }) |sz| {
+            const m: Measures = .draw(s.species, .infant, sz, rng);
+            const reach = m.reach();
             const at = switch (spot) {
                 .beside => |b| placed[b.index].center.add(b.dir.scale(placed[b.index].reach() + reach + drawn.margin + clump_slack)),
                 .at => |at| at,
             };
             if (plane.part.insideBy(&plane.edges, at, reach) and p.clear(at, reach, drawn.margin) and
-                !blocked(s, p.obstacles, at, reach, at.y + d.top) and !p.grove.atTrunk(at, reach)) break .{ d, at };
+                !blocked(s, p.obstacles, at, reach, at.y + m.top) and !p.grove.atTrunk(at, reach)) break .{ m, at };
         } else return null;
-        try p.out.append(p.gpa, make(s, .infant, p.cell, p.index, at, plane.up, d, rng) orelse return null);
-        return hexagon_area * d.cap * d.cap;
+        try p.out.append(p.gpa, make(s, .infant, p.cell, p.index, at, plane.up, m, rng) orelse return null);
+        return hexagon_area * m.cap * m.cap;
     }
 
     /// Whether an infant at `at` of `reach` and `margin` keeps clear of the
@@ -493,34 +452,6 @@ fn build(chunk: Chunk, edits: anytype) !Placed {
     errdefer p.deinit(testing.allocator);
     try @import("props.zig").forChunk(.{}, chunk, edits, .none, testing.allocator, &p);
     return p;
-}
-
-test "stems: convex, counter-clockwise from above, six different sides; older ones vary more" {
-    const s: Settings = .{};
-    const d: Dims = .{ .top = 1, .cap = 1, .stem = 0.5, .under = 0.6 };
-    var spread: [4]f32 = @splat(0);
-    for (std.enums.values(Age), 0..) |age, k| {
-        var made: usize = 0;
-        for (0..300) |i| {
-            var rng = Rng.init(11, .{ @intCast(i), @intCast(k) }, 0);
-            const o = (make(s, age, .zero, 0, Vec3.zero, Vec3.up, d, &rng) orelse continue).stem;
-            made += 1;
-            var far: f32 = 0;
-            var sides: [6]f32 = undefined;
-            for (o, 0..) |p, j| {
-                const next = o[(j + 1) % 6];
-                far = @max(far, p.length());
-                try testing.expectEqual(0, p.y);
-                try testing.expect(p.cross(next).dot(Vec3.up) > 0);
-                sides[j] = next.sub(p).length();
-            }
-            try testing.expectApproxEqAbs(0.5, far, 1e-5);
-            for (0..6) |x| for (x + 1..6) |y| try testing.expect(sides[x] != sides[y]);
-            spread[k] += (std.mem.max(f32, &sides) - std.mem.min(f32, &sides)) / 0.5;
-        }
-        try testing.expect(made > 295);
-    }
-    for (0..3) |k| try testing.expect(spread[k + 1] > spread[k] * 1.3);
 }
 
 test "rarity: infants' patches are common, then youth, adults, ancients" {
@@ -578,29 +509,29 @@ test "the fixture's shrooms: the same each build, where their rules allow" {
     try testing.expectEqualSlices(Stone, a.stones.items, b.stones.items);
 
     const s: Settings = .{};
-    const sp = Species.of(s.species);
     var counts: [4]usize = @splat(0);
     for (a.shrooms.items, 0..) |sh, i| {
-        counts[@backingInt(sh.age)] += 1;
-        const shape = sp.shape(sh.age);
+        counts[@backingInt(sh.form.age)] += 1;
+        const pool = ShroomPool.of(s.species, sh.form.age);
+        const cap_reach = Species.of(s.species).look(sh.form.age).cap_reach;
         const part = Part.ofCell(chunk, sh.cell, sh.part);
         const n = part.normal();
-        try testing.expect(shape.grows(n));
+        try testing.expect(pool.grows(n));
         // On the part, upright.
         try testing.expectApproxEqAbs(part.heightAt(n, sh.center.x, sh.center.z), sh.center.y, 1e-3);
-        try testing.expectApproxEqAbs(sh.stem_reach * Part.tanSlope(n), sh.sink, 1e-5);
-        try testing.expect(sh.underside < sh.top and sh.underside > 0);
-        try testing.expect(sh.cap_reach >= shape.cap_reach[0] and sh.cap_reach <= shape.cap_reach[1]);
+        try testing.expectApproxEqAbs(sh.form.stem_reach * Part.tanSlope(n), sh.sink, 1e-5);
+        try testing.expect(sh.form.underside < sh.form.top and sh.form.underside > 0);
+        try testing.expect(sh.form.cap_reach >= cap_reach[0] and sh.form.cap_reach <= cap_reach[1]);
         if (sh.isObstacle()) {
             var flat = part;
             for (flat.corners[0..flat.n]) |*c| c.y = 0;
             const edges = flat.inward(Vec3.up);
-            try testing.expect(flat.insideBy(&edges, sh.center, sh.stem_reach + s.stem_margin - 1e-4));
-            const high = groundUnder(s, chunk, NoEdits{}, sh.center, sh.cap_reach).?;
-            try testing.expect(sh.undersideY() >= high + shape.clearance - 1e-4);
+            try testing.expect(flat.insideBy(&edges, sh.center, sh.form.stem_reach + s.stem_margin - 1e-4));
+            const high = groundUnder(s, chunk, NoEdits{}, sh.center, sh.form.cap_reach).?;
+            try testing.expect(sh.undersideY() >= high + pool.clearance - 1e-4);
             for (a.shrooms.items[i + 1 ..]) |o| {
                 if (!o.isObstacle()) continue;
-                const older, const younger = if (@backingInt(sh.age) >= @backingInt(o.age)) .{ sh, o } else .{ o, sh };
+                const older, const younger = if (@backingInt(sh.form.age) >= @backingInt(o.form.age)) .{ sh, o } else .{ o, sh };
                 try testing.expect(!conflict(s, older, younger));
             }
         } else {

@@ -139,7 +139,7 @@ pub fn blocks(terrain: *const Terrain, cell: Hex, shroom: Shroom) bool {
 const testing = std.testing;
 const Chunk = @import("Chunk.zig");
 const props = @import("props.zig");
-const Species = @import("Species.zig");
+const Species = @import("shroom").Species;
 const stones = @import("stones.zig");
 const test_data = @import("test_data.zig");
 
@@ -326,7 +326,7 @@ test "blocks: youth, adults and ancients on a part the dig touches; never infant
         // Every age on the same real part: only the age decides.
         for (std.enums.values(Species.Age)) |age| {
             var sh = placed;
-            sh.age = age;
+            sh.form.age = age;
             const obstacle = sh.isObstacle();
             // Its own cell's dig always clears it.
             try testing.expectEqual(obstacle, blocks(&terrain, sh.cell, sh));

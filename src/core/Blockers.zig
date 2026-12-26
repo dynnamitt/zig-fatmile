@@ -56,8 +56,8 @@ pub const Blocker = struct {
     pub fn ofShroom(s: Shroom) [2]Blocker {
         const under = s.undersideY();
         return .{
-            .{ .x = s.center.x, .z = s.center.z, .r = s.stem_reach, .lo = s.center.y - s.sink, .hi = under },
-            .{ .x = s.center.x, .z = s.center.z, .r = s.cap_reach * @cos(std.math.pi / 6.0), .lo = under, .hi = s.topY() },
+            .{ .x = s.center.x, .z = s.center.z, .r = s.form.stem_reach, .lo = s.center.y - s.sink, .hi = under },
+            .{ .x = s.center.x, .z = s.center.z, .r = s.form.cap_reach * @cos(std.math.pi / 6.0), .lo = under, .hi = s.topY() },
         };
     }
 

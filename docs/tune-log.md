@@ -101,7 +101,7 @@ Ten young species, drawn as the trees are.
 | seeds a plant | `undergrowth.max_seeds` | 4 | CPU: then the plant is left out |
 | seeds a frame | `TerrainStream.sprout_seeds_per_frame` | 3 | CPU: 0.04–0.2 ms a seed natively, 0.9 at worst; a chunk shows its undergrowth once all of it is grown |
 
-## Shrooms (`core.shroom_mesh`, `core.shrooms`, `core.Species`)
+## Shrooms (`core.shroom_mesh`, `core.shrooms`, `core.ShroomPool`, `shroom.Species`)
 
 | knob | where | value | cost |
 |---|---|---|---|
@@ -112,7 +112,7 @@ Ten young species, drawn as the trees are.
 | near/far switch | `PropMesh.near_distance` | 20 m | shared with stones |
 | near mesh kept | `PropMesh.hysteresis` | 8 m | fewer rebuilds, more memory |
 | infant density | `shrooms.Settings.max_cover` (0.0075), `levels` ({0.55, 0.72}), `clump` (0.8), `small_bias` (1) | 270 infants in the fixture | the biggest shroom cost |
-| obstacle shroom odds | `Species.Shape.odds` | youth 0.65, adult 0.17, ancient 0.1 | few, cheap |
+| obstacle shroom odds | `ShroomPool.odds` | youth 0.65, adult 0.17, ancient 0.1 | few, cheap |
 | cap tone | `Species.tone` ({0.82, 1.15}), `tone_bias` (1) | 0 tris | a colour only |
 | props per frame | `TerrainStream.prop_loads_per_frame` | 1 chunk | CPU and upload per frame, not tris |
 

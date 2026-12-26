@@ -379,7 +379,7 @@ test "plants stand on every kind of ground, in and on it, clear of each other an
         try testing.expect(a.height >= kind.height[0] and a.height <= kind.height[1]);
         try testing.expect(a.cell.distance(.zero) > spawn_clear_rings);
         for (p.plants.items[i + 1 ..]) |b| try testing.expect(a.at.planDistance(b.at) >= crowding * (a.reach() + b.reach()));
-        for (p.obstacles.items) |b| try testing.expect(a.at.planDistance(b.center) >= b.stem_reach + a.reach() / 2);
+        for (p.obstacles.items) |b| try testing.expect(a.at.planDistance(b.center) >= b.form.stem_reach + a.reach() / 2);
         for (p.stones.items) |st| try testing.expect(a.at.planDistance(st.center) >= st.reach + stem_room);
         for (p.shrooms.items) |sh| if (!sh.isObstacle()) try testing.expect(a.at.planDistance(sh.center) >= sh.reach() + stem_room);
     }
