@@ -36,6 +36,7 @@ const Chunk = @import("Chunk.zig");
 const Part = @import("Part.zig");
 const Fbm = @import("Fbm.zig");
 const Rng = @import("geom").Rng;
+const rock = @import("rock");
 const outline = @import("geom").outline;
 const scatter = @import("scatter.zig");
 const Hex = @import("Hex.zig");
@@ -71,20 +72,11 @@ pub const Settings = struct {
     clump: f32 = 0.6,
     /// Steepest part that gets stones, in degrees from level.
     max_slope: f32 = 45,
-    /// Most a stone is stretched along one axis before it's scaled to its reach.
-    max_stretch: f32 = 1.6,
-    /// Top height, as a fraction of the reach.
-    height: [2]f32 = .{ 0.35, 0.7 },
-    /// Top outline, as a fraction of the base's.
-    inset: [2]f32 = .{ 0.55, 0.75 },
-    /// Light on a stone, as a fraction: each differs a little.
-    shade: [2]f32 = .{ 0.85, 1 },
     /// How far inside every edge of its part a stone's centre lies, as a
     /// fraction of its reach: 1 keeps it wholly on the part; less lets it
     /// hang over onto the next, for looser, less tidy clusters.
     inside: f32 = 0.5,
-    /// Failed tries in a row before a part takes no more stones; also tries
-    /// at a shape before a stone is dropped.
+    /// Failed tries in a row before a part takes no more stones.
     attempts: u32 = 12,
 
     /// The defaults, drawn from `seed`.
@@ -95,12 +87,6 @@ pub const Settings = struct {
     }
 };
 
-/// How far each corner's angle strays from a regular hexagon's, in radians.
-const angle_jitter: f32 = 0.18;
-/// How far each corner's distance strays, as a fraction of the reach.
-const reach_jitter: f32 = 0.2;
-/// Smallest difference between two side lengths, as a fraction of the reach.
-const min_side_difference: f32 = 0.02;
 /// Slack on a clumped stone's distance, in metres, so rounding never makes
 /// it touch the stone it was drawn beside.
 const clump_slack: f32 = 1e-3;
@@ -145,7 +131,7 @@ pub fn dropNearEdits(hex_size: f32, chunk: Chunk, edited: anytype, list: *std.Ar
 /// Whether `stone` hangs over the edge of `part`, its own: its centre lies
 /// less than its reach inside an edge.
 pub fn hangsOver(part: Part, stone: Stone) bool {
-    return !part.insideBy(&part.inward(stone.up), stone.center, stone.reach);
+    return !part.insideBy(&part.inward(stone.form.up), stone.center, stone.form.reach);
 }
 
 /// Whether a dig of `cell` clears `stone`, which lies on `part`: when its
@@ -171,7 +157,7 @@ fn nearCell(hex_size: f32, stone: Stone, cell: Hex) bool {
     const c = cell.toWorld(hex_size);
     const dx = stone.center.x - c[0];
     const dz = stone.center.z - c[1];
-    const r = stone.reach + touch_radius * hex_size;
+    const r = stone.form.reach + touch_radius * hex_size;
     return dx * dx + dz * dz < r * r;
 }
 
@@ -246,52 +232,31 @@ const Placer = struct {
             const at = switch (spot) {
                 .beside => |b| beside: {
                     const o = placed[b.index];
-                    break :beside o.center.add(b.dir.scale(o.reach + reach + @max(o.margin, d.margin) + clump_slack));
+                    break :beside o.center.add(b.dir.scale(o.form.reach + reach + @max(o.margin, d.margin) + clump_slack));
                 },
                 .at => |at| at,
             };
             if (plane.part.insideBy(&plane.edges, at, s.inside * reach) and clearOf(placed, at, reach, d.margin)) break .{ reach, at };
         } else return null;
-        const flat = shape(s.*, rng) orelse return null;
-        var base: [6]Vec3 = undefined;
-        for (&base, flat) |*o, f| o.* = plane.e1.scale(f[0] * reach).add(plane.e2.scale(f[1] * reach));
+        const mineral: rock.minerals.Kind = .basalt;
+        const base = rock.Form.drawBase(mineral, rng) orelse return null;
         try p.out.append(p.gpa, .{
+            .form = .init(mineral, base, reach, .{ .e1 = plane.e1, .e2 = plane.e2, .up = plane.up }, rng),
             .cell = p.cell,
             .part = p.index,
             .center = at,
-            .up = plane.up,
-            .outline = base,
-            .reach = reach,
             .margin = d.margin,
-            .height = reach * rng.range(s.height),
-            .inset = rng.range(s.inset),
-            .shade = rng.range(s.shade),
         });
-        return outline.area(flat) * reach * reach;
+        return outline.area(base) * reach * reach;
     }
 };
 
 /// Whether a stone at `p` of `reach` and `margin` keeps clear of `placed`.
 fn clearOf(placed: []const Stone, p: Vec3, reach: f32, margin: f32) bool {
     for (placed) |o| {
-        if (p.sub(o.center).length() < reach + o.reach + @max(margin, o.margin)) return false;
+        if (p.sub(o.center).length() < reach + o.form.reach + @max(margin, o.margin)) return false;
     }
     return true;
-}
-
-/// A random base outline for a stone of reach 1, in its plane's (e1, e2)
-/// axes (`outline.jittered`), stretched along a random axis. Null if
-/// `attempts` tries found none.
-fn shape(s: Settings, rng: *Rng) ?[6][2]f32 {
-    const stretch = rng.range(.{ 1, s.max_stretch });
-    const axis_angle = rng.range(.{ 0, std.math.tau });
-    const turn = rng.range(.{ 0, std.math.tau });
-    return outline.jittered(rng, .{
-        .angle = angle_jitter,
-        .reach = reach_jitter,
-        .min_side = min_side_difference,
-        .attempts = s.attempts,
-    }, turn, .{ .factor = stretch, .axis = .{ @cos(axis_angle), @sin(axis_angle) } });
 }
 
 const testing = std.testing;
@@ -317,21 +282,6 @@ fn median(gpa: std.mem.Allocator, values: []const f32) !f32 {
     return sorted[sorted.len / 2];
 }
 
-test "shapes: convex hexagons, counter-clockwise, six different sides, reach 1" {
-    const s: Settings = .{};
-    var made: usize = 0;
-    for (0..500) |i| {
-        var rng = Rng.init(7, .{ @intCast(i), 0 }, 0);
-        const o = shape(s, &rng) orelse continue;
-        made += 1;
-        try testing.expect(outline.isConvex(o) and outline.sidesDiffer(o, min_side_difference));
-        var far: f32 = 0;
-        for (o) |p| far = @max(far, @sqrt(p[0] * p[0] + p[1] * p[1]));
-        try testing.expectApproxEqAbs(1, far, 1e-5);
-    }
-    try testing.expect(made > 480);
-}
-
 test "every stone's centre lies `inside` its part, on it, and clear of the others" {
     var stones = try fixtureStones(NoEdits{});
     defer stones.deinit(testing.allocator);
@@ -342,23 +292,23 @@ test "every stone's centre lies `inside` its part, on it, and clear of the other
         const part: Part = .ofCell(chunk, st.cell, st.part);
         const n = part.normal();
         const c = part.slice();
-        try testing.expect(part.insideBy(&part.inward(n), st.center, s.inside * st.reach * 0.999));
+        try testing.expect(part.insideBy(&part.inward(n), st.center, s.inside * st.form.reach * 0.999));
         // On the part's plane, its axis the part's normal.
         try testing.expectApproxEqAbs(0, st.center.sub(c[0]).dot(n), 1e-3);
-        try testing.expectApproxEqAbs(1, st.up.dot(n), 1e-5);
-        try testing.expect(st.reach >= s.min_reach and st.reach <= s.max_reach);
+        try testing.expectApproxEqAbs(1, st.form.up.dot(n), 1e-5);
+        try testing.expect(st.form.reach >= s.min_reach and st.form.reach <= s.max_reach);
         try testing.expect(st.margin >= 0 and st.margin <= s.max_margin);
         var far: f32 = 0;
-        for (st.outline, 0..) |o, k| {
+        for (st.form.outline, 0..) |o, k| {
             far = @max(far, o.length());
-            try testing.expectApproxEqAbs(0, o.dot(st.up), 1e-4); // in the plane
+            try testing.expectApproxEqAbs(0, o.dot(st.form.up), 1e-4); // in the plane
             // Counter-clockwise round `up`.
-            try testing.expect(o.cross(st.outline[(k + 1) % 6]).dot(st.up) > 0);
+            try testing.expect(o.cross(st.form.outline[(k + 1) % 6]).dot(st.form.up) > 0);
         }
-        try testing.expectApproxEqAbs(st.reach, far, 1e-4);
+        try testing.expectApproxEqAbs(st.form.reach, far, 1e-4);
         for (stones.items[i + 1 ..]) |o| {
             if (o.cell.eql(st.cell) and o.part == st.part) {
-                try testing.expect(st.center.sub(o.center).length() >= st.reach + o.reach + @max(st.margin, o.margin) - 1e-4);
+                try testing.expect(st.center.sub(o.center).length() >= st.form.reach + o.form.reach + @max(st.margin, o.margin) - 1e-4);
             }
         }
     }
@@ -381,7 +331,7 @@ test "size and density don't depend on the part's kind" {
     };
     for (stones.items) |st| {
         const kind = @backingInt(Part.kind(st.part));
-        try reaches[kind].append(testing.allocator, st.reach);
+        try reaches[kind].append(testing.allocator, st.form.reach);
         if (cover(s, .ofCell(chunk, st.cell, st.part)) >= s.max_cover / 2) count[kind] += 1;
     }
     var all: std.ArrayListUnmanaged(f32) = .empty;
@@ -408,7 +358,7 @@ test "spacing varies: some stones nearly touch, others stand apart" {
         var nearest: ?f32 = null;
         for (stones.items, 0..) |b, j| {
             if (i == j or !a.cell.eql(b.cell) or a.part != b.part) continue;
-            const gap = a.center.sub(b.center).length() - a.reach - b.reach;
+            const gap = a.center.sub(b.center).length() - a.form.reach - b.form.reach;
             nearest = @min(nearest orelse gap, gap);
         }
         if (nearest) |g| try gaps.append(testing.allocator, g);
@@ -456,7 +406,7 @@ test "the same chunk gives the same stones" {
     defer a.deinit(testing.allocator);
     var b = try fixtureStones(NoEdits{});
     defer b.deinit(testing.allocator);
-    try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(a.items), std.mem.sliceAsBytes(b.items));
+    try testing.expectEqualSlices(Stone, a.items, b.items);
 }
 
 test "a dig clears just the stones a build with its edit leaves out" {

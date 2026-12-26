@@ -42,13 +42,13 @@ pub fn of(gpa: std.mem.Allocator, prop: anytype) error{OutOfMemory}!Hull {
     const normals = try gpa.alloc(Vec3, n);
     for (0..sides / 3) |t| positions[t * 3 ..][0..3].* = mesh.triangle(t);
     if (T == Stone) {
-        const base = prop.ring(.base);
+        const base = prop.form.ring(prop.center, .base);
         // Facing down, so it's drawn when seen from above.
         for (0..floor_tris) |k| positions[sides + k * 3 ..][0..3].* = .{ base[0], base[k + 2], base[k + 1] };
     }
     smooth(positions, normals);
     if (T == Stone) for (positions[sides..]) |*p| {
-        p.* = p.add(prop.up.scale(floor_lift));
+        p.* = p.add(prop.form.up.scale(floor_lift));
     };
     return .{ .positions = positions, .normals = normals };
 }

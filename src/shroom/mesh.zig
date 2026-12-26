@@ -112,47 +112,18 @@ const Axis = struct {
 
     /// `corners` (offsets from the axis) scaled by `k`, `y` above the base's centre.
     fn ring(a: Axis, corners: [6]Vec3, k: f32, y: f32) [6]Vec3 {
-        var out: [6]Vec3 = undefined;
-        for (&out, corners) |*o, p| o.* = a.center.add(p.scale(k)).add(Vec3.up.scale(y));
-        return out;
+        return geom.outline.ring(a.center, corners, k, Vec3.up.scale(y));
     }
 };
 
 const testing = std.testing;
 
-/// Counts the tris it is handed, and keeps how low and high they reach.
-const Probe = struct {
-    n: usize = 0,
-    lo: f32 = std.math.inf(f32),
-    hi: f32 = -std.math.inf(f32),
-
-    fn see(p: *Probe, points: []const Vec3) void {
-        for (points) |v| {
-            p.lo = @min(p.lo, v.y);
-            p.hi = @max(p.hi, v.y);
-        }
-    }
-    pub fn band(p: *Probe, lo: [6]Vec3, hi: [6]Vec3, _: u32) void {
-        p.see(&lo);
-        p.see(&hi);
-        p.n += 12;
-    }
-    pub fn gradient(p: *Probe, lo: [6]Vec3, hi: [6]Vec3, _: u32, _: u32) void {
-        p.band(lo, hi, 0);
-    }
-    pub fn fan(p: *Probe, apex: Vec3, ring: [6]Vec3, _: u32, _: bool) void {
-        p.see(&.{apex});
-        p.see(&ring);
-        p.n += 6;
-    }
-};
-
 test "any writer gets `tris` tris, from the sunk base to the cap's top" {
     for (std.enums.values(Species.Age)) |age| for (std.enums.values(Lod)) |lod| {
         const f: Form = .forTest(age, 0.4, 1.2, 1.2, 1.6);
-        var p: Probe = .{};
+        var p: geom.Probe = .{};
         write(&p, f, .{ .x = 3, .y = 2, .z = -1 }, 0.1, 0xFFFFFFFF, lod);
-        try testing.expectEqual(tris(lod), p.n);
+        try testing.expectEqual(tris(lod), p.tris);
         try testing.expectApproxEqAbs(baseY(f, 2, 0.1), p.lo, 1e-5);
         try testing.expectApproxEqAbs(3.6, p.hi, 1e-5);
     };
