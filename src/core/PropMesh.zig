@@ -243,11 +243,7 @@ test "when a chunk wants a mesh shown within some distance" {
 test "a writer lights each tri, tags it with its prop, and fills the mesh exactly" {
     var w: Writer = try .init(testing.allocator, 12, .{});
     w.prop(.{ .x = 2, .y = 0, .z = -1 }, 0.5, null);
-    var ring: [6]Vec3 = undefined;
-    for (&ring, 0..) |*p, i| {
-        const a = std.math.pi / 3.0 * @as(f32, @floatFromInt(i));
-        p.* = .{ .x = @cos(a), .y = 0, .z = -@sin(a) };
-    }
+    const ring = geom.outline.regular(1, 0);
     w.fan(.zero, ring, palette.sand, false);
     w.fan(.zero, ring, palette.sand, true);
     const m = w.finish();

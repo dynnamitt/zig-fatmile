@@ -239,11 +239,9 @@ const Placer = struct {
             if (plane.part.insideBy(&plane.edges, at, s.inside * reach) and clearOf(placed, at, reach, d.margin)) break .{ reach, at };
         } else return null;
         const mineral: rock.minerals.Kind = .basalt;
-        const m = rock.minerals.of(mineral);
-        const base = rock.Form.drawBase(m, rng) orelse return null;
+        const base = rock.Form.drawBase(mineral, rng) orelse return null;
         try p.out.append(p.gpa, .{
-            .form = .init(m, base, reach, .{ .e1 = plane.e1, .e2 = plane.e2, .up = plane.up }, rng),
-            .mineral = mineral,
+            .form = .init(mineral, base, reach, .{ .e1 = plane.e1, .e2 = plane.e2, .up = plane.up }, rng),
             .cell = p.cell,
             .part = p.index,
             .center = at,

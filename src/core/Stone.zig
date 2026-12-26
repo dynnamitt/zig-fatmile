@@ -1,4 +1,4 @@
-//! One stone in the world: its shape and mineral (`rock`) and where it lies, on
+//! One stone in the world: its shape (`rock.Form`) and where it lies, on
 //! a part of the terrain (a hex top, gap quad or junction, `Part`), its axis
 //! the part's normal. `stones` places them; `stone_mesh` builds their meshes.
 const rock = @import("rock");
@@ -7,7 +7,6 @@ const Vec3 = @import("geom").Vec3;
 const Stone = @This();
 
 form: rock.Form,
-mineral: rock.minerals.Kind,
 /// The cell owning the part the stone lies on.
 cell: Hex,
 /// That part's index in the cell (`Part.of`).
@@ -26,5 +25,5 @@ pub fn hitAlong(s: Stone, origin: Vec3, dir: Vec3) ?f32 {
 /// A stone on level ground at `center`, its base a regular hexagon with a
 /// corner towards +x: for tests elsewhere that need one of a given shape.
 pub fn forTest(center: Vec3, reach: f32, height: f32) Stone {
-    return .{ .form = .forTest(reach, height), .mineral = .basalt, .cell = .zero, .part = 0, .center = center, .margin = 0 };
+    return .{ .form = .forTest(reach, height), .cell = .zero, .part = 0, .center = center, .margin = 0 };
 }

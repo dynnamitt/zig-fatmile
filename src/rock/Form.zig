@@ -7,16 +7,17 @@
 //! `drawBase`, then `init`.
 const std = @import("std");
 const geom = @import("geom");
-const Mineral = @import("Mineral.zig");
+const minerals = @import("minerals.zig");
 const Rng = geom.Rng;
 const Vec3 = geom.Vec3;
 const Form = @This();
 
 /// The wall's top, as a fraction of `height`.
-pub const wall_height: f32 = 0.55;
+const wall_height: f32 = 0.55;
 /// The wall's top outline, as a fraction of the base's: it leans in a little.
-pub const wall_inset: f32 = 0.96;
+const wall_inset: f32 = 0.96;
 
+mineral: minerals.Kind,
 /// The plane's unit normal: the rock's axis.
 up: Vec3,
 /// The base's six corners as offsets from its centre, in the plane,
@@ -34,29 +35,33 @@ shade: f32,
 /// How a base strays from a regular hexagon.
 const jitter: geom.outline.Jitter = .{ .angle = 0.18, .reach = 0.2, .min_side = 0.02, .attempts = 12 };
 
-/// The plane a rock lies in: two unit axes at right angles, and its normal.
+/// The plane a rock lies in: two unit axes and its normal, a
+/// right-handed frame: a rising angle in (e1, e2) turns counter-clockwise
+/// round `up`.
 pub const Plane = struct { e1: Vec3, e2: Vec3, up: Vec3 };
 
 /// A random base of reach 1, in its plane's (e1, e2) axes, stretched along a
 /// random axis (`outline.jittered`). Null if no try gave one.
-pub fn drawBase(mineral: *const Mineral, rng: *Rng) ?[6][2]f32 {
-    const stretch = rng.range(.{ 1, mineral.max_stretch });
+pub fn drawBase(mineral: minerals.Kind, rng: *Rng) ?[6][2]f32 {
+    const stretch = rng.range(.{ 1, minerals.of(mineral).max_stretch });
     const axis = rng.range(.{ 0, std.math.tau });
     const turn = rng.range(.{ 0, std.math.tau });
     return geom.outline.jittered(rng, jitter, turn, .{ .factor = stretch, .axis = .{ @cos(axis), @sin(axis) } });
 }
 
 /// A rock on `base` (`drawBase`) scaled to `reach`, lying in `plane`.
-pub fn init(mineral: *const Mineral, base: [6][2]f32, reach: f32, plane: Plane, rng: *Rng) Form {
+pub fn init(mineral: minerals.Kind, base: [6][2]f32, reach: f32, plane: Plane, rng: *Rng) Form {
     var out: [6]Vec3 = undefined;
     for (&out, base) |*o, p| o.* = plane.e1.scale(p[0] * reach).add(plane.e2.scale(p[1] * reach));
+    const m = minerals.of(mineral);
     return .{
+        .mineral = mineral,
         .up = plane.up,
         .outline = out,
         .reach = reach,
-        .height = reach * rng.range(mineral.height),
-        .inset = rng.range(mineral.inset),
-        .shade = rng.range(mineral.shade),
+        .height = reach * rng.range(m.height),
+        .inset = rng.range(m.inset),
+        .shade = rng.range(m.shade),
     };
 }
 
@@ -70,10 +75,7 @@ pub fn ring(s: Form, center: Vec3, r: Ring) [6]Vec3 {
         .wall => .{ wall_inset, wall_height * s.height },
         .top => .{ s.inset, s.height },
     };
-    const lift = s.up.scale(rise);
-    var out: [6]Vec3 = undefined;
-    for (&out, s.outline) |*p, o| p.* = center.add(o.scale(scale)).add(lift);
-    return out;
+    return geom.outline.ring(center, s.outline, scale, s.up.scale(rise));
 }
 
 /// How far along a ray the rock at `center` (its near mesh's faces and its base) is first met.
@@ -121,22 +123,16 @@ const Span = struct {
 /// A rock lying level, its base a regular hexagon with a corner towards +x:
 /// for tests, here and elsewhere, that need one of a given shape.
 pub fn forTest(reach: f32, height: f32) Form {
-    var outline: [6]Vec3 = undefined;
-    for (&outline, 0..) |*o, i| {
-        const a = std.math.pi / 3.0 * @as(f32, @floatFromInt(i));
-        o.* = .{ .x = reach * @cos(a), .y = 0, .z = -reach * @sin(a) };
-    }
-    return .{ .up = Vec3.up, .outline = outline, .reach = reach, .height = height, .inset = 0.6, .shade = 1 };
+    return .{ .mineral = .basalt, .up = Vec3.up, .outline = geom.outline.regular(reach, 0), .reach = reach, .height = height, .inset = 0.6, .shade = 1 };
 }
 
 const testing = std.testing;
-const minerals = @import("minerals.zig");
 
 test "bases: convex hexagons, counter-clockwise, six different sides, reach 1" {
     var made: usize = 0;
     for (0..500) |i| {
         var rng: Rng = .init(7, .{ @intCast(i), 0 }, 0);
-        const o = drawBase(minerals.of(.basalt), &rng) orelse continue;
+        const o = drawBase(.basalt, &rng) orelse continue;
         made += 1;
         try testing.expect(geom.outline.isConvex(o) and geom.outline.sidesDiffer(o, jitter.min_side));
         var far: f32 = 0;

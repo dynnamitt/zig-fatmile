@@ -50,7 +50,7 @@ pub const ground_ramps = std.enums.EnumArray(Biome, [3]u32).init(.{
 });
 
 /// Trees and young plants (`tree_mesh`), by `TreeShape.Species`: the pine, the
-/// broadleaf, then the undergrowth. Bark a shade off the stones' plum, the
+/// broadleaf, then the undergrowth. Bark a shade off the stones' plum (`rock.minerals`), the
 /// herbs' stalks green; needles deep green, the broadleaf's leaves rust.
 pub const tree_bark: std.EnumArray(Species, u32) = .init(.{
     .pine = 0x6B4636FF,

@@ -2,6 +2,7 @@
 //! `(u, v)` pairs, counter-clockwise; a caller maps them onto its plane.
 const std = @import("std");
 const Rng = @import("Rng.zig");
+const Vec3 = @import("vec.zig").Vec3;
 
 /// How a hexagon strays from a regular one.
 pub const Jitter = struct {
@@ -45,6 +46,25 @@ pub fn jittered(rng: *Rng, jitter: Jitter, turn: f32, stretch: Stretch) ?[6][2]f
         return o;
     }
     return null;
+}
+
+/// A regular hexagon's corners `reach` from the origin, level, counter-clockwise
+/// round world up, the first at angle `turn` from +x towards −z.
+pub fn regular(reach: f32, turn: f32) [6]Vec3 {
+    var out: [6]Vec3 = undefined;
+    for (&out, 0..) |*c, i| {
+        const a = turn + std.math.pi / 3.0 * @as(f32, @floatFromInt(i));
+        c.* = .{ .x = reach * @cos(a), .y = 0, .z = -reach * @sin(a) };
+    }
+    return out;
+}
+
+/// `corners`, offsets from an axis, scaled by `k` round the axis at `center`
+/// and moved by `lift`.
+pub fn ring(center: Vec3, corners: [6]Vec3, k: f32, lift: Vec3) [6]Vec3 {
+    var out: [6]Vec3 = undefined;
+    for (&out, corners) |*o, p| o.* = center.add(p.scale(k)).add(lift);
+    return out;
 }
 
 /// The area of an outline.

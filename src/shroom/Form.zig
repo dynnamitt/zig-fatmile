@@ -105,12 +105,7 @@ pub fn init(kind: Species.Kind, age: Species.Age, m: Measures, lean: f32, rng: *
 /// The cap's corners as offsets from the axis, level, counter-clockwise
 /// round world up.
 pub fn capCorners(f: Form) [6]Vec3 {
-    var out: [6]Vec3 = undefined;
-    for (&out, 0..) |*c, i| {
-        const a = f.cap_turn + std.math.pi / 3.0 * @as(f32, @floatFromInt(i));
-        c.* = .{ .x = f.cap_reach * @cos(a), .y = 0, .z = -f.cap_reach * @sin(a) };
-    }
-    return out;
+    return geom.outline.regular(f.cap_reach, f.cap_turn);
 }
 
 /// The widest of its stem and cap: what it covers seen from above.

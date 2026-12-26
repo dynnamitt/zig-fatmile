@@ -21,7 +21,7 @@ pub fn build(gpa: std.mem.Allocator, stones: []const Stone, lod: Lod, style: Chu
     var w: PropMesh.Writer = try .init(gpa, stones.len * tris(lod), style);
     for (stones) |s| {
         w.prop(s.center, s.form.shade, s.form.reach);
-        rock.mesh.write(&w, s.form, s.center, rock.minerals.of(s.mineral).material, style.groundUnder(s), lod);
+        rock.mesh.write(&w, s.form, s.center, style.groundUnder(s), lod);
     }
     return w.finish();
 }
@@ -29,8 +29,8 @@ pub fn build(gpa: std.mem.Allocator, stones: []const Stone, lod: Lod, style: Chu
 const testing = std.testing;
 const palette = @import("palette.zig");
 
-fn testStone(center: Vec3, up: Vec3) Stone {
-    // An irregular hexagon, counter-clockwise round `up` (here, +y).
+fn testStone(center: Vec3) Stone {
+    // An irregular hexagon, counter-clockwise from above.
     const r = [6]f32{ 1, 0.8, 0.9, 1, 0.7, 0.85 };
     var outline: [6]Vec3 = undefined;
     for (&outline, r, 0..) |*o, k, i| {
@@ -38,14 +38,13 @@ fn testStone(center: Vec3, up: Vec3) Stone {
         o.* = .{ .x = @cos(a) * k * 0.4, .y = 0, .z = -@sin(a) * k * 0.4 };
     }
     var s: Stone = .forTest(center, 0.4, 0.25);
-    s.form.up = up;
     s.form.outline = outline;
     s.form.shade = 0.9;
     return s;
 }
 
 test "each level's tri count, and every tri faces out of the stone" {
-    const stones = [_]Stone{ testStone(.{ .x = 2, .y = 1, .z = -3 }, Vec3.up), testStone(.zero, Vec3.up) };
+    const stones = [_]Stone{ testStone(.{ .x = 2, .y = 1, .z = -3 }), testStone(.zero) };
     inline for (.{ Lod.near, Lod.far }) |lod| {
         const m = try build(testing.allocator, &stones, lod, .{});
         defer m.deinit(testing.allocator);
@@ -67,7 +66,7 @@ test "each level's tri count, and every tri faces out of the stone" {
 }
 
 test "the top is lit as a level face of stone colour, leaning to the ground's" {
-    const stones = [_]Stone{testStone(.zero, Vec3.up)};
+    const stones = [_]Stone{testStone(.zero)};
     const style: ChunkMesh.Style = .{};
     const m = try build(testing.allocator, &stones, .far, style);
     defer m.deinit(testing.allocator);
@@ -80,7 +79,7 @@ test "the top is lit as a level face of stone colour, leaning to the ground's" {
 
 test "stones read darker than any biome's middle ground" {
     for (std.enums.values(rock.minerals.Kind)) |kind| {
-        const top = rock.minerals.of(kind).material.top;
+        const top = rock.minerals.of(kind).material.colors.top;
         for (palette.ground_ramps.values) |stops| try testing.expect(geom.color.luma(top) < geom.color.luma(stops[1]));
     }
 }
