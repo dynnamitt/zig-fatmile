@@ -8,7 +8,7 @@ const Species = @import("TreeShape.zig").Species;
 pub const background: u32 = 0x0E1414FF; // near-black teal
 pub const teal: u32 = 0x2E7E7EFF; // the page's alone
 pub const sand: u32 = 0xC8A878FF;
-/// Palest sand: the shovel's handle; shroom stems match it (`shroom.Species`).
+/// Palest sand: the shovel's handle.
 pub const cream: u32 = 0xE8DCB8FF;
 
 /// Partition lines between hexes; darker than any biome's lowest, shaded
@@ -95,14 +95,8 @@ pub fn ground(biome: Biome, t: f32) u32 {
     const last: f32 = @floatFromInt(stops.len - 1);
     const x = @sqrt(std.math.clamp(t, 0, 1)) * last;
     const i: usize = @intFromFloat(@min(@floor(x), last - 1));
-    return lerp(stops[i], stops[i + 1], x - @as(f32, @floatFromInt(i)));
+    return color.lerp(stops[i], stops[i + 1], x - @as(f32, @floatFromInt(i)));
 }
-
-/// The maths on them.
-pub const lerp = color.lerp;
-pub const luma = color.luma;
-pub const shade = color.shade;
-pub const scale = color.scale;
 
 const testing = std.testing;
 
@@ -135,8 +129,8 @@ test "height keeps a biome's hue and only lightens it; biomes' hues lie apart" {
         for (0..101) |i| {
             const c = ground(b, @as(f32, @floatFromInt(i)) / 100);
             try testing.expectApproxEqAbs(own.*, hue(c), 4);
-            try testing.expect(luma(c) > below);
-            below = luma(c);
+            try testing.expect(color.luma(c) > below);
+            below = color.luma(c);
         }
     }
     for (hues, 0..) |a, i| for (hues[i + 1 ..]) |b| {

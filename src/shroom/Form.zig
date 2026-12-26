@@ -34,17 +34,15 @@ shade: f32,
 /// (`Species.capTone`).
 tone: f32,
 
-/// How a stem strays from a regular hexagon, but for the age's own jitter.
-const stem_jitter: geom.outline.Jitter = .{ .angle = 0, .reach = 0, .min_side = 1e-3, .attempts = 32 };
 /// The fraction of the top a cap is at least.
 const min_cap_height: f32 = 0.15;
 
 /// One shroom's measures, in metres: what decides whether it fits somewhere.
 pub const Measures = struct {
     top: f32,
-    cap: f32,
-    stem: f32,
-    under: f32,
+    cap_reach: f32,
+    stem_reach: f32,
+    underside: f32,
 
     /// The measures of a shroom of `size` (`0..1` within its age's ranges).
     pub fn draw(kind: Species.Kind, age: Species.Age, size: f32, rng: *Rng) Measures {
@@ -57,7 +55,7 @@ pub const Measures = struct {
             .of_top => |f| top * rng.range(f),
             .metres => |m| near(m, size, sp.spread, rng),
         };
-        return .{ .top = top, .cap = cap, .stem = stem, .under = @min(under, top * (1 - min_cap_height)) };
+        return .{ .top = top, .cap_reach = cap, .stem_reach = stem, .underside = @min(under, top * (1 - min_cap_height)) };
     }
 
     /// `range` read at `size`, straying by up to half of `spread`.
@@ -67,41 +65,40 @@ pub const Measures = struct {
 
     /// The widest of its stem and cap.
     pub fn reach(m: Measures) f32 {
-        return @max(m.cap, m.stem);
+        return @max(m.cap_reach, m.stem_reach);
     }
 
-    /// With its underside at `under`, the whole cap moved with it.
-    pub fn raised(m: Measures, under: f32) Measures {
+    /// With its underside at `y`, the whole cap moved with it.
+    pub fn raised(m: Measures, y: f32) Measures {
         var out = m;
-        out.top += under - m.under;
-        out.under = under;
+        out.top += y - m.underside;
+        out.underside = y;
         return out;
     }
 };
 
 /// A shroom that measures `m`. Null if its stem found no outline.
-/// @param height {f32} how high the ground it stands on is, `0..1`: its cap's
-///   tone leans by it.
-pub fn init(kind: Species.Kind, age: Species.Age, m: Measures, height: f32, rng: *Rng) ?Form {
+/// @param lean {f32} which way its cap's tone leans: 0 dark, 1 light.
+pub fn init(kind: Species.Kind, age: Species.Age, m: Measures, lean: f32, rng: *Rng) ?Form {
     const sp = Species.of(kind);
-    var jitter = stem_jitter;
-    jitter.angle, jitter.reach = sp.look(age).stem_jitter;
+    const angle, const reach_by = sp.look(age).stem_jitter;
+    const jitter: geom.outline.Jitter = .{ .angle = angle, .reach = reach_by, .min_side = 1e-3, .attempts = 32 };
     const turn = rng.range(.{ 0, std.math.tau });
     const flat = geom.outline.jittered(rng, jitter, turn, .{}) orelse return null;
     // (u, v) counter-clockwise → world (x, z) with v along −z.
     var stem: [6]Vec3 = undefined;
-    for (&stem, flat) |*w, p| w.* = .{ .x = p[0] * m.stem, .y = 0, .z = -p[1] * m.stem };
+    for (&stem, flat) |*w, p| w.* = .{ .x = p[0] * m.stem_reach, .y = 0, .z = -p[1] * m.stem_reach };
     return .{
         .species = kind,
         .age = age,
         .stem = stem,
-        .stem_reach = m.stem,
-        .cap_reach = m.cap,
+        .stem_reach = m.stem_reach,
+        .cap_reach = m.cap_reach,
         .cap_turn = rng.range(.{ 0, std.math.pi / 3.0 }),
-        .underside = m.under,
+        .underside = m.underside,
         .top = m.top,
         .shade = rng.range(sp.shade),
-        .tone = sp.capTone(height, rng.unit()),
+        .tone = sp.capTone(lean, rng.unit()),
     };
 }
 
@@ -152,16 +149,16 @@ test "measures stay in their age's ranges, and a raised cap keeps its height" {
             var rng: Rng = .init(5, .{ @intCast(i), 0 }, 0);
             const m: Measures = .draw(.steinsopp, age, rng.unit(), &rng);
             try testing.expect(m.top >= look.top[0] and m.top <= look.top[1]);
-            try testing.expect(m.cap >= look.cap_reach[0] and m.cap <= look.cap_reach[1]);
-            try testing.expect(m.under > 0 and m.under < m.top);
-            const r = m.raised(m.under + 0.5);
-            try testing.expectApproxEqAbs(m.top - m.under, r.top - r.under, 1e-5);
+            try testing.expect(m.cap_reach >= look.cap_reach[0] and m.cap_reach <= look.cap_reach[1]);
+            try testing.expect(m.underside > 0 and m.underside < m.top);
+            const r = m.raised(m.underside + 0.5);
+            try testing.expectApproxEqAbs(m.top - m.underside, r.top - r.underside, 1e-5);
         }
     }
 }
 
 test "stems: convex, counter-clockwise from above, six different sides; older ones vary more" {
-    const m: Measures = .{ .top = 1, .cap = 1, .stem = 0.5, .under = 0.6 };
+    const m: Measures = .{ .top = 1, .cap_reach = 1, .stem_reach = 0.5, .underside = 0.6 };
     var spread: [4]f32 = @splat(0);
     for (std.enums.values(Species.Age), 0..) |age, k| {
         var made: usize = 0;

@@ -10,8 +10,6 @@ const Shroom = @import("Shroom.zig");
 const ChunkMesh = @import("ChunkMesh.zig");
 const PropMesh = @import("PropMesh.zig");
 const Aabb = @import("Aabb.zig");
-const Vec3 = @import("geom").Vec3;
-const palette = @import("palette.zig");
 const Species = shroom.Species;
 const mesh = shroom.mesh;
 
@@ -75,6 +73,9 @@ pub fn build(gpa: std.mem.Allocator, shrooms: []const Shroom, which: Which, styl
 }
 
 const testing = std.testing;
+const color = @import("geom").color;
+const palette = @import("palette.zig");
+const Vec3 = @import("geom").Vec3;
 
 fn testShroom(age: Species.Age, center: Vec3, sink: f32) Shroom {
     // A slightly irregular stem, counter-clockwise seen from above.
@@ -153,16 +154,16 @@ test "the stem's foot fades from the ground's colour, lightened, to the stem's; 
         // The first tri: base, base, foot; its normal lights all three alike.
         const v = m.triangle(0);
         const light = lightOf(style, v) * s.form.shade;
-        const ground = palette.scale(style.groundUnder(s), sp.foot_light);
-        try testing.expectEqual(palette.shade(ground, light), std.mem.readInt(u32, m.colors[0..4], .big));
-        try testing.expectEqual(palette.shade(sp.stem, light), std.mem.readInt(u32, m.colors[8..12], .big));
+        const ground = color.scale(style.groundUnder(s), sp.foot_light);
+        try testing.expectEqual(color.shade(ground, light), std.mem.readInt(u32, m.colors[0..4], .big));
+        try testing.expectEqual(color.shade(sp.stem, light), std.mem.readInt(u32, m.colors[8..12], .big));
         try testing.expectApproxEqAbs(s.center.y + sp.foot_at * s.form.underside, v[2].y, 1e-5);
-        try testing.expect(palette.luma(ground) > palette.luma(style.groundUnder(s)));
+        try testing.expect(color.luma(ground) > color.luma(style.groundUnder(s)));
         // The last tri is the top fan's: the toned cap colour.
         const last = m.vertexCount() - 1;
-        const cap = palette.scale(sp.look(.adult).colors.cap, 0.8);
+        const cap = color.scale(sp.look(.adult).colors.cap, 0.8);
         const top_light = lightOf(style, m.triangle(last / 3)) * s.form.shade;
-        try testing.expectEqual(palette.shade(cap, top_light), std.mem.readInt(u32, m.colors[last * 4 ..][0..4], .big));
+        try testing.expectEqual(color.shade(cap, top_light), std.mem.readInt(u32, m.colors[last * 4 ..][0..4], .big));
     }
 }
 

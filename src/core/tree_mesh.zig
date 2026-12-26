@@ -18,6 +18,7 @@ const ChunkMesh = @import("ChunkMesh.zig");
 const PropMesh = @import("PropMesh.zig");
 const TreeShape = @import("TreeShape.zig");
 const Aabb = @import("Aabb.zig");
+const geom = @import("geom");
 const palette = @import("palette.zig");
 const Planted = @import("trees.zig").Planted;
 
@@ -113,7 +114,7 @@ pub fn build(gpa: std.mem.Allocator, trees: []const Planted, lod: Lod, style: Ch
                 }
             } else {
                 const tone = @as(f32, @floatFromInt(c.shade)) / 127.5 - 1;
-                const color = palette.scale(palette.leaves.get(planted.shape.species), 1 + foliage_spread * tone);
+                const color = geom.color.scale(palette.leaves.get(planted.shape.species), 1 + foliage_spread * tone);
                 w.card(base, t.toWorld(c.tip), c.width * t.radius, c.widest(), color);
             }
         }

@@ -103,7 +103,7 @@ foot_light: f32,
 /// A shroom's cap colours are scaled by its `Form.tone`, drawn in this
 /// range, darkest first.
 tone: [2]f32,
-/// How much the tone leans dark on low ground and light on high: 0 none.
+/// How much the tone follows its lean (`capTone`): 0 not at all.
 tone_bias: f32,
 
 pub fn of(kind: Kind) *const Species {
@@ -116,12 +116,11 @@ pub fn look(s: *const Species, age: Age) *const Look {
     return s.ages.getPtrConst(age);
 }
 
-/// A cap's tone for a shroom standing at `height`, a fraction (0..1) of the
-/// terrain's height range, from a uniform draw `u` in `0..1`: the draw is
-/// bent towards the dark end on low ground and the light end on high, so
-/// either can grow anywhere, but dark caps fill the hollows.
-pub fn capTone(s: *const Species, height: f32, u: f32) f32 {
-    const bend = std.math.exp2(s.tone_bias * (1 - 2 * std.math.clamp(height, 0, 1)));
+/// A cap's tone from a uniform draw `u` in `0..1`, which is bent towards the
+/// dark end where `lean` is 0 and the light end where it is 1, so either can
+/// come of any lean.
+pub fn capTone(s: *const Species, lean: f32, u: f32) f32 {
+    const bend = std.math.exp2(s.tone_bias * (1 - 2 * std.math.clamp(lean, 0, 1)));
     return std.math.lerp(s.tone[0], s.tone[1], std.math.pow(f32, u, bend));
 }
 
@@ -185,7 +184,7 @@ pub const steinsopp: Species = .{
     }),
 };
 
-test "cap tones lean dark in the hollows, light on the crests, within their range" {
+test "cap tones lean dark at 0, light at 1, within their range" {
     const sp = Species.of(.steinsopp);
     var low: f32 = 0;
     var high: f32 = 0;
@@ -194,7 +193,7 @@ test "cap tones lean dark in the hollows, light on the crests, within their rang
         const u = (@as(f32, @floatFromInt(i)) + 0.5) / n;
         const a = sp.capTone(0, u);
         const b = sp.capTone(1, u);
-        // The same draw is darker low down than high up.
+        // The same draw is darker at 0 than at 1.
         try std.testing.expect(a <= b);
         for ([_]f32{ a, b }) |t| try std.testing.expect(t >= sp.tone[0] and t <= sp.tone[1]);
         low += a;
@@ -202,7 +201,7 @@ test "cap tones lean dark in the hollows, light on the crests, within their rang
     }
     const mid = (sp.tone[0] + sp.tone[1]) / 2;
     try std.testing.expect(low / n < mid - 0.04 and high / n > mid + 0.04);
-    // Halfway up, no lean.
+    // Halfway, no lean.
     try std.testing.expectApproxEqAbs(mid, sp.capTone(0.5, 0.5), 1e-6);
 }
 

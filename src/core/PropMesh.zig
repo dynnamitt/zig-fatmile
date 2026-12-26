@@ -8,14 +8,15 @@
 //! fills one.
 const std = @import("std");
 const ChunkMesh = @import("ChunkMesh.zig");
-const Vec3 = @import("geom").Vec3;
+const geom = @import("geom");
+const Vec3 = geom.Vec3;
 const Aabb = @import("Aabb.zig");
 const palette = @import("palette.zig");
 const sky = @import("sky.zig");
 const PropMesh = @This();
 
 /// Level of detail: how many rings a prop is drawn with.
-pub const Lod = @import("geom").Lod;
+pub const Lod = geom.Lod;
 
 /// Props nearer the eye than this (horizontally, in metres) are drawn at
 /// `near`; the rest at `far`, out to `far_distance`.
@@ -216,11 +217,11 @@ pub const Writer = struct {
     /// One tri, each vertex's colour lit by `normal`.
     fn lit(w: *Writer, v: [3]Vec3, colors: [3]u32, normal: Vec3) void {
         const light = w.style.light(normal) * w.shade;
-        const first = palette.shade(colors[0], light); // most tris have one colour
+        const first = geom.color.shade(colors[0], light); // most tris have one colour
         for (v, colors, 0..) |p, color, k| {
             const i = w.n * 3 + k;
             w.mesh.positions[i * 3 ..][0..3].* = .{ p.x, p.y, p.z };
-            std.mem.writeInt(u32, w.mesh.colors[i * 4 ..][0..4], if (color == colors[0]) first else palette.shade(color, light), .big); // RGBA byte order
+            std.mem.writeInt(u32, w.mesh.colors[i * 4 ..][0..4], if (color == colors[0]) first else geom.color.shade(color, light), .big); // RGBA byte order
             w.mesh.colors[i * 4 + 3] = w.alpha;
             w.mesh.centers[i * 2 ..][0..2].* = .{ w.center.x, w.center.z };
         }
@@ -260,7 +261,7 @@ test "a writer lights each tri, tags it with its prop, and fills the mesh exactl
         try testing.expectEqual(-1, m.centers[t * 6 + 1]);
     }
     const style: ChunkMesh.Style = .{};
-    try testing.expectEqual(palette.shade(palette.sand, style.light(Vec3.up) * 0.5), std.mem.readInt(u32, m.colors[0..4], .big));
+    try testing.expectEqual(geom.color.shade(palette.sand, style.light(Vec3.up) * 0.5), std.mem.readInt(u32, m.colors[0..4], .big));
 }
 
 test "a card: its line, its corners aside, and room for them in the bounds" {

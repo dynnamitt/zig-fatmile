@@ -274,28 +274,29 @@ fn place(s: Settings, chunk: Chunk, edits: anytype, grove: Grove, c: *const Cell
     if (!pool.grows(n)) return null;
     var m: Measures = .draw(s.species, age, size, rng);
     const edges = plan.inward(Vec3.up);
-    if (!plan.insideBy(&edges, at, m.stem + s.stem_margin)) return null;
+    if (!plan.insideBy(&edges, at, m.stem_reach + s.stem_margin)) return null;
     const base: Vec3 = .{ .x = at.x, .y = part.heightAt(n, at.x, at.z), .z = at.z };
-    const high = groundUnder(s, chunk, edits, base, m.cap) orelse return null;
+    const high = groundUnder(s, chunk, edits, base, m.cap_reach) orelse return null;
     const need = high + pool.clearance - base.y;
-    if (need > m.under) {
+    if (need > m.underside) {
         if (need > pool.raise_to) return null;
         m = m.raised(need);
     }
-    if (grove.meets(base, m.cap, base.y + m.top)) return null;
+    if (grove.meets(base, m.cap_reach, base.y + m.top)) return null;
     return make(s, age, c.cell, k, base, n, m, rng);
 }
 
 /// A shroom of `age` that measures `m`, standing at `base` on part `index`
 /// of `cell`, whose normal is `n`. Null if its stem found no outline.
 fn make(s: Settings, age: Age, cell: Hex, index: u8, base: Vec3, n: Vec3, m: Measures, rng: *Rng) ?Shroom {
-    const height = (base.y - s.min_height) / (s.max_height - s.min_height);
+    // Dark caps fill the hollows.
+    const lean = (base.y - s.min_height) / (s.max_height - s.min_height);
     return .{
-        .form = Form.init(s.species, age, m, height, rng) orelse return null,
+        .form = Form.init(s.species, age, m, lean, rng) orelse return null,
         .cell = cell,
         .part = index,
         .center = base,
-        .sink = m.stem * Part.tanSlope(n),
+        .sink = m.stem_reach * Part.tanSlope(n),
     };
 }
 
@@ -410,7 +411,7 @@ const InfantPlacer = struct {
                 !blocked(s, p.obstacles, at, reach, at.y + m.top) and !p.grove.atTrunk(at, reach)) break .{ m, at };
         } else return null;
         try p.out.append(p.gpa, make(s, .infant, p.cell, p.index, at, plane.up, m, rng) orelse return null);
-        return hexagon_area * m.cap * m.cap;
+        return hexagon_area * m.cap_reach * m.cap_reach;
     }
 
     /// Whether an infant at `at` of `reach` and `margin` keeps clear of the
