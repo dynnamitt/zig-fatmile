@@ -20,7 +20,7 @@ const Edits = @import("Edits.zig");
 const Hex = @import("Hex.zig");
 const Shroom = @import("Shroom.zig");
 const Terrain = @import("Terrain.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const shrooms = @import("shrooms.zig");
 const world = @import("world.zig");
 

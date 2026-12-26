@@ -1,7 +1,7 @@
 //! The view behind the title: from high over the spawn point of a world of
 //! its own (`world.title_seed`), turning slowly round.
 const std = @import("std");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const motion = @import("motion.zig");
 
 /// How high the eye is over the ground, m.

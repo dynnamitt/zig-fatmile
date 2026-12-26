@@ -101,13 +101,13 @@ const Fbm = @import("Fbm.zig");
 const Hex = @import("Hex.zig");
 const Part = @import("Part.zig");
 const Plant = @import("Plant.zig");
-const Rng = @import("Rng.zig");
+const Rng = @import("geom").Rng;
 const Shroom = @import("Shroom.zig");
 const Stone = @import("Stone.zig");
 const Terrain = @import("Terrain.zig");
 const Tree = @import("Tree.zig");
 const TreeShape = @import("TreeShape.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const shrooms = @import("shrooms.zig");
 const trees = @import("trees.zig");
 const world = @import("world.zig");
@@ -225,7 +225,7 @@ const Spots = struct {
     before: ?[2]f32 = null,
 
     fn init(s: Settings, tree: Tree) Spots {
-        var rng: Rng = .init(s.patches.seed, tree.cell, 0);
+        var rng: Rng = .init(s.patches.seed, tree.cell.key(), 0);
         return .{ .s = s, .tree = tree, .left = s.companions[0] + @as(u32, @intCast(rng.index(s.companions[1] - s.companions[0] + 1))) };
     }
 
@@ -234,7 +234,7 @@ const Spots = struct {
         if (it.left == 0) return null;
         it.left -= 1;
         it.n += 1;
-        var rng: Rng = .init(it.s.patches.seed, it.tree.cell, it.n);
+        var rng: Rng = .init(it.s.patches.seed, it.tree.cell.key(), it.n);
         const trunk: [2]f32 = .{ it.tree.base.x, it.tree.base.z };
         const angle = rng.range(.{ 0, std.math.tau });
         const u = rng.unit();

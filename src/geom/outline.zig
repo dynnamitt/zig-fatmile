@@ -1,5 +1,4 @@
-//! Irregular hexagons in a plane, for what the game places itself: a
-//! stone's base (`stones`) and a shroom's stem (`shrooms`). Corners are
+//! Irregular hexagons in a plane: a stone's base and a shroom's stem. Corners are
 //! `(u, v)` pairs, counter-clockwise; a caller maps them onto its plane.
 const std = @import("std");
 const Rng = @import("Rng.zig");

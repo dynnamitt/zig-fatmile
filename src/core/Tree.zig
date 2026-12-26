@@ -6,7 +6,7 @@ const std = @import("std");
 const Blocker = @import("Blockers.zig").Blocker;
 const Hex = @import("Hex.zig");
 const TreeShape = @import("TreeShape.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const Tree = @This();
 
 /// Turns a tree can take, a sixth of a circle apart.

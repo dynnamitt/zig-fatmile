@@ -2,7 +2,7 @@
 //! are drawn. Built from the camera's view-projection matrix (Gribb and
 //! Hartmann's plane extraction), so it matches what the GPU clips.
 const std = @import("std");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const Aabb = @import("Aabb.zig");
 const Frustum = @This();
 

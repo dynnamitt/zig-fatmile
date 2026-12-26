@@ -6,8 +6,8 @@ const std = @import("std");
 const Chunk = @import("Chunk.zig");
 const Hex = @import("Hex.zig");
 const Part = @import("Part.zig");
-const Rng = @import("Rng.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const Rng = @import("geom").Rng;
+const Vec3 = @import("geom").Vec3;
 const CellParts = @This();
 
 cell: Hex,
@@ -61,7 +61,7 @@ const world = @import("world.zig");
 
 test "partAt finds the part a spot was drawn on, and nothing off the cell" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
-    var rng: Rng = .init(3, .zero, 0);
+    var rng: Rng = .init(3, .{ 0, 0 }, 0);
     for (0..chunk.cells.len) |i| {
         const c: CellParts = .of(world.hex_size, chunk, i, test_data.NoEdits{});
         for (0..20) |_| {

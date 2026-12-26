@@ -8,7 +8,7 @@ const std = @import("std");
 const Blocker = @import("Blockers.zig").Blocker;
 const Hex = @import("Hex.zig");
 const Species = @import("Species.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const Shroom = @This();
 
 species: Species.Kind,

@@ -10,7 +10,7 @@ const std = @import("std");
 const Stone = @import("Stone.zig");
 const ChunkMesh = @import("ChunkMesh.zig");
 const PropMesh = @import("PropMesh.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const palette = @import("palette.zig");
 const Lod = PropMesh.Lod;
 

@@ -13,7 +13,7 @@ const Tree = @import("Tree.zig");
 const ground = @import("ground.zig");
 const streaming = @import("streaming.zig");
 const world = @import("world.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const Blockers = @This();
 
 /// Push-out passes per move, so a walker wedged between touching circles

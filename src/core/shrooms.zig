@@ -45,13 +45,13 @@ const Chunk = @import("Chunk.zig");
 const Fbm = @import("Fbm.zig");
 const Hex = @import("Hex.zig");
 const Part = @import("Part.zig");
-const Rng = @import("Rng.zig");
+const Rng = @import("geom").Rng;
 const Shroom = @import("Shroom.zig");
 const Species = @import("Species.zig");
 const Stone = @import("Stone.zig");
 const Terrain = @import("Terrain.zig");
-const Vec3 = @import("vec.zig").Vec3;
-const outline = @import("outline.zig");
+const Vec3 = @import("geom").Vec3;
+const outline = @import("geom").outline;
 const scatter = @import("scatter.zig");
 const Grove = @import("trees.zig").Grove;
 const world = @import("world.zig");
@@ -124,7 +124,7 @@ pub fn rolls(s: Settings, cell: Hex, rng: *Rng) [big_ages.len]bool {
 /// A cell's own stream, for its big shroom.
 pub fn bigRng(s: Settings, cell: Hex) Rng {
     // Parts' streams are 0..per_cell.
-    return .init(s.noise.seed, cell, Part.per_cell);
+    return .init(s.noise.seed, cell.key(), Part.per_cell);
 }
 
 /// Appends chunk `chunk`'s shrooms to `out`, and removes from `stone_list`
@@ -407,7 +407,7 @@ fn infants(s: Settings, part: Part, cell: Hex, index: u8, part_stones: []const S
     const mid = part.centroid();
     const target = s.noise.level(s.levels, mid.x, mid.z) * s.max_cover * area;
     if (!(target > 0)) return;
-    var rng = Rng.init(s.noise.seed, cell, index);
+    var rng = Rng.init(s.noise.seed, cell.key(), index);
     var placer: InfantPlacer = .{ .s = &s, .cell = cell, .index = index, .stones = part_stones, .bigs = bigs, .grove = grove, .gpa = gpa, .out = out, .first = out.items.len };
     try scatter.fill(&part, up, &rng, target, s.attempts, s.clump, &placer);
 }
@@ -502,7 +502,7 @@ test "stems: convex, counter-clockwise from above, six different sides; older on
     for (std.enums.values(Age), 0..) |age, k| {
         var made: usize = 0;
         for (0..300) |i| {
-            var rng = Rng.init(11, .{ .q = @intCast(i), .r = @intCast(k) }, 0);
+            var rng = Rng.init(11, .{ @intCast(i), @intCast(k) }, 0);
             const o = (make(s, age, .zero, 0, Vec3.zero, Vec3.up, d, &rng) orelse continue).stem;
             made += 1;
             var far: f32 = 0;
@@ -559,7 +559,7 @@ test "the older the shroom, the fewer cells it fits" {
     var fits: [big_ages.len]usize = @splat(0);
     for (big_ages, &fits) |age, *n| {
         for (chunk.cells, 0..) |c, i| {
-            var rng = Rng.init(99, c.hex(), 0);
+            var rng = Rng.init(99, c.hex().key(), 0);
             if (fitAge(s, chunk, NoEdits{}, .none, &CellParts.of(s.hex_size, chunk, i, NoEdits{}), age, &rng) != null) n.* += 1;
         }
     }

@@ -5,7 +5,7 @@ const std = @import("std");
 const Hex = @import("Hex.zig");
 const Tree = @import("Tree.zig");
 const TreeShape = @import("TreeShape.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const undergrowth = @import("undergrowth.zig");
 const Plant = @This();
 

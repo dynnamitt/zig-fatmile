@@ -6,7 +6,7 @@
 //! `max_climb` (rise over run) is refused; going down is always allowed, so
 //! the walker can always slide down what it cannot climb (issue #1).
 const std = @import("std");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const Tri = @import("Chunk.zig").Tri;
 const Hex = @import("Hex.zig");
 const world = @import("world.zig");

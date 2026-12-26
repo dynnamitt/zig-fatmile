@@ -12,8 +12,8 @@
 const std = @import("std");
 const Fbm = @import("Fbm.zig");
 const Hex = @import("Hex.zig");
-const Rng = @import("Rng.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const Rng = @import("geom").Rng;
+const Vec3 = @import("geom").Vec3;
 const world = @import("world.zig");
 const Biomes = @This();
 
@@ -55,9 +55,9 @@ fn nearest(b: Biomes, x: f32, z: f32) Biome {
     var best: Biome = undefined;
     var best_d = std.math.inf(f32);
     for (0..9) |i| {
-        // A grid cell, not a hex: `Rng` only wants two integers.
+        // A grid cell, not a hex: only its two integers are used.
         const g = own.add(.{ .q = @as(i32, @intCast(i % 3)) - 1, .r = @as(i32, @intCast(i / 3)) - 1 });
-        var rng: Rng = .init(b.seed, g, 0);
+        var rng: Rng = .init(b.seed, g.key(), 0);
         const dx = @as(f32, @floatFromInt(g.q)) + 0.5 + rng.range(.{ -jitter, jitter }) - x;
         const dz = @as(f32, @floatFromInt(g.r)) + 0.5 + rng.range(.{ -jitter, jitter }) - z;
         const d = dx * dx + dz * dz;

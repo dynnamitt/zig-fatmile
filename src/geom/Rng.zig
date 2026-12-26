@@ -1,17 +1,15 @@
-//! A seeded random stream for what the game places itself (`stones`,
-//! `shrooms`): SplitMix64, keyed by a seed, a cell and a stream number
-//! alone, so a placement depends on nothing else and a chunk built again
-//! gets the same draws.
+//! A seeded random stream: SplitMix64, keyed by a seed, a place (a cell's two
+//! coordinates) and a stream number alone, so what is drawn from it depends on
+//! nothing else, and the same key gives the same draws.
 const std = @import("std");
-const Hex = @import("Hex.zig");
 const Rng = @This();
 
 inner: std.Random.SplitMix64,
 
-/// @param stream {u8} which of the cell's streams: a part's index
-///   (`Part.of`), or any other number for another.
-pub fn init(seed: u32, cell: Hex, stream: u8) Rng {
-    const key = [_]i32{ cell.q, cell.r, stream };
+/// @param at {[2]i32} the place, such as a cell (`core.Hex.key`).
+/// @param stream {u8} which of the place's streams.
+pub fn init(seed: u32, at: [2]i32, stream: u8) Rng {
+    const key = [_]i32{ at[0], at[1], stream };
     return .{ .inner = .init(std.hash.Wyhash.hash(seed, std.mem.asBytes(&key))) };
 }
 

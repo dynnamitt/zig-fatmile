@@ -76,10 +76,10 @@ const CellField = @import("CellField.zig");
 const Fbm = @import("Fbm.zig");
 const Growth = @import("Growth.zig");
 const Hex = @import("Hex.zig");
-const Rng = @import("Rng.zig");
+const Rng = @import("geom").Rng;
 const Tree = @import("Tree.zig");
 const TreeShape = @import("TreeShape.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const ground = @import("ground.zig");
 const world = @import("world.zig");
 
@@ -234,7 +234,7 @@ const Draw = struct {
     rank: u64,
 
     fn of(s: Settings, cell: Hex, c: CellField.Cell) Draw {
-        var rng: Rng = .init(s.woods.seed, cell, 0);
+        var rng: Rng = .init(s.woods.seed, cell.key(), 0);
         return .{ .want = rng.unit(), .species = s.speciesAt(c, rng.unit()), .rank = rng.inner.next() };
     }
 };
@@ -258,13 +258,13 @@ pub fn plant(s: Settings, field: *const CellField, cell: Hex, attempt: u32, grow
     const c = field.get(cell) orelse return null;
     const xz = cell.toWorld(world.hex_size);
     // What every attempt shares, then a stream for each.
-    var rng: Rng = .init(s.woods.seed, cell, 1);
+    var rng: Rng = .init(s.woods.seed, cell.key(), 1);
     const shade = rng.range(s.shade);
     const species = Draw.of(s, cell, c).species;
     const height = std.math.lerp(s.height[0], s.height[1], std.math.pow(f32, rng.unit(), s.height_bias));
     const growth = s.growths.get(s.biomes.at(cell));
     const pose = growth.drawPose(&rng, givenUp(s, attempt));
-    rng = .init(s.woods.seed, cell, @intCast(2 + attempt));
+    rng = .init(s.woods.seed, cell.key(), @intCast(2 + attempt));
     const seed: u32 = @truncate(rng.inner.next());
     const first_turn = rng.index(Tree.turns);
 

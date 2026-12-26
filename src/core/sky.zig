@@ -4,7 +4,7 @@
 //! The formulas live in the shaders that use these (`render/Sky.zig`,
 //! `render/terrain.zig`); `hiddenByFog` is the one the CPU needs, for culling.
 const std = @import("std");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const Aabb = @import("Aabb.zig");
 const motion = @import("motion.zig");
 const streaming = @import("streaming.zig");

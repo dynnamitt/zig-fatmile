@@ -1,5 +1,5 @@
 //! 3D vector, world space: y is up, metres. `extern` so chunk files can be
-//! read as slices of it without copying (`Chunk.zig`); a file's own struct
+//! read as slices of it without copying (`core.Chunk`); a file's own struct
 //! can't be extern, hence the wrapper declaration.
 const std = @import("std");
 

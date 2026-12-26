@@ -4,7 +4,7 @@
 //! to the generator.
 const std = @import("std");
 const Biome = @import("Biomes.zig").Biome;
-const Rng = @import("Rng.zig");
+const Rng = @import("geom").Rng;
 const TreeShape = @import("TreeShape.zig");
 const Growth = @This();
 
@@ -70,7 +70,7 @@ test "poses stay in their biome's ranges, bend both ways, and go back to the pla
         const from = g.pose orelse continue;
         var sides: [2]usize = @splat(0);
         for (0..50) |i| {
-            var rng: Rng = .init(7, .{ .q = @intCast(i), .r = 3 }, 1);
+            var rng: Rng = .init(7, .{ @intCast(i), 3 }, 1);
             const again = rng;
             const p = g.drawPose(&rng, 0).?;
             try testing.expect(p.droop >= from.droop[0] and p.droop <= from.droop[1]);

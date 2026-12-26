@@ -1,7 +1,7 @@
 //! First-person look and walk maths. Yaw 0 looks along +z, positive yaw turns
 //! left (towards +x); pitch is up from the horizon, in radians.
 const std = @import("std");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 
 /// Pitch stops short of straight up/down, where yaw would be undefined.
 pub const max_pitch: f32 = 1.5;

@@ -35,13 +35,13 @@ const std = @import("std");
 const Chunk = @import("Chunk.zig");
 const Part = @import("Part.zig");
 const Fbm = @import("Fbm.zig");
-const Rng = @import("Rng.zig");
-const outline = @import("outline.zig");
+const Rng = @import("geom").Rng;
+const outline = @import("geom").outline;
 const scatter = @import("scatter.zig");
 const Hex = @import("Hex.zig");
 const Stone = @import("Stone.zig");
 const Terrain = @import("Terrain.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const world = @import("world.zig");
 
 pub const Settings = struct {
@@ -211,7 +211,7 @@ pub fn forPart(s: Settings, part: Part, cell: Hex, index: u8, gpa: std.mem.Alloc
     if (2 * area / part.perimeter() < s.inside * s.min_reach) return;
     const target = cover(s, part) * area;
     if (!(target > 0)) return;
-    var rng = Rng.init(s.noise.seed, cell, index);
+    var rng = Rng.init(s.noise.seed, cell.key(), index);
     var placer: Placer = .{ .s = &s, .cell = cell, .index = index, .gpa = gpa, .out = out, .first = out.items.len };
     try scatter.fill(&part, up, &rng, target, s.attempts, s.clump, &placer);
 }
@@ -321,7 +321,7 @@ test "shapes: convex hexagons, counter-clockwise, six different sides, reach 1" 
     const s: Settings = .{};
     var made: usize = 0;
     for (0..500) |i| {
-        var rng = Rng.init(7, .{ .q = @intCast(i), .r = 0 }, 0);
+        var rng = Rng.init(7, .{ @intCast(i), 0 }, 0);
         const o = shape(s, &rng) orelse continue;
         made += 1;
         try testing.expect(outline.isConvex(o) and outline.sidesDiffer(o, min_side_difference));

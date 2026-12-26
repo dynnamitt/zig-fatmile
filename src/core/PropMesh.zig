@@ -8,14 +8,14 @@
 //! fills one.
 const std = @import("std");
 const ChunkMesh = @import("ChunkMesh.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const Aabb = @import("Aabb.zig");
 const palette = @import("palette.zig");
 const sky = @import("sky.zig");
 const PropMesh = @This();
 
 /// Level of detail: how many rings a prop is drawn with.
-pub const Lod = enum { near, far };
+pub const Lod = @import("geom").Lod;
 
 /// Props nearer the eye than this (horizontally, in metres) are drawn at
 /// `near`; the rest at `far`, out to `far_distance`.

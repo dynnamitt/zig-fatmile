@@ -6,7 +6,7 @@ const Hex = @import("Hex.zig");
 const Chunk = @import("Chunk.zig");
 const Part = @import("Part.zig");
 const ground = @import("ground.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const Terrain = @This();
 
 // raycast: march in ray_step (m) samples, then halve the last interval

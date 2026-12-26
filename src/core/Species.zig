@@ -6,7 +6,7 @@
 const std = @import("std");
 const ground = @import("ground.zig");
 const palette = @import("palette.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const Species = @This();
 
 /// Every species, for `Shroom.species`.
