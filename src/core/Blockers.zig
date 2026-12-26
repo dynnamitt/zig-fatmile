@@ -150,13 +150,13 @@ pub fn deinit(b: *Blockers) void {
 /// @param shrooms {[]const Shroom} its shrooms; infants are skipped.
 pub fn set(b: *Blockers, coord: Hex, trees: []const Tree, shrooms: []const Shroom) error{OutOfMemory}!void {
     var n: usize = 0;
-    for (shrooms) |s| n += @intFromBool(s.age != .infant);
+    for (shrooms) |s| n += @intFromBool(s.isObstacle());
     const own_trees = try b.allocator.dupe(Tree, trees);
     errdefer b.allocator.free(own_trees);
     const list = try b.allocator.alloc(Shroom, n);
     errdefer b.allocator.free(list);
     var i: usize = 0;
-    for (shrooms) |s| if (s.age != .infant) {
+    for (shrooms) |s| if (s.isObstacle()) {
         list[i] = s;
         i += 1;
     };

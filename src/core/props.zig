@@ -46,13 +46,13 @@ pub fn forChunk(seeds: world.Seeds, chunk: Chunk, edits: anytype, grove: trees.G
     out.stones.clearRetainingCapacity();
     out.shrooms.clearRetainingCapacity();
     out.plants.clearRetainingCapacity();
-    var bigs: std.ArrayListUnmanaged(Shroom) = .empty;
-    defer bigs.deinit(gpa);
+    var obstacles: std.ArrayListUnmanaged(Shroom) = .empty;
+    defer obstacles.deinit(gpa);
     const for_shrooms: shrooms.Settings = .seeded(seeds.shroom);
     try stones.forChunk(.seeded(seeds.stone), chunk, edits, gpa, &out.stones);
-    try shrooms.big(for_shrooms, chunk, edits, grove, gpa, &bigs);
-    try shrooms.forChunk(for_shrooms, chunk, edits, grove, bigs.items, &out.stones, gpa, &out.shrooms);
-    try undergrowth.forChunk(.seeded(seeds.undergrowth), chunk, edits, grove, bigs.items, &out.stones, &out.shrooms, gpa, &out.plants);
+    try shrooms.placeObstacles(for_shrooms, chunk, edits, grove, gpa, &obstacles);
+    try shrooms.forChunk(for_shrooms, chunk, edits, grove, obstacles.items, &out.stones, gpa, &out.shrooms);
+    try undergrowth.forChunk(.seeded(seeds.undergrowth), chunk, edits, grove, obstacles.items, &out.stones, &out.shrooms, gpa, &out.plants);
     stones.dropNearEdits(world.hex_size, chunk, edits, &out.stones);
 }
 

@@ -3,7 +3,7 @@
 //! every tree draws a few, scattered round its trunk or in a clump beside the
 //! one before, so between close trees they mingle and open ground stays open.
 //! Placed after the trees, the stones and the shrooms: a plant keeps clear of
-//! trunks, low branches and big shrooms (a shorter one may fit where a tall one
+//! trunks, low branches and obstacle shrooms (a shorter one may fit where a tall one
 //! doesn't), and only the pebbles and infant shrooms right under its stem give way.
 //!
 //! What grows on a spot is drawn by the species' weights there (`Kind`): which
@@ -14,7 +14,7 @@
 //! same spots, and the one that owns the ground under a spot grows the plant.
 //!
 //! **Digs only take plants away**, as for shrooms: they're placed on the
-//! ground as generated, against trees and big shrooms as generated, and those
+//! ground as generated, against trees and obstacle shrooms as generated, and those
 //! on a part that touches a dug cell are left out (`clearedBy`). They stand
 //! upright, on slopes too. They block neither the walker, who only wades slower
 //! (`Brush`), nor a dig, and the aim ray passes them.
@@ -171,16 +171,16 @@ comptime {
     std.debug.assert(farthest + 2 * world.hex_size <= 1.5 * world.hex_size * (trees.outer_rings + 1));
 }
 
-/// Places chunk `chunk`'s plants, clear of `grove` and `bigs`, and takes the
+/// Places chunk `chunk`'s plants, clear of `grove` and `obstacles`, and takes the
 /// stones and infant shrooms under their stems out of `stone_list` and
 /// `shroom_list`. Part of `props.forChunk`.
 /// @param edits {anytype} has `fn edited(Hex) bool` and `fn original(Hex) ?f32`
 ///   (`Edits`).
 /// @param grove {trees.Grove} the trees over the chunk.
-/// @param bigs {[]const Shroom} its big shrooms (`shrooms.big`), those on
+/// @param obstacles {[]const Shroom} its obstacle shrooms (`shrooms.placeObstacles`), those on
 ///   dug ground too.
 /// @param out {*std.ArrayListUnmanaged(Plant)} empty; gets the plants.
-pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, grove: trees.Grove, bigs: []const Shroom, stone_list: *std.ArrayListUnmanaged(Stone), shroom_list: *std.ArrayListUnmanaged(Shroom), gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Plant)) error{OutOfMemory}!void {
+pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, grove: trees.Grove, obstacles: []const Shroom, stone_list: *std.ArrayListUnmanaged(Stone), shroom_list: *std.ArrayListUnmanaged(Shroom), gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Plant)) error{OutOfMemory}!void {
     std.debug.assert(out.items.len == 0);
     for (grove.trees) |t| {
         var spots: Spots = .init(s, t.tree);
@@ -189,7 +189,7 @@ pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, grove: trees.Grove, b
             if (ground.cell.distance(.zero) <= spawn_clear_rings) continue;
             var rng = spot.rng;
             var p = plantOn(s, t, ground, &rng) orelse continue;
-            if (fitted(&p, grove, bigs, out.items)) try out.append(gpa, p);
+            if (fitted(&p, grove, obstacles, out.items)) try out.append(gpa, p);
         }
     }
     var kept: usize = 0;
@@ -201,7 +201,7 @@ pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, grove: trees.Grove, b
     stone_list.shrinkRetainingCapacity(kept);
     kept = 0;
     for (shroom_list.items) |sh| {
-        if (sh.age == .infant and underStem(out.items, sh.center, sh.reach())) continue;
+        if (!sh.isObstacle() and underStem(out.items, sh.center, sh.reach())) continue;
         shroom_list.items[kept] = sh;
         kept += 1;
     }
@@ -293,22 +293,22 @@ fn plantOn(s: Settings, by: trees.Planted, g: Ground, rng: *Rng) ?Plant {
 
 /// Makes `p` as much shorter as it takes to fit in.
 /// @returns {bool} whether it `fits` then.
-fn fitted(p: *Plant, grove: trees.Grove, bigs: []const Shroom, before: []const Plant) bool {
+fn fitted(p: *Plant, grove: trees.Grove, obstacles: []const Shroom, before: []const Plant) bool {
     const least = kindOf(p.species).height[0];
     const drawn = p.height;
     for (0..height_tries) |i| {
         p.height = std.math.lerp(drawn, least, @as(f32, @floatFromInt(i)) / (height_tries - 1));
-        if (fits(p.*, grove, bigs, before)) return true;
+        if (fits(p.*, grove, obstacles, before)) return true;
     }
     return false;
 }
 
-/// Whether `p` is clear of the trees, the big shrooms and the plants before it.
-fn fits(p: Plant, grove: trees.Grove, bigs: []const Shroom, before: []const Plant) bool {
+/// Whether `p` is clear of the trees, the obstacle shrooms and the plants before it.
+fn fits(p: Plant, grove: trees.Grove, obstacles: []const Shroom, before: []const Plant) bool {
     const top = p.at.y + p.height;
     // Leaves may mingle; stems and most of a crown may not.
     const core_reach = p.reach() / 2;
-    if (shrooms.blocked(.{ .stem_margin = 0, .cap_margin = 0 }, bigs, p.at, core_reach, top)) return false;
+    if (shrooms.blocked(.{ .stem_margin = 0, .cap_margin = 0 }, obstacles, p.at, core_reach, top)) return false;
     for (before) |o| if (o.at.planDistance(p.at) < crowding * (o.reach() + p.reach())) return false;
     return !grove.meets(p.at, core_reach, top);
 }
@@ -338,7 +338,7 @@ const everywhere_thick: Settings = .{ .companions = .{ 12, 12 } };
 const Placed = struct {
     stones: std.ArrayListUnmanaged(Stone) = .empty,
     shrooms: std.ArrayListUnmanaged(Shroom) = .empty,
-    bigs: std.ArrayListUnmanaged(Shroom) = .empty,
+    obstacles: std.ArrayListUnmanaged(Shroom) = .empty,
     plants: std.ArrayListUnmanaged(Plant) = .empty,
 
     fn of(s: Settings, woods: *const test_data.Woods, edits: anytype) !Placed {
@@ -347,14 +347,14 @@ const Placed = struct {
         errdefer p.deinit();
         const grove = woods.grove();
         try stones.forChunk(.{}, chunk, edits, testing.allocator, &p.stones);
-        try shrooms.big(.{}, chunk, edits, grove, testing.allocator, &p.bigs);
-        try shrooms.forChunk(.{}, chunk, edits, grove, p.bigs.items, &p.stones, testing.allocator, &p.shrooms);
-        try forChunk(s, chunk, edits, grove, p.bigs.items, &p.stones, &p.shrooms, testing.allocator, &p.plants);
+        try shrooms.placeObstacles(.{}, chunk, edits, grove, testing.allocator, &p.obstacles);
+        try shrooms.forChunk(.{}, chunk, edits, grove, p.obstacles.items, &p.stones, testing.allocator, &p.shrooms);
+        try forChunk(s, chunk, edits, grove, p.obstacles.items, &p.stones, &p.shrooms, testing.allocator, &p.plants);
         return p;
     }
 
     fn deinit(p: *Placed) void {
-        inline for (.{ &p.stones, &p.shrooms, &p.bigs, &p.plants }) |l| l.deinit(testing.allocator);
+        inline for (.{ &p.stones, &p.shrooms, &p.obstacles, &p.plants }) |l| l.deinit(testing.allocator);
     }
 };
 
@@ -379,9 +379,9 @@ test "plants stand on every kind of ground, in and on it, clear of each other an
         try testing.expect(a.height >= kind.height[0] and a.height <= kind.height[1]);
         try testing.expect(a.cell.distance(.zero) > spawn_clear_rings);
         for (p.plants.items[i + 1 ..]) |b| try testing.expect(a.at.planDistance(b.at) >= crowding * (a.reach() + b.reach()));
-        for (p.bigs.items) |b| try testing.expect(a.at.planDistance(b.center) >= b.stem_reach + a.reach() / 2);
+        for (p.obstacles.items) |b| try testing.expect(a.at.planDistance(b.center) >= b.stem_reach + a.reach() / 2);
         for (p.stones.items) |st| try testing.expect(a.at.planDistance(st.center) >= st.reach + stem_room);
-        for (p.shrooms.items) |sh| if (sh.age == .infant) try testing.expect(a.at.planDistance(sh.center) >= sh.reach() + stem_room);
+        for (p.shrooms.items) |sh| if (!sh.isObstacle()) try testing.expect(a.at.planDistance(sh.center) >= sh.reach() + stem_room);
     }
     // Round the trees, within a clump's straying.
     for (p.plants.items) |a| {

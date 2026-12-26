@@ -63,6 +63,12 @@ pub fn topY(s: Shroom) f32 {
     return s.center.y + s.top;
 }
 
+/// Whether it stands in the way: youth and older, which the walker goes
+/// round and a dig can't touch. Infants are walked over, like stones.
+pub fn isObstacle(s: Shroom) bool {
+    return s.age != .infant;
+}
+
 /// The widest of its stem and cap: what it covers seen from above.
 pub fn reach(s: Shroom) f32 {
     return @max(s.stem_reach, s.cap_reach);

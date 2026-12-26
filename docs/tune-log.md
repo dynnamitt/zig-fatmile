@@ -106,13 +106,13 @@ Ten young species, drawn as the trees are.
 | knob | where | value | cost |
 |---|---|---|---|
 | near level | `shroom_mesh.tris(.near)` | 96 tris | per youth, adult and ancient within `near_distance` |
-| far level | `shroom_mesh.tris(.far)` | 48 tris | per big shroom, to the fog; per infant |
+| far level | `shroom_mesh.tris(.far)` | 48 tris | per obstacle shroom, to the fog; per infant |
 | stem foot ring | `Species.foot_at` (0.15), `foot_light` (1.12) | +12 tris a shroom, both levels | remove the ring to save 12 per shroom |
 | infant draw distance | `shroom_mesh.infant_distance` = `cull_per_metre` × the largest infant cap reach | 37.5 m | how far infant meshes are built, where the size cull ends the biggest infant |
 | near/far switch | `PropMesh.near_distance` | 20 m | shared with stones |
 | near mesh kept | `PropMesh.hysteresis` | 8 m | fewer rebuilds, more memory |
 | infant density | `shrooms.Settings.max_cover` (0.0075), `levels` ({0.55, 0.72}), `clump` (0.8), `small_bias` (1) | 270 infants in the fixture | the biggest shroom cost |
-| big shroom odds | `Species.Shape.odds` | youth 0.65, adult 0.17, ancient 0.1 | few, cheap |
+| obstacle shroom odds | `Species.Shape.odds` | youth 0.65, adult 0.17, ancient 0.1 | few, cheap |
 | cap tone | `Species.tone` ({0.82, 1.15}), `tone_bias` (1) | 0 tris | a colour only |
 | props per frame | `TerrainStream.prop_loads_per_frame` | 1 chunk | CPU and upload per frame, not tris |
 
