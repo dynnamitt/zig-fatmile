@@ -25,6 +25,11 @@ pub fn s(h: Hex) i32 {
     return -h.q - h.r;
 }
 
+/// Its coordinates, to key a random stream by (`Rng.init`).
+pub fn key(h: Hex) [2]i32 {
+    return .{ h.q, h.r };
+}
+
 pub fn eql(a: Hex, b: Hex) bool {
     return a.q == b.q and a.r == b.r;
 }

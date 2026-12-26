@@ -5,7 +5,7 @@
 //! `stones` places them; `stone_mesh` builds their triangles.
 const std = @import("std");
 const Hex = @import("Hex.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const Stone = @This();
 
 /// The wall's top, as a fraction of `height`.

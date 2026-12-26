@@ -6,7 +6,8 @@
 const std = @import("std");
 const Chunk = @import("Chunk.zig");
 const Hex = @import("Hex.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const geom = @import("geom");
+const Vec3 = geom.Vec3;
 const Aabb = @import("Aabb.zig");
 const Biomes = @import("Biomes.zig");
 const palette = @import("palette.zig");
@@ -35,7 +36,7 @@ pub const Style = struct {
     /// A tri's colour: `biome`'s ground colour at `height`, lit by the sun on
     /// a surface facing unit `normal`.
     pub fn color(s: Style, biome: Biomes.Biome, height: f32, normal: Vec3) u32 {
-        return palette.shade(s.groundColor(biome, height), s.light(normal));
+        return geom.color.shade(s.groundColor(biome, height), s.light(normal));
     }
 
     /// `biome`'s ground colour at `height`, unlit.
@@ -365,8 +366,8 @@ test "partition lines stand out from every biome's darkest ground" {
     // The lowest ground colour, turned fully from the sun.
     const style: Style = .{};
     for (std.enums.values(Biomes.Biome)) |b| {
-        const darkest = palette.shade(palette.ground(b, 0), style.ambient);
-        try testing.expect(palette.luma(palette.line) * 1.5 < palette.luma(darkest));
+        const darkest = geom.color.shade(palette.ground(b, 0), style.ambient);
+        try testing.expect(geom.color.luma(palette.line) * 1.5 < geom.color.luma(darkest));
     }
 }
 

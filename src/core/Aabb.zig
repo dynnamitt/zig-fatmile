@@ -1,6 +1,6 @@
 //! Axis-aligned bounding box in world space, for culling.
 const std = @import("std");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const Aabb = @This();
 
 min: Vec3,

@@ -1,13 +1,14 @@
 //! Colours as 0xRRGGBBAA, so modules that
 //! never import raylib can still name them. web/shell.html repeats the first three.
 const std = @import("std");
+const color = @import("geom").color;
 const Biome = @import("Biomes.zig").Biome;
 const Species = @import("TreeShape.zig").Species;
 
 pub const background: u32 = 0x0E1414FF; // near-black teal
 pub const teal: u32 = 0x2E7E7EFF; // the page's alone
 pub const sand: u32 = 0xC8A878FF;
-/// Palest sand: the shovel's handle, shroom stems.
+/// Palest sand: the shovel's handle.
 pub const cream: u32 = 0xE8DCB8FF;
 
 /// Partition lines between hexes; darker than any biome's lowest, shaded
@@ -55,16 +56,6 @@ pub const ground_ramps = std.enums.EnumArray(Biome, [3]u32).init(.{
     .cyan = .{ 0x245E5EFF, 0x4FA0A0FF, 0xC4E4E4FF },
 });
 
-/// Shrooms (`shroom_mesh`, the steinsopp): a cream stem, its net band under the cap a little darker.
-pub const shroom_stem: u32 = cream;
-pub const shroom_net: u32 = 0xD2C196FF;
-/// Caps, youngest age first: tan to deep umber, darker with age.
-pub const shroom_caps = [4]u32{ 0xB59068FF, 0x8E5A34FF, 0x7A4426FF, 0x5E3220FF };
-/// A cap's paler margin blends towards this tan.
-pub const shroom_margin: u32 = 0xC9A577FF;
-/// The pores under a cap, youngest age first: cream, yellow, olive.
-pub const shroom_pores = [4]u32{ 0xF0E8CCFF, 0xEDE3C0FF, 0xD8C060FF, 0x9A9A48FF };
-
 /// Trees and young plants (`tree_mesh`), by `TreeShape.Species`: the pine, the
 /// broadleaf, then the undergrowth. Bark a shade off the stones' plum, the
 /// herbs' stalks green; needles deep green, the broadleaf's leaves rust.
@@ -104,56 +95,10 @@ pub fn ground(biome: Biome, t: f32) u32 {
     const last: f32 = @floatFromInt(stops.len - 1);
     const x = @sqrt(std.math.clamp(t, 0, 1)) * last;
     const i: usize = @intFromFloat(@min(@floor(x), last - 1));
-    return lerp(stops[i], stops[i + 1], x - @as(f32, @floatFromInt(i)));
-}
-
-/// Per-channel blend: `a` at 0, `b` at 1.
-pub fn lerp(a: u32, b: u32, t: f32) u32 {
-    var out: u32 = 0;
-    inline for (.{ 24, 16, 8, 0 }) |shift| {
-        const ca: f32 = @floatFromInt((a >> shift) & 0xFF);
-        const cb: f32 = @floatFromInt((b >> shift) & 0xFF);
-        const c: u32 = @intFromFloat(@round(std.math.lerp(ca, cb, t)));
-        out |= c << shift;
-    }
-    return out;
-}
-
-/// Relative luminance of `c`'s RGB (Rec. 709 weights, no gamma), 0..255.
-pub fn luma(c: u32) f32 {
-    const r, const g, const b = rgb(c);
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-/// `c`'s channels, each 0..255.
-fn rgb(c: u32) [3]f32 {
-    return .{ @floatFromInt(c >> 24), @floatFromInt((c >> 16) & 0xFF), @floatFromInt((c >> 8) & 0xFF) };
-}
-
-/// `c` with its RGB scaled by `k` (0..1); alpha kept.
-pub fn shade(c: u32, k: f32) u32 {
-    return scale(c, @min(k, 1));
-}
-
-/// `c` with its RGB scaled by `k` (0 or more), each channel stopping at
-/// full; alpha kept. Above 1 it lightens.
-pub fn scale(c: u32, k: f32) u32 {
-    var out: u32 = c & 0xFF;
-    inline for (.{ 24, 16, 8 }) |shift| {
-        const ch: f32 = @floatFromInt((c >> shift) & 0xFF);
-        const v: u32 = @intFromFloat(@round(@min(255, ch * @max(0, k))));
-        out |= v << shift;
-    }
-    return out;
+    return color.lerp(stops[i], stops[i + 1], x - @as(f32, @floatFromInt(i)));
 }
 
 const testing = std.testing;
-
-test "lerp blends each channel" {
-    try testing.expectEqual(0x000000FF, lerp(0x000000FF, 0xFFFFFFFF, 0));
-    try testing.expectEqual(0xFFFFFFFF, lerp(0x000000FF, 0xFFFFFFFF, 1));
-    try testing.expectEqual(0x808080FF, lerp(0x000000FF, 0xFFFFFFFF, 0.5));
-}
 
 test "ground runs through the biome's ramp and clamps" {
     for (std.enums.values(Biome)) |b| {
@@ -168,7 +113,7 @@ test "ground runs through the biome's ramp and clamps" {
 
 /// `c`'s hue in degrees; it must have one.
 fn hue(c: u32) f32 {
-    const r, const g, const b = rgb(c);
+    const r, const g, const b = color.rgb(c);
     const hi = @max(r, g, b);
     const chroma = hi - @min(r, g, b);
     std.debug.assert(chroma > 0);
@@ -184,30 +129,12 @@ test "height keeps a biome's hue and only lightens it; biomes' hues lie apart" {
         for (0..101) |i| {
             const c = ground(b, @as(f32, @floatFromInt(i)) / 100);
             try testing.expectApproxEqAbs(own.*, hue(c), 4);
-            try testing.expect(luma(c) > below);
-            below = luma(c);
+            try testing.expect(color.luma(c) > below);
+            below = color.luma(c);
         }
     }
     for (hues, 0..) |a, i| for (hues[i + 1 ..]) |b| {
         const d = @abs(a - b);
         try testing.expect(@min(d, 360 - d) > 25);
     };
-}
-
-test "luma weighs green most, ignores alpha" {
-    try testing.expectEqual(0, luma(0x000000FF));
-    try testing.expectApproxEqAbs(255, luma(0xFFFFFF00), 1e-3);
-    try testing.expect(luma(0x00FF00FF) > luma(0xFF0000FF));
-}
-
-test "scale lightens and darkens RGB, stopping at full, keeps alpha" {
-    try testing.expectEqual(0x404020FF, scale(0x808040FF, 0.5));
-    try testing.expectEqual(0xC0FF6080, scale(0x80C04080, 1.5));
-    try testing.expectEqual(0x00000012, scale(0xFFFFFF12, -1));
-}
-
-test "shade darkens RGB, keeps alpha" {
-    try testing.expectEqual(0x404020FF, shade(0x808040FF, 0.5));
-    try testing.expectEqual(0x000000FF, shade(0xFFFFFFFF, 0));
-    try testing.expectEqual(0x12345678, shade(0x12345678, 1));
 }

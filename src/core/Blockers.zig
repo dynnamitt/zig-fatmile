@@ -13,7 +13,7 @@ const Tree = @import("Tree.zig");
 const ground = @import("ground.zig");
 const streaming = @import("streaming.zig");
 const world = @import("world.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const Blockers = @This();
 
 /// Push-out passes per move, so a walker wedged between touching circles
@@ -56,8 +56,8 @@ pub const Blocker = struct {
     pub fn ofShroom(s: Shroom) [2]Blocker {
         const under = s.undersideY();
         return .{
-            .{ .x = s.center.x, .z = s.center.z, .r = s.stem_reach, .lo = s.center.y - s.sink, .hi = under },
-            .{ .x = s.center.x, .z = s.center.z, .r = s.cap_reach * @cos(std.math.pi / 6.0), .lo = under, .hi = s.topY() },
+            .{ .x = s.center.x, .z = s.center.z, .r = s.form.stem_reach, .lo = s.center.y - s.sink, .hi = under },
+            .{ .x = s.center.x, .z = s.center.z, .r = s.form.cap_reach * @cos(std.math.pi / 6.0), .lo = under, .hi = s.topY() },
         };
     }
 
@@ -150,13 +150,13 @@ pub fn deinit(b: *Blockers) void {
 /// @param shrooms {[]const Shroom} its shrooms; infants are skipped.
 pub fn set(b: *Blockers, coord: Hex, trees: []const Tree, shrooms: []const Shroom) error{OutOfMemory}!void {
     var n: usize = 0;
-    for (shrooms) |s| n += @intFromBool(s.age != .infant);
+    for (shrooms) |s| n += @intFromBool(s.isObstacle());
     const own_trees = try b.allocator.dupe(Tree, trees);
     errdefer b.allocator.free(own_trees);
     const list = try b.allocator.alloc(Shroom, n);
     errdefer b.allocator.free(list);
     var i: usize = 0;
-    for (shrooms) |s| if (s.age != .infant) {
+    for (shrooms) |s| if (s.isObstacle()) {
         list[i] = s;
         i += 1;
     };

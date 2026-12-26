@@ -7,7 +7,7 @@
 const std = @import("std");
 const Chunk = @import("Chunk.zig");
 const Hex = @import("Hex.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const Part = @This();
 
 /// Parts in a cell's `tri_sequence`: its hex top, 3 gap quads, 2 junctions.

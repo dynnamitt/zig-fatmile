@@ -20,7 +20,7 @@ const Edits = @import("Edits.zig");
 const Hex = @import("Hex.zig");
 const Shroom = @import("Shroom.zig");
 const Terrain = @import("Terrain.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const shrooms = @import("shrooms.zig");
 const world = @import("world.zig");
 
@@ -126,20 +126,20 @@ pub fn verdictAt(terrain: *const Terrain, cell: Hex, blockers: *const Blockers, 
     return v;
 }
 
-/// Whether `shroom` stops a dig of `cell`: it is a youth, adult or ancient,
-/// and the dig would clear it (`shrooms.clearedBy`). An infant never does.
+/// Whether `shroom` stops a dig of `cell`: it is an obstacle, and the dig
+/// would clear it (`shrooms.clearedBy`).
 /// @param terrain {*const Terrain} holds the shroom's cell.
 /// @param cell {Hex} the cell to dig.
 /// @param shroom {Shroom} a placed shroom.
 /// @returns {bool} true if the dig must not happen.
 pub fn blocks(terrain: *const Terrain, cell: Hex, shroom: Shroom) bool {
-    return shroom.age != .infant and shrooms.clearedBy(terrain, cell, shroom);
+    return shroom.isObstacle() and shrooms.clearedBy(terrain, cell, shroom);
 }
 
 const testing = std.testing;
 const Chunk = @import("Chunk.zig");
 const props = @import("props.zig");
-const Species = @import("Species.zig");
+const Species = @import("shroom").Species;
 const stones = @import("stones.zig");
 const test_data = @import("test_data.zig");
 
@@ -245,7 +245,7 @@ test "verdictAt: blocked on the cell a tree stands on, not beside it" {
     try testing.expect(met > 0);
 }
 
-test "verdictAt: blocked where a placed big shroom blocks, no_cell while a holding chunk has none placed" {
+test "verdictAt: blocked where a placed obstacle blocks, no_cell while a holding chunk has none placed" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
     var terrain = try fixtureTerrain(chunk);
     defer terrain.deinit();
@@ -326,11 +326,11 @@ test "blocks: youth, adults and ancients on a part the dig touches; never infant
         // Every age on the same real part: only the age decides.
         for (std.enums.values(Species.Age)) |age| {
             var sh = placed;
-            sh.age = age;
-            const big = age != .infant;
+            sh.form.age = age;
+            const obstacle = sh.isObstacle();
             // Its own cell's dig always clears it.
-            try testing.expectEqual(big, blocks(&terrain, sh.cell, sh));
-            for (nb, cleared) |n, c| try testing.expectEqual(big and c, blocks(&terrain, n, sh));
+            try testing.expectEqual(obstacle, blocks(&terrain, sh.cell, sh));
+            for (nb, cleared) |n, c| try testing.expectEqual(obstacle and c, blocks(&terrain, n, sh));
             try testing.expect(!blocks(&terrain, far, sh));
         }
     }

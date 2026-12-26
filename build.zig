@@ -40,15 +40,30 @@ pub fn build(b: *std.Build) !void {
     const flecs_lib = zflecs_dep.artifact("flecs");
 
     // Module graph (each arrow is an addImport):
-    //   core  — engine-agnostic: clock, frame stats, palette. No deps.
+    //   geom  — vectors, random stream, hexagon outlines, colour maths. No deps.
+    //   shroom — shrooms as shapes and tris. geom.
+    //   core  — engine-agnostic: clock, frame stats, palette. geom, shroom.
     //   game  — ECS components + systems. zflecs, core. No raylib.
     //   exe   — window, loop, render/, platform/. raylib, zflecs, core, game.
-    // core and game are the test roots, so they run headless.
+    // All but exe are test roots, so they run headless.
+    const geom_mod = b.createModule(.{
+        .root_source_file = b.path("src/geom/geom.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const shroom_mod = b.createModule(.{
+        .root_source_file = b.path("src/shroom/shroom.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    shroom_mod.addImport("geom", geom_mod);
     const core_mod = b.createModule(.{
         .root_source_file = b.path("src/core/core.zig"),
         .target = target,
         .optimize = optimize,
     });
+    core_mod.addImport("geom", geom_mod);
+    core_mod.addImport("shroom", shroom_mod);
     // Test fixture: chunk 0,0 as gen-ffi writes it (src/core/test_data.zig).
     core_mod.addAnonymousImport("chunk_0_0", .{ .root_source_file = b.path("src/core/testdata/chunk_0_0.bin") });
     // A few grown trees and the cells round chunk 0,0, likewise.
@@ -115,7 +130,7 @@ pub fn build(b: *std.Build) !void {
     // Filters are compile-time in Zig: zig build test -Dtest-filter="<substring>"
     const test_filters = b.option([]const []const u8, "test-filter", "Only run tests whose name contains this") orelse &.{};
     const test_step = b.step("test", "Run unit tests (headless, native only)");
-    for ([_]*std.Build.Module{ core_mod, game_mod }) |mod| {
+    for ([_]*std.Build.Module{ geom_mod, shroom_mod, core_mod, game_mod }) |mod| {
         const tests = b.addTest(.{ .root_module = mod, .filters = test_filters });
         test_step.dependOn(&b.addRunArtifact(tests).step);
     }

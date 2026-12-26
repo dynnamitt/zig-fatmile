@@ -8,7 +8,7 @@
 //! Every chip's state is a closed formula of time: a burst stores only its
 //! seed, so `chips(t)` regenerates them from it, in the same order.
 const std = @import("std");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const DigBurst = @This();
 
 /// Chips per burst: 8 per rim side, 6 deep.

@@ -10,7 +10,7 @@ const std = @import("std");
 const Aabb = @import("Aabb.zig");
 const Chunk = @import("Chunk.zig");
 const Hex = @import("Hex.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const TreeShape = @This();
 
 /// The species, in the order of flora.rs's `KINDS`.

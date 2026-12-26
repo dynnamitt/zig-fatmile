@@ -10,7 +10,8 @@ const std = @import("std");
 const Stone = @import("Stone.zig");
 const ChunkMesh = @import("ChunkMesh.zig");
 const PropMesh = @import("PropMesh.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const geom = @import("geom");
+const Vec3 = geom.Vec3;
 const palette = @import("palette.zig");
 const Lod = PropMesh.Lod;
 
@@ -37,18 +38,18 @@ pub fn build(gpa: std.mem.Allocator, stones: []const Stone, lod: Lod, style: Chu
     for (stones) |s| {
         w.prop(s.center, s.shade, s.reach);
         const ground = style.groundUnder(s);
-        const side = palette.lerp(palette.stone_side, ground, ground_blend);
+        const side = geom.color.lerp(palette.stone_side, ground, ground_blend);
         const base = s.ring(.base);
         const top = s.ring(.top);
         switch (lod) {
             .near => {
                 const wall = s.ring(.wall);
                 w.band(base, wall, side);
-                w.band(wall, top, palette.lerp(palette.stone_bevel, ground, ground_blend));
+                w.band(wall, top, geom.color.lerp(palette.stone_bevel, ground, ground_blend));
             },
             .far => w.band(base, top, side),
         }
-        const top_color = palette.lerp(palette.stone_top, ground, ground_blend);
+        const top_color = geom.color.lerp(palette.stone_top, ground, ground_blend);
         for (1..1 + top_tris) |k| w.tri(.{ top[0], top[k], top[k + 1] }, top_color);
     }
     return w.finish();
@@ -95,13 +96,13 @@ test "the top is lit as a level face of stone colour, leaning to the ground's" {
     const m = try build(testing.allocator, &stones, .far, style);
     defer m.deinit(testing.allocator);
     const last = m.vertexCount() - 1;
-    const top = palette.lerp(palette.stone_top, style.groundUnder(stones[0]), ground_blend);
-    const want = palette.shade(top, style.light(Vec3.up) * stones[0].shade);
+    const top = geom.color.lerp(palette.stone_top, style.groundUnder(stones[0]), ground_blend);
+    const want = geom.color.shade(top, style.light(Vec3.up) * stones[0].shade);
     // RGB only: alpha holds the size.
     try testing.expectEqual(want >> 8, std.mem.readInt(u32, m.colors[last * 4 ..][0..4], .big) >> 8);
 }
 
 test "stones read darker than any biome's middle ground, tops lighter than sides" {
-    for (palette.ground_ramps.values) |stops| try testing.expect(palette.luma(palette.stone_top) < palette.luma(stops[1]));
-    try testing.expect(palette.luma(palette.stone_side) < palette.luma(palette.stone_top));
+    for (palette.ground_ramps.values) |stops| try testing.expect(geom.color.luma(palette.stone_top) < geom.color.luma(stops[1]));
+    try testing.expect(geom.color.luma(palette.stone_side) < geom.color.luma(palette.stone_top));
 }

@@ -1,26 +1,21 @@
-//! One kind of shroom: its shape and size at each `Age`, and where each
-//! age may grow. A new species is a value of this type, a `Kind` and its
-//! case in `of`; placement needs no other change. Only the steinsopp
+//! One kind of shroom: its proportions and colours at each `Age`. A new
+//! species is a value of this type, a `Kind` and its case in `of`; where it
+//! grows is the game's to say (`core.ShroomPool`). Only the steinsopp
 //! (porcini) exists so far: one fat stem and a brown bun cap. The numbers
 //! are the ones its three.js preview drew.
 const std = @import("std");
-const ground = @import("ground.zig");
-const palette = @import("palette.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const color = @import("geom").color;
 const Species = @This();
 
-/// Every species, for `Shroom.species`.
+/// Every species, for `Form.species`.
 pub const Kind = enum { steinsopp };
 
 /// The four ages, youngest first.
 pub const Age = enum(u2) {
-    /// Walked over, like stones.
     infant,
-    /// An obstacle; jumped over later.
     youth,
-    /// Cap at crouch height.
     adult,
-    /// Tree-sized: walked under.
+    /// Tree-sized.
     ancient,
 };
 
@@ -32,7 +27,7 @@ pub const Underside = union(enum) {
     metres: [2]f32,
 };
 
-/// The rings a shroom is drawn with (`shroom_mesh`), as fractions. A stem
+/// The rings a shroom is drawn with (`mesh`), as fractions. A stem
 /// ring is the stem's outline scaled (its widest, the bulge, is 1), a cap
 /// ring the cap's hexagon scaled (the lip is 1). Stem rings stand at a
 /// fraction of the underside's height; cap rings, and the neck, at a
@@ -68,17 +63,16 @@ pub const Colors = struct {
     margin: u32,
     pores: u32,
 
-    /// `cap` with its margin a little of the way to `palette.shroom_margin`.
-    fn of(cap: u32, pores: u32) Colors {
-        return .{ .cap = cap, .margin = palette.lerp(cap, palette.shroom_margin, 0.45), .pores = pores };
+    /// `cap` with its margin a little of the way to `margin_tan`.
+    fn of(cap: u32, under: u32) Colors {
+        return .{ .cap = cap, .margin = color.lerp(cap, margin_tan, 0.45), .pores = under };
     }
 };
 
-/// One age's sizes and where it grows. A shroom draws one size in `0..1`,
-/// and each range here is read at that size, with a little `spread`.
-/// `clearance`, `raise_to` and `odds` are for the big ages: infants are
-/// placed by cover, under no cap (`shrooms`).
-pub const Shape = struct {
+/// One age's proportions and colours. A shroom draws one size in `0..1`,
+/// and each range here is read at that size, with a little `spread`
+/// (`Form.Measures.draw`).
+pub const Look = struct {
     /// Top of the cap above the base, in metres.
     top: [2]f32,
     /// The cap's reach (centre to corner of its regular hexagon), in metres.
@@ -89,44 +83,27 @@ pub const Shape = struct {
     /// of the reach) stray from a regular hexagon's.
     stem_jitter: [2]f32,
     underside: Underside,
-    /// How far the cap's underside stays above the ground under it, in metres.
-    clearance: f32,
-    /// Highest the underside may be raised to, in metres above the base, to
-    /// keep `clearance` over higher ground (the whole cap rises with it);
-    /// 0: never raised.
-    raise_to: f32,
-    /// Steepest part it grows on, in degrees from level.
-    max_slope: f32,
     rings: Rings,
     colors: Colors,
-    /// Odds that a cell grows one, where the shroom noise is at its fullest
-    /// (level 1, `Fbm.level`).
-    odds: f32,
-
-    /// Whether it grows on ground whose unit normal is `n`: no steeper than
-    /// `max_slope`.
-    pub fn grows(sh: *const Shape, n: Vec3) bool {
-        return n.y >= @cos(std.math.degreesToRadians(sh.max_slope));
-    }
 };
 
-ages: std.EnumArray(Age, Shape),
+ages: std.EnumArray(Age, Look),
 /// How far each measure strays from the shroom's one size draw.
 spread: f32,
 /// Light on a shroom, as a fraction: each differs a little.
 shade: [2]f32,
-/// The stem's colour, and its net band's under the cap.
+/// The stem's colour, and its net band's under the cap, a little darker.
 stem: u32,
 net: u32,
 /// How far up the stem, as a fraction of the underside's height, the
-/// ground's colour fades into the stem's (`shroom_mesh`).
+/// ground's colour fades into the stem's (`mesh`).
 foot_at: f32,
 /// The stem's foot is the ground under it lightened by this factor.
 foot_light: f32,
-/// A shroom's cap colours are scaled by its `Shroom.tone`, drawn in this
+/// A shroom's cap colours are scaled by its `Form.tone`, drawn in this
 /// range, darkest first.
 tone: [2]f32,
-/// How much the tone leans dark on low ground and light on high: 0 none.
+/// How much the tone follows its lean (`capTone`): 0 not at all.
 tone_bias: f32,
 
 pub fn of(kind: Kind) *const Species {
@@ -135,25 +112,31 @@ pub fn of(kind: Kind) *const Species {
     };
 }
 
-pub fn shape(s: *const Species, age: Age) *const Shape {
+pub fn look(s: *const Species, age: Age) *const Look {
     return s.ages.getPtrConst(age);
 }
 
-/// A cap's tone for a shroom standing at `height`, a fraction (0..1) of the
-/// terrain's height range, from a uniform draw `u` in `0..1`: the draw is
-/// bent towards the dark end on low ground and the light end on high, so
-/// either can grow anywhere, but dark caps fill the hollows.
-pub fn capTone(s: *const Species, height: f32, u: f32) f32 {
-    const bend = std.math.exp2(s.tone_bias * (1 - 2 * std.math.clamp(height, 0, 1)));
+/// A cap's tone from a uniform draw `u` in `0..1`, which is bent towards the
+/// dark end where `lean` is 0 and the light end where it is 1, so either can
+/// come of any lean.
+pub fn capTone(s: *const Species, lean: f32, u: f32) f32 {
+    const bend = std.math.exp2(s.tone_bias * (1 - 2 * std.math.clamp(lean, 0, 1)));
     return std.math.lerp(s.tone[0], s.tone[1], std.math.pow(f32, u, bend));
 }
+
+/// Caps, youngest age first: tan to deep umber, darker with age.
+const caps = [4]u32{ 0xB59068FF, 0x8E5A34FF, 0x7A4426FF, 0x5E3220FF };
+/// A cap's paler margin blends towards this tan.
+const margin_tan: u32 = 0xC9A577FF;
+/// The pores under a cap, youngest age first: cream, yellow, olive.
+const pores = [4]u32{ 0xF0E8CCFF, 0xEDE3C0FF, 0xD8C060FF, 0x9A9A48FF };
 
 /// The steinsopp: club stem, bun cap, proportions changing with age.
 pub const steinsopp: Species = .{
     .spread = 0.25,
     .shade = .{ 0.9, 1.06 },
-    .stem = palette.shroom_stem,
-    .net = palette.shroom_net,
+    .stem = 0xE8DCB8FF, // cream
+    .net = 0xD2C196FF,
     .foot_at = 0.15,
     .foot_light = 1.12,
     .tone = .{ 0.82, 1.15 },
@@ -166,13 +149,9 @@ pub const steinsopp: Species = .{
             .cap_per_stem = .{ 1.0, 1.15 },
             .stem_jitter = .{ 0.03, 0.02 },
             .underside = .{ .of_top = .{ 0.5, 0.58 } },
-            .clearance = 0,
-            .raise_to = 0,
-            .max_slope = 45,
             // Drawn only at the far level: a straight stem and a tight bun.
             .rings = .{ .base = 1, .net = 0.8, .neck = 0.8, .pore_mid = 0.05, .lip_at = 0.2, .shoulder = 0.74, .shoulder_at = 0.78, .crown = 0.55, .crown_at = 0.9 },
-            .colors = .of(palette.shroom_caps[0], palette.shroom_pores[0]),
-            .odds = 0,
+            .colors = .of(caps[0], pores[0]),
         },
         .youth = .{
             .top = .{ 0.4, 0.9 },
@@ -180,49 +159,32 @@ pub const steinsopp: Species = .{
             .cap_per_stem = .{ 1.3, 1.6 },
             .stem_jitter = .{ 0.05, 0.04 },
             .underside = .{ .of_top = .{ 0.55, 0.62 } },
-            // So a cap on a slope never cuts the uphill ground.
-            .clearance = 0.05,
-            .raise_to = 0,
-            .max_slope = 20,
             .rings = .{ .net = 0.78, .neck = 0.71, .shoulder = 0.78, .shoulder_at = 0.72, .crown = 0.41, .crown_at = 0.95 },
-            .colors = .of(palette.shroom_caps[1], palette.shroom_pores[1]),
-            .odds = 0.65,
+            .colors = .of(caps[1], pores[1]),
         },
-        // The crouching player passes under its cap.
         .adult = .{
             .top = .{ 1.4, 1.8 },
             .cap_reach = .{ 0.9, 1.6 },
             .cap_per_stem = .{ 2, 2.5 },
             .stem_jitter = .{ 0.08, 0.07 },
             .underside = .{ .metres = .{ 1.05, 1.35 } },
-            .clearance = ground.crouch_head_height + 0.05,
-            // Stays below a standing head.
-            .raise_to = 1.35,
-            .max_slope = 8,
             .rings = .{ .net = 0.76, .neck = 0.67, .shoulder = 0.82, .shoulder_at = 0.66, .crown = 0.45, .crown_at = 0.94 },
-            .colors = .of(palette.shroom_caps[2], palette.shroom_pores[2]),
-            .odds = 0.17,
+            .colors = .of(caps[2], pores[2]),
         },
-        // The standing player walks under its cap.
         .ancient = .{
             .top = .{ 3, 5 },
             .cap_reach = .{ 2.5, 5.5 },
             .cap_per_stem = .{ 3, 4 },
             .stem_jitter = .{ 0.12, 0.1 },
             .underside = .{ .metres = .{ 2.3, 3.5 } },
-            .clearance = ground.head_height + 0.3,
-            // Taller on a hillside, the cap clear of the slope above.
-            .raise_to = 5.5,
-            .max_slope = 8,
             // Broad and flatter.
             .rings = .{ .net = 0.74, .neck = 0.64, .shoulder = 0.86, .shoulder_at = 0.6, .crown = 0.5, .crown_at = 0.92 },
-            .colors = .of(palette.shroom_caps[3], palette.shroom_pores[3]),
-            .odds = 0.1,
+            .colors = .of(caps[3], pores[3]),
         },
     }),
 };
 
-test "cap tones lean dark in the hollows, light on the crests, within their range" {
+test "cap tones lean dark at 0, light at 1, within their range" {
     const sp = Species.of(.steinsopp);
     var low: f32 = 0;
     var high: f32 = 0;
@@ -231,7 +193,7 @@ test "cap tones lean dark in the hollows, light on the crests, within their rang
         const u = (@as(f32, @floatFromInt(i)) + 0.5) / n;
         const a = sp.capTone(0, u);
         const b = sp.capTone(1, u);
-        // The same draw is darker low down than high up.
+        // The same draw is darker at 0 than at 1.
         try std.testing.expect(a <= b);
         for ([_]f32{ a, b }) |t| try std.testing.expect(t >= sp.tone[0] and t <= sp.tone[1]);
         low += a;
@@ -239,18 +201,29 @@ test "cap tones lean dark in the hollows, light on the crests, within their rang
     }
     const mid = (sp.tone[0] + sp.tone[1]) / 2;
     try std.testing.expect(low / n < mid - 0.04 and high / n > mid + 0.04);
-    // Halfway up, no lean.
+    // Halfway, no lean.
     try std.testing.expectApproxEqAbs(mid, sp.capTone(0.5, 0.5), 1e-6);
 }
 
 comptime {
-    // An adult's cap stops a standing player and not a crouching one; an
-    // ancient's stops neither.
-    const adult = steinsopp.ages.get(.adult);
-    std.debug.assert(adult.underside.metres[0] >= adult.clearance and adult.raise_to < ground.head_height);
-    const ancient = steinsopp.ages.get(.ancient);
-    std.debug.assert(ancient.underside.metres[0] >= ancient.clearance);
     // The stem's foot lies below the bulge, on the base-to-bulge line at
     // either level.
     for (std.enums.values(Age)) |age| std.debug.assert(steinsopp.foot_at < steinsopp.ages.get(age).rings.bulge_at);
+}
+
+const testing = std.testing;
+
+test "colours: caps darken with age, pores turn from cream to olive, stems stay pale" {
+    const sp = Species.of(.steinsopp);
+    var last_cap: f32 = std.math.inf(f32);
+    var last_pores: f32 = std.math.inf(f32);
+    for (std.enums.values(Age)) |age| {
+        const c = sp.look(age).colors;
+        try testing.expect(color.luma(c.cap) < last_cap);
+        try testing.expect(color.luma(c.pores) < last_pores);
+        try testing.expect(color.luma(c.margin) > color.luma(c.cap));
+        last_cap = color.luma(c.cap);
+        last_pores = color.luma(c.pores);
+    }
+    try testing.expect(color.luma(sp.stem) > 175);
 }

@@ -22,7 +22,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const Hex = @import("Hex.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const Vec3 = @import("geom").Vec3;
 const Chunk = @This();
 
 pub const magic = "HXCK";

@@ -5,8 +5,8 @@
 //! anywhere in it: tight groups with open ground between them.
 const std = @import("std");
 const Part = @import("Part.zig");
-const Rng = @import("Rng.zig");
-const Vec3 = @import("vec.zig").Vec3;
+const Rng = @import("geom").Rng;
+const Vec3 = @import("geom").Vec3;
 
 /// The part being filled, and its plane.
 pub const Plane = struct {
