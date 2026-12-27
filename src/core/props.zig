@@ -3,11 +3,13 @@
 //! some stones' places, and drop those at a trunk), then the undergrowth
 //! (`undergrowth`, under whose stems pebbles and infants go), then the stones a stored
 //! dig clears (`stones.dropNearEdits`), last so the infants were
-//! placed against the stones as placed. Call this, not the parts alone: a
+//! placed against the stones as placed, and the ones the player picked up
+//! (`Picked`), last for the same reason. Call this, not the parts alone: a
 //! dug chunk then holds just what a fresh build with its edits would.
 const std = @import("std");
 const Chunk = @import("Chunk.zig");
 const ChunkMesh = @import("ChunkMesh.zig");
+const Picked = @import("Picked.zig");
 const Plant = @import("Plant.zig");
 const PropMesh = @import("PropMesh.zig");
 const Shroom = @import("Shroom.zig");
@@ -39,10 +41,11 @@ pub const Placed = struct {
 /// @param chunk {Chunk} the chunk, as generated with `edits`.
 /// @param edits {anytype} has `fn edited(Hex) bool` and
 ///   `fn original(Hex) ?f32` (`Edits`).
+/// @param picked {*const Picked} the stones that are gone.
 /// @param grove {trees.Grove} the trees over the chunk (`Forest.over`).
 /// @param gpa {std.mem.Allocator} for the lists of `out`.
 /// @param out {*Placed} gets the props; what it held goes.
-pub fn forChunk(seeds: world.Seeds, chunk: Chunk, edits: anytype, grove: trees.Grove, gpa: std.mem.Allocator, out: *Placed) error{OutOfMemory}!void {
+pub fn forChunk(seeds: world.Seeds, chunk: Chunk, edits: anytype, picked: *const Picked, grove: trees.Grove, gpa: std.mem.Allocator, out: *Placed) error{OutOfMemory}!void {
     out.stones.clearRetainingCapacity();
     out.shrooms.clearRetainingCapacity();
     out.plants.clearRetainingCapacity();
@@ -54,6 +57,7 @@ pub fn forChunk(seeds: world.Seeds, chunk: Chunk, edits: anytype, grove: trees.G
     try shrooms.forChunk(for_shrooms, chunk, edits, grove, obstacles.items, &out.stones, gpa, &out.shrooms);
     try undergrowth.forChunk(.seeded(seeds.undergrowth), chunk, edits, grove, obstacles.items, &out.stones, &out.shrooms, gpa, &out.plants);
     stones.dropNearEdits(world.hex_size, chunk, edits, &out.stones);
+    picked.drop(&out.stones);
 }
 
 /// The mesh of `prop` alone, a `Stone` or a `Shroom`, as it's drawn up
@@ -82,7 +86,7 @@ test "among trees: no stone or shroom meets a trunk, branch or leaf, and no plan
     for ([_]trees.Grove{ grove, .none }, [_]*[2]usize{ &with, &without }) |g, counts| {
         var placed: Placed = .{};
         defer placed.deinit(testing.allocator);
-        try forChunk(.{}, chunk, test_data.NoEdits{}, g, testing.allocator, &placed);
+        try forChunk(.{}, chunk, test_data.NoEdits{}, &.empty, g, testing.allocator, &placed);
         try testing.expectEqual(g.trees.len > 0, placed.plants.items.len > 0);
         for (placed.plants.items) |p| try testing.expect(!g.atTrunk(p.at, p.reach() / 2));
         counts.* = .{ placed.stones.items.len, placed.shrooms.items.len };

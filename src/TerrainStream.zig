@@ -160,6 +160,8 @@ seeds: core.world.Seeds,
 terrain: core.Terrain,
 /// The dug cells: every chunk is built from noise plus its edits.
 edits: core.Edits,
+/// The stones picked up, which don't come back when their chunk loads again.
+picked: core.Picked = .empty,
 /// The trees over the loaded chunks, grown and still to grow.
 forest: core.Forest,
 /// The loaded chunks' trees and shrooms the player walks round and digs can't
@@ -218,6 +220,7 @@ pub fn deinit(s: *TerrainStream) void {
     s.broken.deinit(s.gpa);
     s.terrain.deinit();
     s.edits.deinit();
+    s.picked.deinit(s.gpa);
     s.blockers.deinit();
     s.brush.deinit();
     s.edit_buf.deinit(s.gpa);
@@ -230,12 +233,13 @@ pub fn deinit(s: *TerrainStream) void {
     s.prop_material.unload();
 }
 
-/// Drops everything loaded and every dig, and turns to world `number`: the
+/// Drops everything loaded, every dig and what was picked up, and turns to world `number`: the
 /// next `update` starts loading it. Call it between ECS steps.
 pub fn reset(s: *TerrainStream, number: u32) void {
     while (s.loaded.len > 0) s.unload(0);
     s.broken.clearRetainingCapacity();
     s.edits.clear();
+    s.picked.clear();
     s.forest.keepOnly(&.{});
     s.seeds = .of(number);
     s.forest.settings = .seeded(s.seeds);
@@ -498,7 +502,7 @@ fn addProps(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     s.planted_buf.clearRetainingCapacity();
     const own = try s.forest.over(chunk.coord, s.gpa, &s.planted_buf);
     // With the trees round the chunk, whose crowns may reach over it.
-    try core.props.forChunk(s.seeds, chunk, &s.edits, .{ .trees = s.planted_buf.items }, s.gpa, &s.placed);
+    try core.props.forChunk(s.seeds, chunk, &s.edits, &s.picked, .{ .trees = s.planted_buf.items }, s.gpa, &s.placed);
     var sprouts: core.Sprouts = try .init(s.gpa, s.placed.plants.items);
     errdefer sprouts.deinit(s.gpa, grower);
     s.tree_buf.clearRetainingCapacity();
@@ -791,6 +795,32 @@ pub fn dig(s: *TerrainStream, cell: core.Hex) error{OutOfMemory}!?[6]core.Vec3 {
         };
     }
     return rim;
+}
+
+/// Takes the stone `prop` out of the world for good and rebuilds its chunk's
+/// stone meshes. Call it between ECS steps.
+/// @param prop {ecs.entity_t} what the aim ray meets (`Target.prop`).
+/// @returns {?core.Stone} the stone, or null if `prop` isn't one.
+pub fn pickUp(s: *TerrainStream, prop: ecs.entity_t) error{OutOfMemory}!?core.Stone {
+    const stone = (ecs.get(s.world, prop, core.Stone) orelse return null).*;
+    const i = core.Hex.indexOf(s.loaded.items(.coord), stone.cell.toLowerRes(core.world.chunk_radius)).?;
+    // The meshes first, as they may fail: the stone then stays as it is.
+    const stones = &s.placed.stones;
+    try s.collect(s.loaded.items(.props)[i].?, core.Stone, stones);
+    for (stones.items, 0..) |x, n| if (std.meta.eql(x, stone)) {
+        _ = stones.swapRemove(n);
+        break;
+    };
+    const far = try core.stone_mesh.build(s.gpa, stones.items, .far, s.style());
+    defer far.deinit(s.gpa);
+    const near = try core.stone_mesh.build(s.gpa, stones.items, .near, s.style());
+    defer near.deinit(s.gpa);
+    try s.picked.add(s.gpa, stone);
+    ecs.delete(s.world, prop);
+    const piece = &s.loaded.items(.stones)[i];
+    piece.unload();
+    piece.* = .{ .bounds = far.bounds(), .far = props_render.upload(far), .near = props_render.upload(near) };
+    return stone;
 }
 
 /// Frees chunk `i`. Its trees stay in the forest until `update`, as a dig

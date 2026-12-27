@@ -23,6 +23,9 @@
 //! clear of one already in its part, otherwise anywhere in it: tight groups
 //! with open ground between them.
 //!
+//! Which mineral a stone is comes from a stream of its own (`Settings.minerals`),
+//! so the mix changes no stone's place, size or shape.
+//!
 //! Every random draw is seeded from `Settings.noise.seed` and the part (its cell
 //! and its index), so a chunk built again gives the same stones. Parts
 //! steeper than `max_slope` get none, nor do parts touching a cell with a
@@ -78,6 +81,8 @@ pub const Settings = struct {
     inside: f32 = 0.5,
     /// Failed tries in a row before a part takes no more stones.
     attempts: u32 = 12,
+    /// How many stones are of each mineral, against the others' numbers.
+    minerals: std.EnumArray(rock.minerals.Kind, f32) = .init(.{ .basalt = 11, .quartz = 3, .malachite = 2, .rhodonite = 2, .sulphur = 2 }),
 
     /// The defaults, drawn from `seed`.
     pub fn seeded(seed: u32) Settings {
@@ -90,6 +95,8 @@ pub const Settings = struct {
 /// Slack on a clumped stone's distance, in metres, so rounding never makes
 /// it touch the stone it was drawn beside.
 const clump_slack: f32 = 1e-3;
+/// A part's index plus this is its stones' stream of minerals, past those of the parts.
+const mineral_stream = Part.per_cell;
 /// Every part touching a cell lies within this many hex sizes of the cell's
 /// centre, seen from above: its corners lie on the tops of the cell and its
 /// neighbours, short of their centres.
@@ -198,13 +205,15 @@ pub fn forPart(s: Settings, part: Part, cell: Hex, index: u8, gpa: std.mem.Alloc
     const target = cover(s, part) * area;
     if (!(target > 0)) return;
     var rng = Rng.init(s.noise.seed, cell.key(), index);
-    var placer: Placer = .{ .s = &s, .cell = cell, .index = index, .gpa = gpa, .out = out, .first = out.items.len };
+    var placer: Placer = .{ .s = &s, .minerals = .init(s.noise.seed, cell.key(), mineral_stream + index), .cell = cell, .index = index, .gpa = gpa, .out = out, .first = out.items.len };
     try scatter.fill(&part, up, &rng, target, s.attempts, s.clump, &placer);
 }
 
 /// Places one part's stones for `scatter.fill`.
 const Placer = struct {
     s: *const Settings,
+    /// Draws each stone's mineral.
+    minerals: Rng,
     cell: Hex,
     index: u8,
     gpa: std.mem.Allocator,
@@ -238,7 +247,7 @@ const Placer = struct {
             };
             if (plane.part.insideBy(&plane.edges, at, s.inside * reach) and clearOf(placed, at, reach, d.margin)) break .{ reach, at };
         } else return null;
-        const mineral: rock.minerals.Kind = .basalt;
+        const mineral = drawMineral(&s.minerals, &p.minerals);
         const base = rock.Form.drawBase(mineral, rng) orelse return null;
         try p.out.append(p.gpa, .{
             .form = .init(mineral, base, reach, .{ .e1 = plane.e1, .e2 = plane.e2, .up = plane.up }, rng),
@@ -250,6 +259,18 @@ const Placer = struct {
         return outline.area(base) * reach * reach;
     }
 };
+
+/// One of the minerals, each as likely as its share of `weights`.
+fn drawMineral(weights: *const std.EnumArray(rock.minerals.Kind, f32), rng: *Rng) rock.minerals.Kind {
+    var sum: f32 = 0;
+    for (weights.values) |w| sum += w;
+    var left = rng.unit() * sum;
+    for (std.enums.values(rock.minerals.Kind)) |kind| {
+        left -= weights.get(kind);
+        if (left < 0) return kind;
+    }
+    return .basalt; // rounding
+}
 
 /// Whether a stone at `p` of `reach` and `margin` keeps clear of `placed`.
 fn clearOf(placed: []const Stone, p: Vec3, reach: f32, margin: f32) bool {
@@ -399,6 +420,31 @@ test "stones cluster: many parts have none, some hold several, of every kind" {
     while (it.next()) |n| most = @max(most, n.*);
     try testing.expect(most >= 5);
     for (kinds) |n| try testing.expect(n > 0);
+}
+
+test "minerals come in their shares, and change no stone but its colour" {
+    var mixed = try fixtureStones(NoEdits{});
+    defer mixed.deinit(testing.allocator);
+    const chunk = try Chunk.parse(test_data.chunk_bytes);
+    var plain: std.ArrayListUnmanaged(Stone) = .empty;
+    defer plain.deinit(testing.allocator);
+    var only: Settings = .{};
+    only.minerals = .initFill(0);
+    only.minerals.set(.basalt, 1);
+    try forChunk(only, chunk, NoEdits{}, testing.allocator, &plain);
+    try testing.expectEqual(plain.items.len, mixed.items.len);
+    var counts: std.EnumArray(rock.minerals.Kind, f32) = .initFill(0);
+    for (mixed.items, plain.items) |m, p| {
+        counts.getPtr(m.form.mineral).* += 1;
+        var same = m;
+        same.form.mineral = .basalt;
+        try testing.expectEqual(p, same);
+    }
+    const weights = (Settings{}).minerals;
+    var sum: f32 = 0;
+    for (weights.values) |w| sum += w;
+    const n: f32 = @floatFromInt(mixed.items.len);
+    for (weights.values, counts.values) |w, c| try testing.expectApproxEqAbs(w / sum, c / n, 0.05);
 }
 
 test "the same chunk gives the same stones" {

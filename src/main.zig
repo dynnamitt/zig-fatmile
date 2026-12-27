@@ -35,7 +35,7 @@ const web_simulate_infinite_loop = 1;
 const mouse_sensitivity = 0.0025; // rad per pixel
 const turn_rate = 2.2; // rad/s, arrows and right stick at full tilt
 const stick_deadzone = 0.15;
-/// Gamepad button that digs, as F and right-click do.
+/// Gamepad button that digs and picks up, as F and right-click do.
 const pad_dig: rl.GamepadButton = .right_trigger_2;
 /// Gamepad button that opens the menu and goes back in it, as Escape does (Start).
 const pad_menu: rl.GamepadButton = .middle_right;
@@ -91,6 +91,10 @@ var lift: f32 = 0;
 /// What a dig of the cell under the shovel would do this frame; see
 /// `fatmile_can_dig`.
 var verdict: core.dig.Verdict = .no_cell;
+/// Whether the aim ray meets a stone to pick up; see `fatmile_can_pick_up`.
+var can_pick_up = false;
+/// What was just picked up.
+var caption: core.Caption = .{};
 /// Seeds each dig burst's spread.
 var burst_seed: std.Random.SplitMix64 = .init(0x5eed_d16);
 
@@ -160,6 +164,7 @@ fn respawn() bool {
 fn enter(playing: bool) void {
     game.burst.clear(world);
     game.focus.set(world, null);
+    caption = .{};
     clock = .{};
     title_yaw = 0;
     stream.reset(if (playing) menu.number.value() else core.world.title_seed);
@@ -196,7 +201,7 @@ fn frame() void {
     verdict = if (cell) |c| stream.canDig(c) else .no_cell;
     // Between steps, never during one: systems read the terrain. The dig
     // goes first, so `update`'s refresh covers the chunks it rebuilds.
-    if (cell) |c| if (digPressed()) {
+    if (cell) |c| if (actionPressed()) {
         const old_rim = stream.dig(c) catch blk: {
             std.log.err("out of memory: couldn't dig cell {d},{d}", .{ c.q, c.r });
             break :blk null;
@@ -207,6 +212,17 @@ fn frame() void {
             verdict = stream.canDig(c); // the shovel and dig button show the dug cell's new state
         }
     };
+    can_pick_up = target == .prop and ecs.has_id(world, target.prop, ecs.id(core.Stone));
+    if (can_pick_up and actionPressed()) {
+        const stone = stream.pickUp(target.prop) catch blk: {
+            std.log.err("out of memory: couldn't pick up the stone", .{});
+            break :blk null;
+        };
+        if (stone) |st| {
+            caption.pickedUp(core.minerals.of(st.form.mineral).name);
+            can_pick_up = false;
+        }
+    }
     const at = ecs.get(world, player, game.player.Position).?.at;
     stream.update(at.x, at.z, .{});
     outline.update(world, stream.style());
@@ -231,6 +247,7 @@ fn frame() void {
     stats.add(rl.getFrameTime(), @floatCast(rl.getTime() - work_start));
     hud.drawStats(fonts, show_info, stats, stream.loaded.len, draws, auto_walk, lift);
     if (show_hint) hud.drawHint(fonts, aim.free);
+    if (!menu.open) hud.drawCaption(fonts, caption);
     if (shovel_at) |p| shovel.draw(p, target == .prop, verdict) else if (entering) menu_view.drawLoading(fonts) else menu_view.draw(menu, .{
         .free_mouse = aim.free,
         .outline = @tagName(outline.look),
@@ -264,6 +281,7 @@ fn step() rl.Vector2 {
     // Fixed steps, never raylib's raw dt: one long frame would otherwise
     // apply a huge step, and dt=0 (first frame) makes flecs measure its own clock.
     for (0..clock.advance(rl.getFrameTime())) |_| _ = ecs.progress(world, core.FixedClock.step_dt);
+    caption.advance(rl.getFrameTime());
     lift = @max(0, lift + axis(.e, .q) * (lift_base_rate + lift_gain * lift) * rl.getFrameTime());
     return shovel_at;
 }
@@ -391,7 +409,7 @@ export fn fatmile_ended() bool {
     return ended;
 }
 
-/// Whether `digPressed` would dig now. The web page (web/shell.html)
+/// Whether `actionPressed` would dig now. The web page (web/shell.html)
 /// reads it every animation frame and shows its dig button while it holds;
 /// the button then presses F, the game's own input. Natively nothing calls
 /// it, but it's the same code.
@@ -399,8 +417,15 @@ export fn fatmile_can_dig() bool {
     return verdict == .can_dig;
 }
 
-/// F, right-click or the gamepad's dig button, pressed this frame.
-fn digPressed() bool {
+/// Whether `actionPressed` would pick up a stone now: the page's dig button
+/// then says so, and presses F as well.
+export fn fatmile_can_pick_up() bool {
+    return can_pick_up;
+}
+
+/// F, right-click or the gamepad's dig button, pressed this frame: digs the
+/// cell under the shovel, or picks up the stone in focus, which hides any cell.
+fn actionPressed() bool {
     return rl.isKeyPressed(.f) or rl.isMouseButtonPressed(.right) or
         rl.isGamepadButtonPressed(0, pad_dig); // false with no gamepad
 }
