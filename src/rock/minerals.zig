@@ -16,10 +16,10 @@ pub fn of(kind: Kind) *const Mineral {
 }
 
 // Walls, then the bevel ring, then the top, each a little lighter, so the top
-// edge reads even out of the sun. All but basalt lean less to the ground, to
-// stand out from it in every biome (tested in `core.stone_mesh`).
+// edge reads even out of the sun. All but basalt lean less to the ground, so
+// their own colour shows.
 
-/// Dusky plum: the common stone.
+/// Dusky plum.
 const basalt: Mineral = .{
     .name = "basalt",
     .material = .{ .colors = .{ .side = 0x3E3036FF, .bevel = 0x56454AFF, .top = 0x6E5C5CFF }, .ground_blend = 0.55 },

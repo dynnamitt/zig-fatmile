@@ -47,7 +47,7 @@ pub fn drawHint(fonts: Fonts, free: bool) void {
     const bottom = rl.getScreenHeight() - (margin + font_size) * px;
     for (lines, 0..) |text, i| {
         const up: i32 = @intCast(lines.len - 1 - i);
-        drawOutlined(fonts, text, margin * px, bottom - up * (font_size + line_gap) * px, px, font_size * px, 1);
+        drawOutlined(fonts, text, margin * px, bottom - up * (font_size + line_gap) * px, font_size, 1);
     }
 }
 
@@ -56,11 +56,10 @@ pub fn drawCaption(fonts: Fonts, caption: core.Caption) void {
     const alpha = caption.alpha();
     if (alpha == 0) return;
     const px = pixels.scale();
-    const size = caption_size * px;
-    const w = rl.measureTextEx(fonts.text, caption.text(), @floatFromInt(size), 0).x;
+    const w = rl.measureTextEx(fonts.text, caption.text(), @floatFromInt(caption_size * px), 0).x;
     const x = @divTrunc(rl.getScreenWidth() - @as(i32, @ceil(w)), 2);
     const y: i32 = @intFromFloat(@as(f32, @floatFromInt(rl.getScreenHeight())) * caption_y);
-    drawOutlined(fonts, caption.text(), x, y, px, size, alpha);
+    drawOutlined(fonts, caption.text(), x, y, caption_size, alpha);
 }
 
 /// A menu item's key and what it does.
@@ -72,15 +71,15 @@ fn keyHint(comptime item: core.Menu.Item, comptime does: []const u8) [:0]const u
 fn drawLine(fonts: Fonts, text: [:0]const u8, line: *i32) void {
     const px = pixels.scale();
     const x = rl.getScreenWidth() - margin * px - @as(i32, @ceil(rl.measureTextEx(fonts.text, text, @floatFromInt(font_size * px), 0).x));
-    drawOutlined(fonts, text, x, (margin + line.* * (font_size + line_gap)) * px, px, font_size * px, 1);
+    drawOutlined(fonts, text, x, (margin + line.* * (font_size + line_gap)) * px, font_size, 1);
     line.* += 1;
 }
 
-/// `text` in sand at `x`, `y`, `text_size` screen pixels high and `alpha`
+/// `text` in sand at `x`, `y`, `font_px` font pixels high and `alpha`
 /// solid, outlined: drawn first at every offset round it.
-/// @param px {i32} screen pixels per font pixel.
-fn drawOutlined(fonts: Fonts, text: [:0]const u8, x: i32, y: i32, px: i32, text_size: i32, alpha: f32) void {
-    const size: f32 = @floatFromInt(text_size);
+fn drawOutlined(fonts: Fonts, text: [:0]const u8, x: i32, y: i32, font_px: i32, alpha: f32) void {
+    const px = pixels.scale();
+    const size: f32 = @floatFromInt(font_px * px);
     // Half a font pixel (px is 2 or more), so the text reads over the sky.
     const outline = @divTrunc(px, 2);
     const dark = rl.fade(rl.getColor(core.palette.background), alpha);

@@ -212,7 +212,7 @@ fn frame() void {
             verdict = stream.canDig(c); // the shovel and dig button show the dug cell's new state
         }
     };
-    can_pick_up = target == .prop and ecs.has_id(world, target.prop, ecs.id(core.Stone));
+    can_pick_up = stream.canPickUp(target);
     if (can_pick_up and actionPressed()) {
         const stone = stream.pickUp(target.prop) catch blk: {
             std.log.err("out of memory: couldn't pick up the stone", .{});

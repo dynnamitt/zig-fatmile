@@ -1,11 +1,11 @@
 //! A chunk's props as one placement, on ground its trees (`trees`) already
 //! stand on: its stones (`stones`), then its shrooms (`shrooms`, which take
 //! some stones' places, and drop those at a trunk), then the undergrowth
-//! (`undergrowth`, under whose stems pebbles and infants go), then the stones a stored
-//! dig clears (`stones.dropNearEdits`), last so the infants were
-//! placed against the stones as placed, and the ones the player picked up
-//! (`Picked`), last for the same reason. Call this, not the parts alone: a
-//! dug chunk then holds just what a fresh build with its edits would.
+//! (`undergrowth`, under whose stems pebbles and infants go). Last go the stones a
+//! stored dig clears (`stones.dropNearEdits`) and those the player picked up
+//! (`Picked.drop`), so all else was placed against the stones as placed. Call
+//! this, not the parts alone: a dug chunk then holds just what a fresh build
+//! with its edits would.
 const std = @import("std");
 const Chunk = @import("Chunk.zig");
 const ChunkMesh = @import("ChunkMesh.zig");

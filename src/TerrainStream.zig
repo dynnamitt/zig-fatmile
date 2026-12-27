@@ -558,13 +558,18 @@ fn fieldRound(s: *const TerrainStream, coord: core.Hex) core.CellField {
 /// `placed`, and sets every piece's bounds. Its near meshes, and the
 /// infants' (they have no far one), come from `updateCloseMeshes`.
 fn farMeshes(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
-    const stones = try core.stone_mesh.build(s.gpa, s.placed.stones.items, .far, s.style());
-    defer stones.deinit(s.gpa);
     const shrooms = try core.shroom_mesh.build(s.gpa, s.placed.shrooms.items, .far, s.style());
     defer shrooms.deinit(s.gpa);
-    s.loaded.items(.stones)[i] = .{ .bounds = stones.bounds(), .far = props_render.upload(stones) };
+    s.loaded.items(.stones)[i] = try s.farStones();
     s.loaded.items(.shrooms)[i] = .{ .bounds = core.shroom_mesh.bounds(s.placed.shrooms.items, .far), .far = props_render.upload(shrooms) };
     s.loaded.items(.infants)[i] = .{ .bounds = core.shroom_mesh.bounds(s.placed.shrooms.items, .infants), .near_to = core.shroom_mesh.infant_distance };
+}
+
+/// The piece of the stones in `placed`, with its far mesh.
+fn farStones(s: *const TerrainStream) error{OutOfMemory}!props_render.Piece {
+    const mesh = try core.stone_mesh.build(s.gpa, s.placed.stones.items, .far, s.style());
+    defer mesh.deinit(s.gpa);
+    return .{ .bounds = mesh.bounds(), .far = props_render.upload(mesh) };
 }
 
 /// What a chunk keeps of its props over a dig's reload: the parent of their
@@ -797,29 +802,33 @@ pub fn dig(s: *TerrainStream, cell: core.Hex) error{OutOfMemory}!?[6]core.Vec3 {
     return rim;
 }
 
+/// Whether `target` is a stone, which `pickUp` takes.
+pub fn canPickUp(s: *const TerrainStream, target: Target) bool {
+    return target == .prop and ecs.has_id(s.world, target.prop, ecs.id(core.Stone));
+}
+
 /// Takes the stone `prop` out of the world for good and rebuilds its chunk's
-/// stone meshes. Call it between ECS steps.
+/// far stone mesh. Call it between ECS steps, and before `update`, which
+/// builds the near one again.
 /// @param prop {ecs.entity_t} what the aim ray meets (`Target.prop`).
 /// @returns {?core.Stone} the stone, or null if `prop` isn't one.
 pub fn pickUp(s: *TerrainStream, prop: ecs.entity_t) error{OutOfMemory}!?core.Stone {
     const stone = (ecs.get(s.world, prop, core.Stone) orelse return null).*;
     const i = core.Hex.indexOf(s.loaded.items(.coord), stone.cell.toLowerRes(core.world.chunk_radius)).?;
-    // The meshes first, as they may fail: the stone then stays as it is.
+    // The mesh first, as it may fail: the stone then stays as it is.
     const stones = &s.placed.stones;
     try s.collect(s.loaded.items(.props)[i].?, core.Stone, stones);
     for (stones.items, 0..) |x, n| if (std.meta.eql(x, stone)) {
         _ = stones.swapRemove(n);
         break;
     };
-    const far = try core.stone_mesh.build(s.gpa, stones.items, .far, s.style());
-    defer far.deinit(s.gpa);
-    const near = try core.stone_mesh.build(s.gpa, stones.items, .near, s.style());
-    defer near.deinit(s.gpa);
+    const new = try s.farStones();
+    errdefer new.unload();
     try s.picked.add(s.gpa, stone);
     ecs.delete(s.world, prop);
     const piece = &s.loaded.items(.stones)[i];
     piece.unload();
-    piece.* = .{ .bounds = far.bounds(), .far = props_render.upload(far), .near = props_render.upload(near) };
+    piece.* = new;
     return stone;
 }
 

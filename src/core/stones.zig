@@ -247,7 +247,7 @@ const Placer = struct {
             };
             if (plane.part.insideBy(&plane.edges, at, s.inside * reach) and clearOf(placed, at, reach, d.margin)) break .{ reach, at };
         } else return null;
-        const mineral = drawMineral(&s.minerals, &p.minerals);
+        const mineral = if (Rng.weighted(&s.minerals.values, p.minerals.unit())) |i| std.enums.values(rock.minerals.Kind)[i] else .basalt;
         const base = rock.Form.drawBase(mineral, rng) orelse return null;
         try p.out.append(p.gpa, .{
             .form = .init(mineral, base, reach, .{ .e1 = plane.e1, .e2 = plane.e2, .up = plane.up }, rng),
@@ -259,18 +259,6 @@ const Placer = struct {
         return outline.area(base) * reach * reach;
     }
 };
-
-/// One of the minerals, each as likely as its share of `weights`.
-fn drawMineral(weights: *const std.EnumArray(rock.minerals.Kind, f32), rng: *Rng) rock.minerals.Kind {
-    var sum: f32 = 0;
-    for (weights.values) |w| sum += w;
-    var left = rng.unit() * sum;
-    for (std.enums.values(rock.minerals.Kind)) |kind| {
-        left -= weights.get(kind);
-        if (left < 0) return kind;
-    }
-    return .basalt; // rounding
-}
 
 /// Whether a stone at `p` of `reach` and `margin` keeps clear of `placed`.
 fn clearOf(placed: []const Stone, p: Vec3, reach: f32, margin: f32) bool {
