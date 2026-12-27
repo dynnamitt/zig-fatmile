@@ -78,7 +78,7 @@ pub const controls = [_][3][:0]const u8{
     .{ "Walk", "WASD", "Left stick" },
     .{ "Look", "Mouse, arrows", "Right stick" },
     .{ "Auto-walk", "R", "" },
-    .{ "Dig", "F, right-click", "RT" },
+    .{ "Dig, pick up", "F, right-click", "RT" },
     .{ "Menu, back", "Esc", "Start, B" },
     .{ "Pick", "Arrows, Enter", "D-pad, A" },
     .{ "Camera up, down", "E, Q", "" },

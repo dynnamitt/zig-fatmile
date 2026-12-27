@@ -27,6 +27,7 @@ pub fn build(gpa: std.mem.Allocator, stones: []const Stone, lod: Lod, style: Chu
 }
 
 const testing = std.testing;
+const Biomes = @import("Biomes.zig");
 const palette = @import("palette.zig");
 
 fn testStone(center: Vec3) Stone {
@@ -77,9 +78,14 @@ test "the top is lit as a level face of stone colour, leaning to the ground's" {
     try testing.expectEqual(want >> 8, std.mem.readInt(u32, m.colors[last * 4 ..][0..4], .big) >> 8);
 }
 
-test "stones read darker than any biome's middle ground" {
-    for (std.enums.values(rock.minerals.Kind)) |kind| {
-        const top = rock.minerals.of(kind).material.colors.top;
-        for (palette.ground_ramps.values) |stops| try testing.expect(geom.color.luma(top) < geom.color.luma(stops[1]));
-    }
+test "every mineral can be told from the ground and from the others, in every biome at any height" {
+    const kinds = std.enums.values(rock.minerals.Kind);
+    for (std.enums.values(Biomes.Biome)) |biome| for (0..51) |i| {
+        const ground = palette.ground(biome, @as(f32, @floatFromInt(i)) / 50);
+        for (kinds, 0..) |kind, k| {
+            const top = rock.minerals.of(kind).material.on(ground).top;
+            try testing.expect(geom.color.difference(top, ground) > 8);
+            for (kinds[k + 1 ..]) |other| try testing.expect(geom.color.difference(top, rock.minerals.of(other).material.on(ground).top) > 20);
+        }
+    };
 }

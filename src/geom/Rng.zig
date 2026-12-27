@@ -26,3 +26,26 @@ pub fn index(r: *Rng, n: usize) usize {
 pub fn range(r: *Rng, lo_hi: [2]f32) f32 {
     return lo_hi[0] + (lo_hi[1] - lo_hi[0]) * r.unit();
 }
+
+/// The index in `weights` that a draw `u` (`unit`) falls on, each as likely as
+/// its share of their sum.
+/// @returns {?usize} null if all are 0, or if `u` rounds up to the end.
+pub fn weighted(weights: []const f32, u: f32) ?usize {
+    var sum: f32 = 0;
+    for (weights) |w| sum += w;
+    var running: f32 = 0;
+    for (weights, 0..) |w, i| {
+        running += w;
+        if (u * sum < running) return i;
+    }
+    return null;
+}
+
+test "weighted: by shares, never one of weight 0, none if all are" {
+    const w = [_]f32{ 0, 1, 0, 3 };
+    try std.testing.expectEqual(1, weighted(&w, 0));
+    try std.testing.expectEqual(1, weighted(&w, 0.24));
+    try std.testing.expectEqual(3, weighted(&w, 0.25));
+    try std.testing.expectEqual(3, weighted(&w, 0.99));
+    try std.testing.expectEqual(null, weighted(&.{ 0, 0 }, 0.5));
+}

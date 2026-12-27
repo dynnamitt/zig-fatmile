@@ -1,8 +1,10 @@
-//! One class of rock: the shapes it breaks into and what it looks like. A new
+//! One class of rock: its name, the shapes it breaks into and what it looks like. A new
 //! one is a value of this type, a `Kind` and its case in `minerals`; its shapes
 //! are the common ones unless it says otherwise.
 const Material = @import("Material.zig");
 
+/// As the player reads it, mid-sentence.
+name: [:0]const u8,
 /// Most a rock is stretched along one axis before it's scaled to its reach.
 max_stretch: f32 = 1.6,
 /// Top height, as a fraction of the reach.

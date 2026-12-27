@@ -13,6 +13,7 @@ pub const Chunk = @import("Chunk.zig");
 pub const world = @import("world.zig");
 pub const Terrain = @import("Terrain.zig");
 pub const Edits = @import("Edits.zig");
+pub const Picked = @import("Picked.zig");
 pub const dig = @import("dig.zig");
 pub const ChunkMesh = @import("ChunkMesh.zig");
 pub const DigBurst = @import("DigBurst.zig");
@@ -21,6 +22,7 @@ pub const Biomes = @import("Biomes.zig");
 pub const scatter = @import("scatter.zig");
 pub const Part = @import("Part.zig");
 pub const Stone = @import("Stone.zig");
+pub const minerals = @import("rock").minerals;
 pub const stones = @import("stones.zig");
 pub const PropMesh = @import("PropMesh.zig");
 pub const stone_mesh = @import("stone_mesh.zig");
@@ -52,6 +54,7 @@ pub const Aim = @import("Aim.zig");
 pub const Menu = @import("Menu.zig");
 pub const SeedEntry = @import("SeedEntry.zig");
 pub const title = @import("title.zig");
+pub const Caption = @import("Caption.zig");
 
 test {
     @import("std").testing.refAllDecls(@This());

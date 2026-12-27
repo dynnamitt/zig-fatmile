@@ -127,7 +127,8 @@ Ten young species, drawn as the trees are.
 | sizes | `stones.Settings.min_reach`, `max_reach`, `small_bias` | 0.12 m, 0.6 m, 1.5 | smaller stones: more of them for the same cover |
 | draw distance | `PropMesh.far_distance` = `sky.fog_end` | 110 m | far mesh sent to the fog |
 | size cull | `PropMesh.cull_per_metre` (250), `max_size` (1 m) | stone shown to 250 × reach (min about 30 m); those of 0.44 m and up reach the fog | 0 B a vertex (alpha byte); vertices still sent, fragments saved |
-| ground blend | `rock.Material.ground_blend` (`minerals.basalt`) | 0.55 | 0 tris, a colour only |
+| ground blend | `rock.Material.ground_blend`, per mineral in `rock.minerals` | basalt 0.55, quartz 0.1, the others 0.25 | 0 tris, a colour only |
+| mineral mix | `stones.Settings.minerals` | basalt 11, quartz 3, malachite, rhodonite and sulphur 2 each | 0 tris, a colour only |
 
 ## Terrain and chunk seams (`core.ChunkMesh`, `TerrainStream`)
 

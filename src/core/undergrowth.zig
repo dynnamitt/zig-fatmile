@@ -142,19 +142,17 @@ pub const Settings = struct {
     /// the tangent `slope`, for a draw `u` in `0..1`.
     fn speciesAt(s: Settings, by: Species, at: Vec3, slope: f32, u: f32) ?Species {
         const high = std.math.clamp((at.y - low_to_high[0]) / (low_to_high[1] - low_to_high[0]), 0, 1);
-        var running: [kinds.len]f32 = undefined;
-        var sum: f32 = 0;
-        for (kinds, &running, 0..) |k, *r, i| {
+        var weights: [kinds.len]f32 = @splat(0);
+        for (kinds, &weights, 0..) |k, *w, i| {
             if (slope <= @tan(std.math.degreesToRadians(k.steepest))) {
                 var patch = s.patches;
                 patch.seed +%= @intCast(i * patch_octaves);
                 const thick = std.math.lerp(between_patches, 1, patch.level(patch_levels, at.x, at.z));
-                sum += (if (by == .pine) k.pine else k.broadleaf) * std.math.lerp(k.low, k.high, high) * thick;
+                w.* = (if (by == .pine) k.pine else k.broadleaf) * std.math.lerp(k.low, k.high, high) * thick;
             }
-            r.* = sum;
         }
-        for (running, 0..) |r, i| if (u * sum < r) return kinds[i].species;
-        return null; // too steep for all of them
+        const i = Rng.weighted(&weights, u) orelse return null; // too steep for all of them
+        return kinds[i].species;
     }
 };
 const patch_octaves = 2;

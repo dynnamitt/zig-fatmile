@@ -451,7 +451,7 @@ const Placed = @import("props.zig").Placed;
 fn build(chunk: Chunk, edits: anytype) !Placed {
     var p: Placed = .{};
     errdefer p.deinit(testing.allocator);
-    try @import("props.zig").forChunk(.{}, chunk, edits, .none, testing.allocator, &p);
+    try @import("props.zig").forChunk(.{}, chunk, edits, &.empty, .none, testing.allocator, &p);
     return p;
 }
 
