@@ -15,6 +15,7 @@ const std = @import("std");
 const rl = @import("raylib");
 const core = @import("core");
 const glsl = @import("glsl.zig");
+const mesh_upload = @import("mesh.zig");
 const arrows = @import("arrows.zig");
 
 const vs_body =
@@ -168,20 +169,13 @@ pub const Material = struct {
 /// CPU arrays aren't kept: the caller frees `m`.
 pub fn upload(m: core.PropMesh) ?rl.Mesh {
     if (m.vertexCount() == 0) return null;
-    var mesh = std.mem.zeroes(rl.Mesh);
-    mesh.vertexCount = @intCast(m.vertexCount());
-    mesh.triangleCount = @intCast(m.vertexCount() / 3);
-    mesh.vertices = m.positions.ptr;
-    mesh.colors = m.colors.ptr;
-    mesh.texcoords = m.centers.ptr;
-    // Without any, raylib feeds the shader a made-up one: see `hasCards`.
-    if (m.asides.len > 0) mesh.tangents = m.asides.ptr;
-    rl.uploadMesh(&mesh, false);
-    mesh.vertices = null;
-    mesh.colors = null;
-    mesh.texcoords = null;
-    mesh.tangents = null;
-    return mesh;
+    return mesh_upload.upload(.{
+        .vertices = m.positions,
+        .colors = m.colors,
+        .texcoords = m.centers,
+        // Without any, raylib feeds the shader a made-up one: see `hasCards`.
+        .tangents = if (m.asides.len > 0) m.asides else null,
+    });
 }
 
 /// Draws the `pieces` in view from `eye`: those touching `frustum` that the
