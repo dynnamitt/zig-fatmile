@@ -18,17 +18,17 @@ pub fn component(world: *ecs.world_t, comptime T: type) void {
 
 /// Sets component `T` on `entity` to `val`.
 pub fn set(world: *ecs.world_t, entity: ecs.entity_t, comptime T: type, val: T) void {
-    ecs_set_id(world, entity, ecs.id(T), @sizeOf(T), &val);
+    setId(world, entity, ecs.id(T), T, val);
 }
 
-/// `set` for a component of flecs' own, whose ID zflecs doesn't know.
+/// `set` by ID, for a component of flecs' own, whose ID zflecs doesn't know.
 pub fn setId(world: *ecs.world_t, entity: ecs.entity_t, component_id: ecs.id_t, comptime T: type, val: T) void {
     ecs_set_id(world, entity, component_id, @sizeOf(T), &val);
 }
 
 /// `set` for the pair `(T, target)`, with `T`'s data.
 pub fn setPair(world: *ecs.world_t, entity: ecs.entity_t, comptime T: type, target: ecs.entity_t, val: T) void {
-    ecs_set_id(world, entity, ecs.pair(ecs.id(T), target), @sizeOf(T), &val);
+    setId(world, entity, ecs.pair(ecs.id(T), target), T, val);
 }
 
 pub const SystemOptions = struct {

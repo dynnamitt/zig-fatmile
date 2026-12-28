@@ -4,13 +4,15 @@ const std = @import("std");
 const ecs = @import("zflecs");
 const core = @import("core");
 const flecs = @import("flecs.zig");
+const tunable = @import("tunable.zig");
 
 const Vec3 = core.Vec3;
 const motion = core.motion;
 
 pub const eye_height = core.ground.eye_height;
+
 /// How the player moves and reaches, changeable while the game runs: a
-/// component on its own entity, so there is one (`tuning`). 1 world unit = 1 m.
+/// component, one of a kind (`tunable.zig`). 1 world unit = 1 m.
 pub const Tuning = struct {
     /// m/s.
     walk_speed: f32 = 4.5,
@@ -31,23 +33,11 @@ pub const Tuning = struct {
         .eye_rate = [2]f32{ 1, 60 },
         .reach = [2]f32{ 0, 10 },
     };
-
-    /// These, each within its range.
-    fn inRange(t: Tuning) Tuning {
-        var out = t;
-        inline for (@typeInfo(Tuning).@"struct".field_names) |name| {
-            const range = @field(ranges, name);
-            @field(out, name) = std.math.clamp(@field(t, name), range[0], range[1]);
-        }
-        return out;
-    }
 };
 
-/// The tuning as it is now, within its ranges; the defaults if someone deleted
-/// it. Safe in systems, which only read it.
+/// The tuning as it is now (`tunable.get`).
 pub fn tuning(world: *const ecs.world_t) Tuning {
-    const t = ecs.get(world, ecs.id(Tuning), Tuning) orelse return .{};
-    return t.inRange();
+    return tunable.get(world, Tuning);
 }
 
 /// Marks the player entity.
@@ -90,8 +80,7 @@ pub const Surroundings = struct {
 
 pub fn register(world: *ecs.world_t, around: *const Surroundings) void {
     ecs.TAG(world, Player);
-    flecs.component(world, Tuning);
-    flecs.set(world, ecs.id(Tuning), Tuning, .{});
+    tunable.register(world, Tuning);
     flecs.component(world, Position);
     flecs.component(world, Velocity);
     flecs.component(world, Look);
@@ -103,13 +92,11 @@ pub fn register(world: *ecs.world_t, around: *const Surroundings) void {
     flecs.addSystem(world, "walk", ecs.OnUpdate, walk, .{ .ctx = around });
 }
 
-/// The player entity's name. Not `player`: that is the scope flecs makes for
-/// this file's components (`player.Position`).
-pub const entity_name = "the_player";
-
 /// Spawns the player standing at `at` (on the ground), looking along `yaw`.
 pub fn spawn(world: *ecs.world_t, at: Vec3, yaw: f32) ecs.entity_t {
-    const e = ecs.set_name(world, ecs.new_id(world), entity_name);
+    // Not `player`: that is the scope flecs makes for this file's components
+    // (`player.Position`).
+    const e = ecs.set_name(world, ecs.new_id(world), "the_player");
     ecs.add(world, e, Player);
     place(world, e, at, yaw);
     return e;
@@ -213,22 +200,17 @@ test "walks forward at walk_speed along the view" {
     try testing.expectApproxEqAbs(walk_speed * step_dt, at.x - prev.x, 1e-4);
 }
 
-test "tuning: a change shows at the next step, kept in range; deleted, it's the defaults" {
+test "a change of the tuning shows at the next step" {
     const s: Step = .{ .step = 0 };
     const g = s.around();
     const world = testWorld(&g);
     defer _ = ecs.fini(world);
-    try testing.expectEqual(Tuning{}, tuning(world));
-    try testing.expectEqual(Tuning{}, (Tuning{}).inRange());
+    try testing.expectEqual(Tuning{}, tuning(world)); // the defaults are in range
     const e = spawn(world, .{ .x = -10, .y = 0, .z = 0 }, std.math.pi / 2.0);
     ecs.get_mut(world, e, Intent).?.walk = .{ 0, 1 };
     flecs.set(world, ecs.id(Tuning), Tuning, .{ .walk_speed = 2 });
     _ = ecs.progress(world, step_dt);
     try testing.expectApproxEqAbs(-10 + 2 * step_dt, ecs.get(world, e, Position).?.at.x, 1e-5);
-    flecs.set(world, ecs.id(Tuning), Tuning, .{ .walk_speed = 1e9, .reach = -1 });
-    try testing.expectEqual(Tuning{ .walk_speed = Tuning.ranges.walk_speed[1], .reach = 0 }, tuning(world));
-    ecs.remove(world, ecs.id(Tuning), Tuning);
-    try testing.expectEqual(Tuning{}, tuning(world));
 }
 
 test "a step up that's too steep stops the player; the eye stays level" {

@@ -11,6 +11,8 @@ pub const burst = @import("burst.zig");
 pub const chunk = @import("chunk.zig");
 pub const focus = @import("focus.zig");
 pub const explorer = @import("explorer.zig");
+pub const reflect = @import("reflect.zig");
+pub const tunable = @import("tunable.zig");
 
 /// Registers every component and system on `world`. `around` is what the
 /// player walks on and round; it must outlive `world` and only change
@@ -23,7 +25,6 @@ pub fn register(world: *ecs.world_t, around: *const player.Surroundings) void {
 }
 
 test {
-    _ = @import("reflect.zig");
     @import("std").testing.refAllDecls(@This());
 }
 

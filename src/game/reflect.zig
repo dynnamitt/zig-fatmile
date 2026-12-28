@@ -8,32 +8,13 @@
 //!
 //! A struct can say which values its fields may take, as a declaration
 //! `ranges`: one `[2]f32` (least, most) per field it limits, by name. The
-//! Explorer shows them; whoever reads the field must keep to them itself.
+//! Explorer shows them but doesn't keep to them; `tunable.get` does.
 const std = @import("std");
 const ecs = @import("zflecs");
 
-// zflecs' `member_t` can't say "no name", which ends flecs' list of members,
-// and it has no `ecs_enum_init`, so both are declared here (flecs.h).
-const max_members = 32; // ECS_MEMBER_DESC_CACHE_SIZE
-const Range = extern struct { min: f64 = 0, max: f64 = 0 };
-const Member = extern struct {
-    name: ?[*:0]const u8 = null,
-    type: ecs.entity_t = 0,
-    count: i32 = 0,
-    offset: i32 = 0,
-    unit: ecs.entity_t = 0,
-    use_offset: bool = false,
-    range: Range = .{},
-    error_range: Range = .{},
-    warning_range: Range = .{},
-    size: ecs.size_t = 0,
-    member: ecs.entity_t = 0,
-};
-const StructDesc = extern struct {
-    entity: ecs.entity_t,
-    members: [max_members]Member = @splat(.{}),
-    create_member_entities: bool = false,
-};
+const max_members = ecs.ECS_MEMBER_DESC_CACHE_SIZE;
+
+// flecs.h's `ecs_enum_desc_t`, which zflecs doesn't have.
 const Constant = extern struct {
     name: ?[*:0]const u8 = null,
     value: i64 = 0,
@@ -45,7 +26,6 @@ const EnumDesc = extern struct {
     constants: [max_members]Constant = @splat(.{}),
     underlying_type: ecs.entity_t,
 };
-extern fn ecs_struct_init(world: *ecs.world_t, desc: *const StructDesc) ecs.entity_t;
 extern fn ecs_enum_init(world: *ecs.world_t, desc: *const EnumDesc) ecs.entity_t;
 
 /// Describes the registered component `T`, a struct, to flecs. Do it before
@@ -56,7 +36,11 @@ pub fn describe(world: *ecs.world_t, comptime T: type) void {
 
 fn describeStruct(world: *ecs.world_t, entity: ecs.entity_t, comptime T: type) void {
     const info = @typeInfo(T).@"struct";
-    var desc: StructDesc = .{ .entity = entity };
+    // Zeroed as bytes: a null name ends flecs' list of members, and zflecs'
+    // `member_t` has no way to say it.
+    var desc: ecs.struct_desc_t = undefined;
+    @memset(std.mem.asBytes(&desc), 0);
+    desc.entity = entity;
     comptime var n = 0;
     inline for (info.field_names, info.field_types) |name, F| {
         if (@sizeOf(F) == 0) continue;
@@ -78,7 +62,7 @@ fn describeStruct(world: *ecs.world_t, entity: ecs.entity_t, comptime T: type) v
         }
         n += 1;
     }
-    std.debug.assert(ecs_struct_init(world, &desc) != 0);
+    std.debug.assert(ecs.struct_init(world, &desc) != 0);
 }
 
 /// Flecs' type for `T`, the type of the field `name` of `owner`. Structs and
@@ -115,20 +99,9 @@ fn newType(world: *ecs.world_t, owner: ecs.entity_t, name: [:0]const u8, comptim
 }
 
 fn primitive(comptime T: type) ecs.entity_t {
-    return switch (T) {
-        bool => ecs.FLECS_IDecs_bool_tID_,
-        u8 => ecs.FLECS_IDecs_u8_tID_,
-        u16 => ecs.FLECS_IDecs_u16_tID_,
-        u32 => ecs.FLECS_IDecs_u32_tID_,
-        u64 => ecs.FLECS_IDecs_u64_tID_,
-        i8 => ecs.FLECS_IDecs_i8_tID_,
-        i16 => ecs.FLECS_IDecs_i16_tID_,
-        i32 => ecs.FLECS_IDecs_i32_tID_,
-        i64 => ecs.FLECS_IDecs_i64_tID_,
-        f32 => ecs.FLECS_IDecs_f32_tID_,
-        f64 => ecs.FLECS_IDecs_f64_tID_,
-        else => @compileError("flecs has no " ++ @typeName(T)),
-    };
+    const id = "FLECS_IDecs_" ++ @typeName(T) ++ "_tID_";
+    if (!@hasDecl(ecs, id)) @compileError("flecs has no " ++ @typeName(T));
+    return @field(ecs, id);
 }
 
 const testing = std.testing;

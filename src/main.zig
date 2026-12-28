@@ -197,7 +197,7 @@ fn frame() void {
     const shovel_at: ?rl.Vector2 = if (menu.open) null else step();
     if (shovel_at == null) {
         menuInput();
-        game.explorer.answer(world, core.FixedClock.step_dt);
+        game.explorer.answer(world);
     }
     const view = if (menu.playing) playerView() else titleView();
     const target: TerrainStream.Target = if (shovel_at) |p| aimAt(view, p) else .nothing;

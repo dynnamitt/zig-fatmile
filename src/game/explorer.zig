@@ -4,11 +4,12 @@
 //! every entity.
 const std = @import("std");
 const ecs = @import("zflecs");
+const core = @import("core");
 const config = @import("config");
 const flecs = @import("flecs.zig");
 
 /// Flecs' default, which the Explorer page tries by itself.
-pub const port = 27750;
+const port = 27750;
 
 // zflecs' own ID for `EcsRest` is 0, so `flecs.set` can't take it.
 extern const FLECS_IDEcsRestID_: ecs.entity_t;
@@ -26,11 +27,11 @@ pub fn start(world: *ecs.world_t) void {
 
 /// Answers the Explorer while the world stands still. `ecs.progress` does it
 /// itself, so call this in frames that take no steps; no other system runs.
-/// @param dt {f32} the frame's time, s, more than 0.
-pub fn answer(world: *ecs.world_t, dt: f32) void {
+pub fn answer(world: *ecs.world_t) void {
     if (!config.explorer) return;
     const dequeue = ecs.lookup(world, "flecs.rest.DequeueRest");
     if (dequeue == 0) return; // `start` wasn't called
+    const dt = core.FixedClock.step_dt; // any but 0 does
     // The server goes by flecs' own clock, which only a frame moves on.
     _ = ecs.frame_begin(world, dt);
     defer ecs.frame_end(world);
@@ -52,8 +53,8 @@ test "answering runs no system of the game" {
     flecs.addSystem(world, "bump", ecs.OnUpdate, bump, .{});
     const e = ecs.new_id(world);
     flecs.set(world, e, Counter, .{ .n = 0 });
-    answer(world, 1.0 / 60.0);
+    answer(world);
     try testing.expectEqual(0, ecs.get(world, e, Counter).?.n);
-    _ = ecs.progress(world, 1.0 / 60.0); // and the world still steps after it
+    _ = ecs.progress(world, core.FixedClock.step_dt); // and the world still steps after it
     try testing.expectEqual(1, ecs.get(world, e, Counter).?.n);
 }
