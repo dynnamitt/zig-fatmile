@@ -9,7 +9,6 @@
 //! can dig, the dig arrows (`arrows.zig`) run over the dug cell's face towards
 //! its targets. Then it
 //! fades everything into the horizon haze by distance (`core.sky.fog`).
-const std = @import("std");
 const rl = @import("raylib");
 const core = @import("core");
 const glow = @import("glow.zig");
@@ -93,8 +92,7 @@ const fs_main =
     \\}
 ;
 
-/// Uploads `m` and returns the GPU mesh. The CPU arrays aren't kept: the
-/// caller frees `m` (raylib's `unloadMesh` then frees only GPU buffers).
+/// Uploads `m`, which the caller still owns (`mesh.zig`).
 pub fn upload(m: core.ChunkMesh) rl.Mesh {
     return mesh_upload.upload(.{
         .vertices = m.positions,

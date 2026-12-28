@@ -35,6 +35,7 @@ pub fn upload(attributes: Attributes) rl.Mesh {
     mesh.vertexCount = @intCast(vertex_count);
     mesh.triangleCount = @intCast(vertex_count / 3);
     inline for (names) |name| {
+        // Typed as an optional, as `vertices` alone isn't one.
         const lent: ?[]std.meta.Child(@FieldType(rl.Mesh, name)) = @field(attributes, name);
         if (lent) |array| {
             std.debug.assert(array.len == vertex_count * @field(Attributes.per_vertex, name));

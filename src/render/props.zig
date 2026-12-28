@@ -11,7 +11,6 @@
 //! the last `core.PropMesh.dissolve_distance` before `far_distance` a prop
 //! dissolves, by ordered dithering. Fogged like the terrain. The stones carry the dig arrows (`arrows.zig`), at
 //! `arrows.rock_alpha`.
-const std = @import("std");
 const rl = @import("raylib");
 const core = @import("core");
 const glsl = @import("glsl.zig");
@@ -165,8 +164,8 @@ pub const Material = struct {
     }
 };
 
-/// Uploads `m` and returns the GPU mesh, or null if it has no vertices. The
-/// CPU arrays aren't kept: the caller frees `m`.
+/// Uploads `m`, which the caller still owns (`mesh.zig`).
+/// @returns {?rl.Mesh} the GPU mesh, or null if `m` has no vertices.
 pub fn upload(m: core.PropMesh) ?rl.Mesh {
     if (m.vertexCount() == 0) return null;
     return mesh_upload.upload(.{
