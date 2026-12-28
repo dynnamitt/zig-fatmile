@@ -8,17 +8,47 @@ const flecs = @import("flecs.zig");
 const Vec3 = core.Vec3;
 const motion = core.motion;
 
-/// Tuning. 1 world unit = 1 m.
-pub const walk_speed: f32 = 4.5; // m/s
-/// Steepest climb allowed, rise over run (1 = 45°). Downhill is never limited.
-pub const max_climb: f32 = 1.0;
 pub const eye_height = core.ground.eye_height;
-/// How far the shovel reaches from the eye, in hex sizes (`core.world.hex_size`).
-const reach_factor: f32 = 1.8;
-pub const reach: f32 = reach_factor * core.world.hex_size; // m
-/// Eye smoothing rate (1/s): how fast the eye follows the ground up and down
-/// between hexes. Higher is stiffer.
-pub const eye_rate: f32 = 12;
+/// How the player moves and reaches, changeable while the game runs: a
+/// component on its own entity, so there is one (`tuning`). 1 world unit = 1 m.
+pub const Tuning = struct {
+    /// m/s.
+    walk_speed: f32 = 4.5,
+    /// Steepest climb allowed, rise over run (1 = 45°). Downhill is never limited.
+    max_climb: f32 = 1.0,
+    /// Eye smoothing rate (1/s): how fast the eye follows the ground up and down
+    /// between hexes. Higher is stiffer.
+    eye_rate: f32 = 12,
+    /// How far the shovel reaches from the eye, m.
+    reach: f32 = 1.8 * core.world.hex_size,
+
+    /// The least and most each may be; `tuning` keeps to them. The renderer
+    /// counts on the most of `walk_speed` and `reach` (`render/chips.zig`,
+    /// `render/outline.zig`).
+    pub const ranges = .{
+        .walk_speed = [2]f32{ 0, 8 },
+        .max_climb = [2]f32{ 0, 5 },
+        .eye_rate = [2]f32{ 1, 60 },
+        .reach = [2]f32{ 0, 10 },
+    };
+
+    /// These, each within its range.
+    fn inRange(t: Tuning) Tuning {
+        var out = t;
+        inline for (@typeInfo(Tuning).@"struct".field_names) |name| {
+            const range = @field(ranges, name);
+            @field(out, name) = std.math.clamp(@field(t, name), range[0], range[1]);
+        }
+        return out;
+    }
+};
+
+/// The tuning as it is now, within its ranges; the defaults if someone deleted
+/// it. Safe in systems, which only read it.
+pub fn tuning(world: *const ecs.world_t) Tuning {
+    const t = ecs.get(world, ecs.id(Tuning), Tuning) orelse return .{};
+    return t.inRange();
+}
 
 /// Marks the player entity.
 pub const Player = struct {};
@@ -60,20 +90,26 @@ pub const Surroundings = struct {
 
 pub fn register(world: *ecs.world_t, around: *const Surroundings) void {
     ecs.TAG(world, Player);
-    ecs.COMPONENT(world, Position);
-    ecs.COMPONENT(world, Velocity);
-    ecs.COMPONENT(world, Look);
-    ecs.COMPONENT(world, Eye);
-    ecs.COMPONENT(world, Previous);
-    ecs.COMPONENT(world, Intent);
+    flecs.component(world, Tuning);
+    flecs.set(world, ecs.id(Tuning), Tuning, .{});
+    flecs.component(world, Position);
+    flecs.component(world, Velocity);
+    flecs.component(world, Look);
+    flecs.component(world, Eye);
+    flecs.component(world, Previous);
+    flecs.component(world, Intent);
     flecs.addSystem(world, "steer", ecs.PreUpdate, steer, .{});
     // around is only read: safe on any worker.
     flecs.addSystem(world, "walk", ecs.OnUpdate, walk, .{ .ctx = around });
 }
 
+/// The player entity's name. Not `player`: that is the scope flecs makes for
+/// this file's components (`player.Position`).
+pub const entity_name = "the_player";
+
 /// Spawns the player standing at `at` (on the ground), looking along `yaw`.
 pub fn spawn(world: *ecs.world_t, at: Vec3, yaw: f32) ecs.entity_t {
-    const e = ecs.new_id(world);
+    const e = ecs.set_name(world, ecs.new_id(world), entity_name);
     ecs.add(world, e, Player);
     place(world, e, at, yaw);
     return e;
@@ -110,12 +146,13 @@ pub fn view(world: *ecs.world_t, e: ecs.entity_t, alpha: f32) View {
 
 /// Applies look input, then turns walk input into a velocity along the view.
 fn steer(it: *ecs.iter_t, intents: []Intent, looks: []Look, vels: []Velocity) void {
+    const speed = tuning(it.world).walk_speed;
     for (intents, looks, vels) |*in, *look, *vel| {
         look.yaw += in.look_delta[0] + in.look_rate[0] * it.delta_time;
         look.yaw = @mod(look.yaw, std.math.tau); // keep precision over long sessions
         look.pitch = motion.clampPitch(look.pitch + in.look_delta[1] + in.look_rate[1] * it.delta_time);
         in.look_delta = .{ 0, 0 };
-        const v = motion.walkVelocity(look.yaw, in.walk[0], in.walk[1], walk_speed);
+        const v = motion.walkVelocity(look.yaw, in.walk[0], in.walk[1], speed);
         vel.* = .{ .x = v[0], .z = v[1] };
     }
 }
@@ -125,16 +162,18 @@ fn steer(it: *ecs.iter_t, intents: []Intent, looks: []Look, vels: []Velocity) vo
 /// undergrowth (`core.Brush`), and smooths the eye.
 fn walk(it: *ecs.iter_t, positions: []Position, prevs: []Previous, eyes: []Eye, vels: []const Velocity) void {
     const around: *const Surroundings = @ptrCast(@alignCast(it.ctx.?));
+    const tune = tuning(it.world);
     const dt = it.delta_time;
     for (positions, prevs, eyes, vels) |*pos, *prev, *eye, vel| {
         prev.* = .{ .at = pos.at, .eye_y = eye.y };
         const run = dt * around.brush.paceAt(pos.at.x, pos.at.z);
-        pos.at = core.ground.walk(around.ground, pos.at, vel.x * run, vel.z * run, max_climb, around.blockers, core.ground.head_height);
-        eye.y = motion.approach(eye.y, pos.at.y + eye_height, eye_rate, dt);
+        pos.at = core.ground.walk(around.ground, pos.at, vel.x * run, vel.z * run, tune.max_climb, around.blockers, core.ground.head_height);
+        eye.y = motion.approach(eye.y, pos.at.y + eye_height, tune.eye_rate, dt);
     }
 }
 
 const testing = std.testing;
+const walk_speed = (Tuning{}).walk_speed;
 
 /// Test ground: level at 0 for x < 1, a wall-high step of `step` beyond.
 const Step = struct {
@@ -172,6 +211,24 @@ test "walks forward at walk_speed along the view" {
     try testing.expectApproxEqAbs(0, at.z, 1e-3);
     const prev = ecs.get(world, e, Previous).?.at;
     try testing.expectApproxEqAbs(walk_speed * step_dt, at.x - prev.x, 1e-4);
+}
+
+test "tuning: a change shows at the next step, kept in range; deleted, it's the defaults" {
+    const s: Step = .{ .step = 0 };
+    const g = s.around();
+    const world = testWorld(&g);
+    defer _ = ecs.fini(world);
+    try testing.expectEqual(Tuning{}, tuning(world));
+    try testing.expectEqual(Tuning{}, (Tuning{}).inRange());
+    const e = spawn(world, .{ .x = -10, .y = 0, .z = 0 }, std.math.pi / 2.0);
+    ecs.get_mut(world, e, Intent).?.walk = .{ 0, 1 };
+    flecs.set(world, ecs.id(Tuning), Tuning, .{ .walk_speed = 2 });
+    _ = ecs.progress(world, step_dt);
+    try testing.expectApproxEqAbs(-10 + 2 * step_dt, ecs.get(world, e, Position).?.at.x, 1e-5);
+    flecs.set(world, ecs.id(Tuning), Tuning, .{ .walk_speed = 1e9, .reach = -1 });
+    try testing.expectEqual(Tuning{ .walk_speed = Tuning.ranges.walk_speed[1], .reach = 0 }, tuning(world));
+    ecs.remove(world, ecs.id(Tuning), Tuning);
+    try testing.expectEqual(Tuning{}, tuning(world));
 }
 
 test "a step up that's too steep stops the player; the eye stays level" {

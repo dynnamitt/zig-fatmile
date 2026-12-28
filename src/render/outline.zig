@@ -18,7 +18,7 @@ const glsl = @import("glsl.zig");
 const props = @import("props.zig");
 
 comptime {
-    std.debug.assert(game.player.reach < core.sky.fog_start);
+    std.debug.assert(game.player.Tuning.ranges.reach[1] < core.sky.fog_start);
 }
 
 /// The sticker is cut this many times the near plane's distance from the

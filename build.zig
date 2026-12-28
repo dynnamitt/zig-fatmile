@@ -29,14 +29,11 @@ pub fn build(b: *std.Build) !void {
     };
     // Add-ons: pipeline (pulls in system) plus the always-on os_api_impl. Log
     // only where checks run: without it a failed assert aborts silently.
-    const zflecs_dep = b.dependency("zflecs", .{
-        .target = target,
-        .optimize = optimize,
-        .custom_build = .whitelist,
-        .toggle_pipeline_addon = true,
-        .toggle_log_addon = flecs_checks != .none,
-        .debug_mode = flecs_checks,
-    });
+    // -Dexplorer adds what the Flecs Explorer needs.
+    const explorer = b.option(bool, "explorer", "Serve the Flecs Explorer on this machine (native only)") orelse false;
+    if (is_web and explorer) return error.ExplorerNotOnWeb; // the server needs sockets and a thread
+    const flecs_options: FlecsOptions = .{ .target = target, .optimize = optimize, .checks = flecs_checks };
+    const zflecs_dep = flecsDependency(b, flecs_options, explorer);
     const flecs_lib = zflecs_dep.artifact("flecs");
 
     // Module graph (each arrow is an addImport):
@@ -84,14 +81,7 @@ pub fn build(b: *std.Build) !void {
     // apicult's seam draw table, which gen-ffi keeps current (`drawn_table_is_current`).
     core_mod.addAnonymousImport("entangled_seam_drawn", .{ .root_source_file = b.path("src/core/testdata/entangled_seam_drawn.tsv") });
 
-    const game_mod = b.createModule(.{
-        .root_source_file = b.path("src/game/game.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    game_mod.addImport("zflecs", zflecs_dep.module("root"));
-    game_mod.addImport("core", core_mod);
-    game_mod.linkLibrary(flecs_lib);
+    const game_mod = gameModule(b, flecs_options, explorer, core_mod);
 
     const exe_mod = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
@@ -138,10 +128,48 @@ pub fn build(b: *std.Build) !void {
     // Filters are compile-time in Zig: zig build test -Dtest-filter="<substring>"
     const test_filters = b.option([]const []const u8, "test-filter", "Only run tests whose name contains this") orelse &.{};
     const test_step = b.step("test", "Run unit tests (headless, native only)");
-    for ([_]*std.Build.Module{ geom_mod, shroom_mod, rock_mod, core_mod, game_mod }) |mod| {
+    // The game's always with the Explorer's parts, or nothing would test them.
+    for ([_]*std.Build.Module{ geom_mod, shroom_mod, rock_mod, core_mod, gameModule(b, flecs_options, true, core_mod) }) |mod| {
         const tests = b.addTest(.{ .root_module = mod, .filters = test_filters });
         test_step.dependOn(&b.addRunArtifact(tests).step);
     }
+}
+
+const FlecsOptions = struct { target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, checks: zflecs.debug_mode };
+
+/// zflecs, with the add-ons the game needs, and the Explorer's if asked for.
+fn flecsDependency(b: *std.Build, o: FlecsOptions, explorer: bool) *std.Build.Dependency {
+    return b.dependency("zflecs", .{
+        .target = o.target,
+        .optimize = o.optimize,
+        .custom_build = .whitelist,
+        .toggle_pipeline_addon = true,
+        .toggle_log_addon = explorer or o.checks != .none,
+        .toggle_rest_addon = explorer, // the server
+        .toggle_json_addon = explorer,
+        .toggle_meta_addon = explorer, // components' fields
+        .toggle_query_dsl_addon = explorer, // its query box
+        .toggle_stats_addon = explorer, // its timing panels
+        .toggle_doc_addon = explorer,
+        .debug_mode = o.checks,
+    });
+}
+
+/// The `game` module; `explorer` as in -Dexplorer.
+fn gameModule(b: *std.Build, o: FlecsOptions, explorer: bool, core_mod: *std.Build.Module) *std.Build.Module {
+    const mod = b.createModule(.{
+        .root_source_file = b.path("src/game/game.zig"),
+        .target = o.target,
+        .optimize = o.optimize,
+    });
+    const flecs = flecsDependency(b, o, explorer);
+    mod.addImport("zflecs", flecs.module("root"));
+    mod.addImport("core", core_mod);
+    mod.linkLibrary(flecs.artifact("flecs"));
+    const config = b.addOptions();
+    config.addOption(bool, "explorer", explorer);
+    mod.addOptions("config", config);
+    return mod;
 }
 
 /// -Dtarget=wasm32-emscripten: compile the app as a static library, then let

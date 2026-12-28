@@ -19,7 +19,8 @@ comptime {
     const t = b.lifetime;
     const speed = b.up_speed + b.out_speed + b.tube_speed + @sqrt(3.0) * b.jitter_speed;
     const flight = speed * t + 0.5 * b.gravity * t * t;
-    std.debug.assert(game.player.reach + core.world.hex_size + game.player.walk_speed * t + flight < core.sky.fog_start);
+    const most = game.player.Tuning.ranges;
+    std.debug.assert(most.reach[1] + core.world.hex_size + most.walk_speed[1] * t + flight < core.sky.fog_start);
 }
 
 /// Draws every live burst's chips at their age `alpha` of the way into the
