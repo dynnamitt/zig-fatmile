@@ -15,6 +15,7 @@ const ecs = @import("zflecs");
 const core = @import("core");
 const game = @import("game");
 const glsl = @import("glsl.zig");
+const mesh_upload = @import("mesh.zig");
 const props = @import("props.zig");
 
 comptime {
@@ -192,13 +193,8 @@ fn drawBorder(sticker: core.Sticker, v: core.Sticker.View) void {
 }
 
 fn upload(h: core.Hull) rl.Mesh {
-    var mesh = std.mem.zeroes(rl.Mesh);
-    mesh.vertexCount = @intCast(h.positions.len);
-    mesh.triangleCount = @intCast(h.positions.len / 3);
-    mesh.vertices = @ptrCast(h.positions.ptr); // Vec3 is 3 packed f32s
-    mesh.normals = @ptrCast(h.normals.ptr);
-    rl.uploadMesh(&mesh, false);
-    mesh.vertices = null;
-    mesh.normals = null;
-    return mesh;
+    return mesh_upload.upload(.{
+        .vertices = @ptrCast(h.positions), // Vec3 is 3 packed f32s
+        .normals = @ptrCast(h.normals),
+    });
 }

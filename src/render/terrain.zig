@@ -9,11 +9,11 @@
 //! can dig, the dig arrows (`arrows.zig`) run over the dug cell's face towards
 //! its targets. Then it
 //! fades everything into the horizon haze by distance (`core.sky.fog`).
-const std = @import("std");
 const rl = @import("raylib");
 const core = @import("core");
 const glow = @import("glow.zig");
 const glsl = @import("glsl.zig");
+const mesh_upload = @import("mesh.zig");
 const arrows = @import("arrows.zig");
 
 /// Line width in metres, measured into the gap quad from its edges. Far away
@@ -92,22 +92,14 @@ const fs_main =
     \\}
 ;
 
-/// Uploads `m` and returns the GPU mesh. The CPU arrays aren't kept: the
-/// caller frees `m` (raylib's `unloadMesh` then frees only GPU buffers).
+/// Uploads `m`, which the caller still owns (`mesh.zig`).
 pub fn upload(m: core.ChunkMesh) rl.Mesh {
-    var mesh = std.mem.zeroes(rl.Mesh);
-    mesh.vertexCount = @intCast(m.vertexCount());
-    mesh.triangleCount = @intCast(m.vertexCount() / 3);
-    mesh.vertices = m.positions.ptr;
-    mesh.colors = m.colors.ptr;
-    mesh.texcoords = m.rims.ptr;
-    mesh.texcoords2 = m.bridges.ptr;
-    rl.uploadMesh(&mesh, false);
-    mesh.vertices = null;
-    mesh.colors = null;
-    mesh.texcoords = null;
-    mesh.texcoords2 = null;
-    return mesh;
+    return mesh_upload.upload(.{
+        .vertices = m.positions,
+        .colors = m.colors,
+        .texcoords = m.rims,
+        .texcoords2 = m.bridges,
+    });
 }
 
 /// The terrain material: raylib's default with the terrain shader, and its
