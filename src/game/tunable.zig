@@ -15,6 +15,7 @@ pub fn register(world: *ecs.world_t, comptime T: type) void {
 /// `T` as it is now, within its ranges; the defaults if someone deleted it.
 /// Safe in systems, which only read it.
 pub fn get(world: *const ecs.world_t, comptime T: type) T {
+    if (!ecs.is_alive(world, ecs.id(T))) return .{}; // flecs asserts on a deleted entity
     var t = (ecs.get(world, ecs.id(T), T) orelse return .{}).*;
     if (@hasDecl(T, "ranges")) inline for (@typeInfo(@TypeOf(T.ranges)).@"struct".field_names) |name| {
         const range: [2]f32 = @field(T.ranges, name);
@@ -41,5 +42,8 @@ test "kept in range where there is one; deleted, it's the defaults" {
     flecs.set(world, ecs.id(Knobs), Knobs, .{ .speed = 9, .free = 9, .on = true });
     try testing.expectEqual(Knobs{ .speed = 5, .free = 9, .on = true }, get(world, Knobs));
     ecs.remove(world, ecs.id(Knobs), Knobs);
+    try testing.expectEqual(Knobs{}, get(world, Knobs));
+    flecs.set(world, ecs.id(Knobs), Knobs, .{ .speed = 3 });
+    ecs.delete(world, ecs.id(Knobs));
     try testing.expectEqual(Knobs{}, get(world, Knobs));
 }

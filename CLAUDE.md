@@ -99,6 +99,8 @@ Frame loop (`main.zig`): `frame()` keeps its state in file-level globals. Startu
 - The player is `the_player`, a chunk's props are under `chunk_<q>_<r>`, the player's tuning is `player.Tuning`. A component of `src/game/<file>.zig` is `<file>.<Type>`, so no entity may take a file's name.
 - Flecs answers inside `ecs.progress`. The menu stops the steps, so `main.zig` calls `explorer.answer` in those frames: it runs flecs' own server system and nothing else.
 - To make a constant tunable, put it in a component like `player.Tuning`, with a range in its `ranges`, registered with `tunable.register` and read with `tunable.get`, which clamps: the Explorer shows ranges but doesn't enforce them. Live values aren't saved; copy good ones back into the defaults.
+- Deleting `the_player` or a chunk parent aborts the game (flecs asserts); a deleted tuning only falls back to its defaults.
+- The server answers any page in the browser (flecs sends `Access-Control-Allow-Origin: *`), not just the Explorer, so while a `-Dexplorer` build runs, any site open can read, edit and delete its entities.
 - Editing a `Tree`, `Stone` or `Shroom` changes neither the picture nor what blocks the player: meshes and `core.Blockers` are built on load, digs and pick-ups. The world's settings (`core.world`) aren't in the ECS.
 
 ### ECS conventions (zflecs)
