@@ -513,7 +513,7 @@ fn addProps(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     // This lists the same trees in `planted_buf` again.
     try s.setBrush(i);
     errdefer s.brush.remove(chunk.coord);
-    const parent = game.chunk.spawn(s.world);
+    const parent = game.chunk.spawn(s.world, chunk.coord);
     errdefer game.chunk.despawn(s.world, parent);
     game.chunk.spawnAll(s.world, parent, core.Tree, s.tree_buf.items);
     game.chunk.spawnAll(s.world, parent, core.Stone, s.placed.stones.items);

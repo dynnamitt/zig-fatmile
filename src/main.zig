@@ -121,6 +121,7 @@ pub fn main() !void {
     defer stream.deinit();
     around = .{ .ground = stream.terrain.asGround(), .blockers = &stream.blockers, .brush = &stream.brush };
     game.register(world, &around);
+    game.explorer.start(world); // -Dexplorer, native only
     if (config.threads > 0) ecs.set_threads(world, config.threads); // -Dthreads, native only
 
     player = game.player.spawn(world, loadSpawn() orelse return error.NoGroundAtSpawn, 0);
@@ -194,7 +195,10 @@ fn frame() void {
     };
     // With the menu open the world stands still: no input, no steps, no aim.
     const shovel_at: ?rl.Vector2 = if (menu.open) null else step();
-    if (shovel_at == null) menuInput();
+    if (shovel_at == null) {
+        menuInput();
+        game.explorer.answer(world);
+    }
     const view = if (menu.playing) playerView() else titleView();
     const target: TerrainStream.Target = if (shovel_at) |p| aimAt(view, p) else .nothing;
     const cell = if (target == .cell) target.cell else null;
@@ -292,7 +296,7 @@ fn step() rl.Vector2 {
 /// ground can be dug.
 fn aimAt(view: game.player.View, at: rl.Vector2) TerrainStream.Target {
     const ray = scene.viewThrough(view, at);
-    const target = stream.targetAlong(ray.eye, ray.dir, game.player.reach);
+    const target = stream.targetAlong(ray.eye, ray.dir, game.player.tuning(world).reach);
     game.focus.set(world, if (target == .prop) target.prop else null);
     return target;
 }

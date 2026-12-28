@@ -1,20 +1,34 @@
 //! zflecs helpers that work around its bindings. Use these instead of
-//! `ecs.set`, `ecs.set_pair`, `ecs.set_id` and `ecs.ADD_SYSTEM*`.
+//! `ecs.COMPONENT`, `ecs.set`, `ecs.set_pair`, `ecs.set_id` and `ecs.ADD_SYSTEM*`.
 const ecs = @import("zflecs");
+const config = @import("config");
+const reflect = @import("reflect.zig");
 
 // zflecs declares ecs_set_id as returning entity_t, but flecs 4.1 returns void.
 // Native ABIs ignore the bogus return value; on wasm, wasm-ld replaces the call
 // with a trap. So declare it correctly and avoid ecs.set.
 extern fn ecs_set_id(world: *ecs.world_t, entity: ecs.entity_t, component: ecs.id_t, size: usize, ptr: ?*const anyopaque) void;
 
+/// Registers component `T`, a struct. In `-Dexplorer` builds flecs also learns
+/// its fields (`reflect.describe`), so the Explorer can show them.
+pub fn component(world: *ecs.world_t, comptime T: type) void {
+    ecs.COMPONENT(world, T);
+    if (config.explorer) reflect.describe(world, T);
+}
+
 /// Sets component `T` on `entity` to `val`.
 pub fn set(world: *ecs.world_t, entity: ecs.entity_t, comptime T: type, val: T) void {
-    ecs_set_id(world, entity, ecs.id(T), @sizeOf(T), &val);
+    setId(world, entity, ecs.id(T), T, val);
+}
+
+/// `set` by ID, for a component of flecs' own, whose ID zflecs doesn't know.
+pub fn setId(world: *ecs.world_t, entity: ecs.entity_t, component_id: ecs.id_t, comptime T: type, val: T) void {
+    ecs_set_id(world, entity, component_id, @sizeOf(T), &val);
 }
 
 /// `set` for the pair `(T, target)`, with `T`'s data.
 pub fn setPair(world: *ecs.world_t, entity: ecs.entity_t, comptime T: type, target: ecs.entity_t, val: T) void {
-    ecs_set_id(world, entity, ecs.pair(ecs.id(T), target), @sizeOf(T), &val);
+    setId(world, entity, ecs.pair(ecs.id(T), target), T, val);
 }
 
 pub const SystemOptions = struct {
@@ -49,8 +63,8 @@ fn bump(counters: []Counter) void {
 test "set and setPair store the value" {
     const world = ecs.init();
     defer _ = ecs.fini(world);
-    ecs.COMPONENT(world, Counter);
-    ecs.COMPONENT(world, Tally);
+    component(world, Counter);
+    component(world, Tally);
     const e = ecs.new_id(world);
     const target = ecs.new_id(world);
     set(world, e, Counter, .{ .n = 3 });
@@ -62,7 +76,7 @@ test "set and setPair store the value" {
 test "addSystem runs once per progress in its phase" {
     const world = ecs.init();
     defer _ = ecs.fini(world);
-    ecs.COMPONENT(world, Counter);
+    component(world, Counter);
     addSystem(world, "bump", ecs.OnUpdate, bump, .{});
     const e = ecs.new_id(world);
     set(world, e, Counter, .{ .n = 0 });
@@ -78,7 +92,7 @@ fn bumpBy(it: *ecs.iter_t, counters: []Counter) void {
 test "addSystem passes ctx through to the system" {
     const world = ecs.init();
     defer _ = ecs.fini(world);
-    ecs.COMPONENT(world, Counter);
+    component(world, Counter);
     const by: u32 = 7;
     addSystem(world, "bump_by", ecs.OnUpdate, bumpBy, .{ .ctx = &by });
     const e = ecs.new_id(world);

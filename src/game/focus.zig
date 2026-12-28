@@ -37,7 +37,7 @@ test "one entity at a time is in focus, and none once it's deleted or let go" {
     defer _ = ecs.fini(world);
     register(world);
     chunk.register(world);
-    const parent = chunk.spawn(world);
+    const parent = chunk.spawn(world, .zero);
     chunk.spawnAll(world, parent, core.Stone, &.{ core.Stone.forTest(core.Vec3.zero, 0.3, 0.2), core.Stone.forTest(core.Vec3.up, 0.3, 0.2) });
     const down: core.Vec3 = .{ .x = 0, .y = -1, .z = 0 };
     const a = chunk.nearestAlong(world, parent, core.Stone, .{ .x = 0, .y = 3, .z = 0 }, down, 9).?.entity;

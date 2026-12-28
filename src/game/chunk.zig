@@ -9,14 +9,17 @@ const core = @import("core");
 const flecs = @import("flecs.zig");
 
 pub fn register(world: *ecs.world_t) void {
-    ecs.COMPONENT(world, core.Tree);
-    ecs.COMPONENT(world, core.Stone);
-    ecs.COMPONENT(world, core.Shroom);
+    flecs.component(world, core.Tree);
+    flecs.component(world, core.Stone);
+    flecs.component(world, core.Shroom);
 }
 
-/// A new, empty parent for a chunk's props.
-pub fn spawn(world: *ecs.world_t) ecs.entity_t {
-    return ecs.new_id(world);
+/// A new, empty parent for the props of chunk `coord`, named after it
+/// (`chunk_3_-2`). A chunk has one at a time.
+pub fn spawn(world: *ecs.world_t, coord: core.Hex) ecs.entity_t {
+    var buf: [32]u8 = undefined; // two i32s fit
+    const name = std.fmt.bufPrintSentinel(&buf, "chunk_{d}_{d}", .{ coord.q, coord.r }, 0) catch unreachable;
+    return ecs.set_name(world, ecs.new_id(world), name);
 }
 
 /// Spawns one entity of component `T` for each of `items` under `parent`;
@@ -115,8 +118,8 @@ fn testShroom(i: usize) core.Shroom {
     return s;
 }
 
-fn spawnChunk(world: *ecs.world_t, stones: []const Stone) ecs.entity_t {
-    const parent = spawn(world);
+fn spawnChunk(world: *ecs.world_t, coord: core.Hex, stones: []const Stone) ecs.entity_t {
+    const parent = spawn(world, coord);
     spawnAll(world, parent, Stone, stones);
     return parent;
 }
@@ -126,10 +129,11 @@ test "a chunk's props spawn under one parent and go with it" {
     defer _ = ecs.fini(world);
     register(world);
     const stones = [_]Stone{ testStone(0), testStone(1), testStone(2) };
-    const a = spawnChunk(world, &stones);
+    const a = spawnChunk(world, .zero, &stones);
     const shrooms = [_]core.Shroom{ testShroom(0), testShroom(1) };
     spawnAll(world, a, core.Shroom, &shrooms);
-    const b = spawnChunk(world, stones[0..1]);
+    const b = spawnChunk(world, .{ .q = 3, .r = -2 }, stones[0..1]);
+    try testing.expectEqual(b, ecs.lookup(world, "chunk_3_-2"));
 
     var got: std.ArrayListUnmanaged(Stone) = .empty;
     defer got.deinit(testing.allocator);
@@ -146,6 +150,7 @@ test "a chunk's props spawn under one parent and go with it" {
 
     despawn(world, a);
     try testing.expect(!ecs.is_alive(world, a));
+    try testing.expectEqual(0, ecs.lookup(world, "chunk_0_0")); // free for when it loads again
     var it = ecs.each(world, Stone);
     var left: usize = 0;
     while (ecs.each_next(&it)) left += it.count();
@@ -162,7 +167,7 @@ test "despawnWhere deletes only the props of its type it picks" {
     defer _ = ecs.fini(world);
     register(world);
     const stones = [_]Stone{ testStone(0), testStone(1), testStone(2), testStone(3) };
-    const parent = spawnChunk(world, &stones);
+    const parent = spawnChunk(world, .zero, &stones);
     spawnAll(world, parent, core.Shroom, &.{ testShroom(1), testShroom(3) });
     // A child that isn't a stone is left alone.
     const other = ecs.new_w_pair(world, ecs.ChildOf, parent);
@@ -188,7 +193,7 @@ test "nearestAlong: the first prop of its type the ray meets, within reach" {
     const world = ecs.init();
     defer _ = ecs.fini(world);
     register(world);
-    const parent = spawnChunk(world, &.{ Stone.forTest(.{ .x = 5, .y = 0, .z = 0 }, 0.5, 0.4), Stone.forTest(.{ .x = 3, .y = 0, .z = 0 }, 0.5, 0.4) });
+    const parent = spawnChunk(world, .zero, &.{ Stone.forTest(.{ .x = 5, .y = 0, .z = 0 }, 0.5, 0.4), Stone.forTest(.{ .x = 3, .y = 0, .z = 0 }, 0.5, 0.4) });
     spawnAll(world, parent, core.Shroom, &.{core.Shroom.forTest(.infant, 1, 0, 0.1, 0.2, 0.3, 0.4)});
     const from: core.Vec3 = .{ .x = 0, .y = 0.1, .z = 0 };
     const dir: core.Vec3 = .{ .x = 1, .y = 0, .z = 0 };

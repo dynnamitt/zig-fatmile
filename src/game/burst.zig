@@ -20,7 +20,7 @@ pub const Burst = struct {
 };
 
 pub fn register(world: *ecs.world_t) void {
-    ecs.COMPONENT(world, Burst);
+    flecs.component(world, Burst);
     flecs.addSystem(world, "age_bursts", ecs.OnUpdate, age, .{});
 }
 

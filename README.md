@@ -12,6 +12,7 @@ Zig 0.17 World: [raylib-zig](https://github.com/raylib-zig/raylib-zig) for windo
 ```sh
 zig build test   # headless unit tests (core maths + ECS systems)
 zig build run    # launch (Linux needs X11/GL dev headers, see .github/workflows/ci.yml)
+zig build run -Dexplorer   # the same, and https://www.flecs.dev/explorer can inspect and tune it live (so can any open page: see CLAUDE.md)
 zig build -Dtarget=wasm32-emscripten -Doptimize=ReleaseSmall   # browser build → zig-out/web/
 ```
 
