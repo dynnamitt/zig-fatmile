@@ -126,7 +126,7 @@ pub const Settings = struct {
     clearance: f32 = ground.head_height,
 
     pub fn of(seeds: world.Seeds, params: *const Params) Settings {
-        return .{ .seed = seeds.tree, .clump_seed = seeds.tree_clump, .pool = params.trees, .land = .{ .biomes = .{ .seed = seeds.biome }, .table = params.biomes } };
+        return .{ .seed = seeds.tree, .clump_seed = seeds.tree_clump, .pool = params.trees, .land = .of(seeds, params.biomes) };
     }
 
     /// Where the woods are.

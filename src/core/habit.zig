@@ -30,13 +30,7 @@ pub const Habit = extern struct {
     pub const brief = "One way the species grows, from gen-ffi/src/flora.rs. Read-only: an edit does nothing";
 };
 
-const std = @import("std");
-
 test "a habit is laid out as flora.rs writes it" {
-    var lines = std.mem.tokenizeScalar(u8, @import("test_data.zig").habit_table, '\n');
-    inline for (@typeInfo(Habit).@"struct".field_names) |name| {
-        const at = std.fmt.comptimePrint("{s}\t{d}", .{ name, @offsetOf(Habit, name) });
-        try std.testing.expectEqualStrings(at, lines.next().?);
-    }
-    try std.testing.expectEqual(null, lines.next());
+    const test_data = @import("test_data.zig");
+    try test_data.expectLayout(Habit, test_data.habit_table);
 }

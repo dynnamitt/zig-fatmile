@@ -87,7 +87,7 @@ pub const Settings = struct {
     cap_margin: f32 = 0.15,
 
     pub fn of(seeds: world.Seeds, params: *const Params) Settings {
-        var s: Settings = .{ .pools = params.shrooms, .land = .{ .biomes = .{ .seed = seeds.biome }, .table = params.biomes } };
+        var s: Settings = .{ .pools = params.shrooms, .land = .of(seeds, params.biomes) };
         s.noise.seed = seeds.shroom;
         return s;
     }

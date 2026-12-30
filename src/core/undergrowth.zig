@@ -159,7 +159,7 @@ pub const Settings = struct {
     land: Traits.Map = .{},
 
     pub fn of(seeds: world.Seeds, params: *const Params) Settings {
-        return .{ .seed = seeds.undergrowth, .pool = params.young_trees, .land = .{ .biomes = .{ .seed = seeds.biome }, .table = params.biomes } };
+        return .{ .seed = seeds.undergrowth, .pool = params.young_trees, .land = .of(seeds, params.biomes) };
     }
 
     /// What grows at `at`, by a tree of species `by`, on ground whose slope has

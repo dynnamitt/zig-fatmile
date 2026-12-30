@@ -103,6 +103,15 @@ pub const pose_table = @embedFile("pose");
 /// Likewise its `ShownHabit` (`habit_table_is_current`).
 pub const habit_table = @embedFile("habit");
 
+/// Expects `table` to list `T`'s fields in order, each as `name\toffset`.
+pub fn expectLayout(comptime T: type, table: []const u8) !void {
+    var lines = std.mem.tokenizeScalar(u8, table, '\n');
+    inline for (@typeInfo(T).@"struct".field_names) |name| {
+        try std.testing.expectEqualStrings(std.fmt.comptimePrint("{s}\t{d}", .{ name, @offsetOf(T, name) }), lines.next().?);
+    }
+    try std.testing.expectEqual(null, lines.next());
+}
+
 /// No cell edited.
 pub const NoEdits = struct {
     pub fn edited(_: NoEdits, _: Hex) bool {

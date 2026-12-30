@@ -124,7 +124,7 @@ pub fn main() !void {
     defer stream.deinit();
     around = .{ .ground = stream.terrain.asGround(), .blockers = &stream.blockers, .brush = &stream.brush };
     game.register(world, &around);
-    TerrainStream.showHabits(world);
+    if (game.explorer.enabled) TerrainStream.showHabits(world); // only the Explorer reads them
     game.explorer.start(world); // -Dexplorer, native only
     if (config.threads > 0) ecs.set_threads(world, config.threads); // -Dthreads, native only
 

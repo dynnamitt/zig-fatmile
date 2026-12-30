@@ -120,7 +120,7 @@ pub const Settings = struct {
     land: Traits.Map = .{},
 
     pub fn of(seeds: world.Seeds, params: *const Params) Settings {
-        return .{ .seed = seeds.stone, .pool = params.stones, .land = .{ .biomes = .{ .seed = seeds.biome }, .table = params.biomes } };
+        return .{ .seed = seeds.stone, .pool = params.stones, .land = .of(seeds, params.biomes) };
     }
 
     fn noise(s: *const Settings) Fbm {
@@ -230,10 +230,8 @@ pub fn cover(s: Settings, part: Part, traits: Traits.Stones) f32 {
 
 /// How many stones are of each mineral in a biome with `traits`.
 fn shares(s: Settings, traits: Traits.Stones) std.EnumArray(rock.minerals.Kind, f32) {
-    var out: std.EnumArray(rock.minerals.Kind, f32) = undefined;
-    inline for (comptime std.enums.values(rock.minerals.Kind)) |kind| {
-        out.set(kind, @field(s.pool.minerals, @tagName(kind)) * @field(traits.minerals, @tagName(kind)));
-    }
+    var out: std.EnumArray(rock.minerals.Kind, f32) = .init(s.pool.minerals);
+    inline for (comptime std.enums.values(rock.minerals.Kind)) |kind| out.getPtr(kind).* *= @field(traits.minerals, @tagName(kind));
     return out;
 }
 

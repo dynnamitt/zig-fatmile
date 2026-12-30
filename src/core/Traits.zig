@@ -17,6 +17,7 @@ const Biomes = @import("Biomes.zig");
 const Hex = @import("Hex.zig");
 const Rng = @import("geom").Rng;
 const TreeShape = @import("TreeShape.zig");
+const world = @import("world.zig");
 const minerals = @import("rock").minerals;
 const Age = @import("shroom").Species.Age;
 const Biome = Biomes.Biome;
@@ -215,6 +216,11 @@ pub const briefs: std.enums.EnumArray(Biome, [:0]const u8) = .init(.{
 pub const Map = struct {
     biomes: Biomes = .{},
     table: Table = neutral,
+
+    /// A world's: its biome map, and what each of them changes.
+    pub fn of(seeds: world.Seeds, table: Table) Map {
+        return .{ .biomes = .{ .seed = seeds.biome }, .table = table };
+    }
 
     /// Those of `cell`.
     pub fn at(m: *const Map, cell: Hex) *const Traits {
