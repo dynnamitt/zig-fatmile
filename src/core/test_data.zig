@@ -72,7 +72,7 @@ pub const Woods = struct {
 };
 
 /// Trees everywhere, of any trunk.
-pub const wooded: placed_trees.Settings = .{ .wood_levels = everywhere, .clump_levels = everywhere, .odds = 0.4 };
+pub const wooded: placed_trees.Settings = .{ .pool = .{ .wood_levels = everywhere, .clump_levels = everywhere, .wood_odds = 0.4 } };
 
 /// Noise levels (`Fbm.level`) that every point is past: a full 1 everywhere.
 pub const everywhere: [2]f32 = .{ -1, -0.5 };
@@ -100,6 +100,17 @@ pub const species_table = @embedFile("species");
 /// flora.rs's `Pose`, a line a field: its name and offset (kept by its
 /// `pose_table_is_current`).
 pub const pose_table = @embedFile("pose");
+/// Likewise its `ShownHabit` (`habit_table_is_current`).
+pub const habit_table = @embedFile("habit");
+
+/// Expects `table` to list `T`'s fields in order, each as `name\toffset`.
+pub fn expectLayout(comptime T: type, table: []const u8) !void {
+    var lines = std.mem.tokenizeScalar(u8, table, '\n');
+    inline for (@typeInfo(T).@"struct".field_names) |name| {
+        try std.testing.expectEqualStrings(std.fmt.comptimePrint("{s}\t{d}", .{ name, @offsetOf(T, name) }), lines.next().?);
+    }
+    try std.testing.expectEqual(null, lines.next());
+}
 
 /// No cell edited.
 pub const NoEdits = struct {

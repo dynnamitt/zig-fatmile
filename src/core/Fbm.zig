@@ -34,7 +34,12 @@ pub fn sample(f: Fbm, x: f32, z: f32) f32 {
 /// a `0..1` scale: 0 below the first, rising to 1 at the second. Where
 /// scenery grows, and how much (`stones`, `shrooms`).
 pub fn level(f: Fbm, levels: [2]f32, x: f32, z: f32) f32 {
-    const v = (f.sample(x, z) + 1) / 2;
+    return rise(levels, f.sample(x, z));
+}
+
+/// `level` for a `sample` taken already.
+pub fn rise(levels: [2]f32, sampled: f32) f32 {
+    const v = (sampled + 1) / 2;
     return std.math.clamp((v - levels[0]) / (levels[1] - levels[0]), 0, 1);
 }
 

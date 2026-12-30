@@ -8,6 +8,9 @@ const core = @import("core");
 const config = @import("config");
 const flecs = @import("flecs.zig");
 
+/// Whether this build serves the Explorer.
+pub const enabled = config.explorer;
+
 /// Flecs' default, which the Explorer page tries by itself.
 const port = 27750;
 

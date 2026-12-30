@@ -32,7 +32,7 @@ pub const loads_per_frame = core.streaming.crossingLoads(core.streaming.chunk_ra
 /// one chunk's stones and shrooms costs about as much as generating its terrain.
 pub const prop_loads_per_frame = 1;
 /// Most seeds tried per frame, each growing a tree; most fit at once, but
-/// some cells take all their `core.trees.max_seeds`. Working out where a
+/// some cells take all their `core.trees.Pool.max_seeds`. Working out where a
 /// chunk's trees stand takes about as long as a seed, and counts as one. A
 /// chunk gets its props once all trees that reach over it are grown.
 pub const tree_seeds_per_frame = 2;
@@ -137,7 +137,19 @@ extern fn ac_cells_round(world: *const Settings, q: i32, r: i32, out_len: *usize
 /// One tree (gen-ffi's `flora.rs`; `core.TreeShape` reads it), freed with
 /// `gen_free`; null if this seed gives none.
 extern fn fl_tree(species: u32, seed: u32, pose: ?*const core.TreeShape.Pose, out_len: *usize) ?[*]u8;
+/// Writes habit `index` of `species` to `out` (gen-ffi's `flora.rs`); false if
+/// there is none.
+extern fn fl_habit(species: u32, index: u32, out: *core.Habit) bool;
 extern fn gen_free(ptr: [*]u8, len: usize) void;
+
+/// Lists how flora grows each species under `tunables.species` in `world`.
+pub fn showHabits(world: *ecs.world_t) void {
+    for (std.enums.values(core.TreeShape.Species)) |species| {
+        var habit: core.Habit = undefined;
+        var i: u32 = 0;
+        while (fl_habit(@backingInt(species), i, &habit)) : (i += 1) game.params.showHabit(world, species, i, habit);
+    }
+}
 
 /// Grows `core.Forest`'s trees with flora.
 const Grower = struct {
@@ -157,6 +169,8 @@ gpa: std.mem.Allocator,
 world: *ecs.world_t,
 /// Which world it streams.
 seeds: core.world.Seeds,
+/// What all that is loaded was placed by; only `regrow` and `reset` change it.
+params: core.Params,
 terrain: core.Terrain,
 /// The dug cells: every chunk is built from noise plus its edits.
 edits: core.Edits,
@@ -195,16 +209,19 @@ prop_material: props_render.Material,
 
 /// Call `deinit` before closing the window and before `world` ends.
 /// `game.register` must have run on `world` before the first `update`.
-/// @param number {u32} which world (`core.world.Seeds.of`).
+/// @param number {u32} which world (`core.world.Seeds.of`); it is placed by
+///   `core.Params`' defaults.
 pub fn init(gpa: std.mem.Allocator, world: *ecs.world_t, number: u32) !TerrainStream {
     const seeds: core.world.Seeds = .of(number);
+    const params: core.Params = .{};
     const material = try terrain_render.loadMaterial();
     errdefer material.unload();
     return .{
-        .forest = .init(gpa, .seeded(seeds)),
+        .forest = .init(gpa, .of(seeds, &params)),
         .gpa = gpa,
         .world = world,
         .seeds = seeds,
+        .params = params,
         .terrain = .init(gpa, core.world.chunk_radius, core.world.hex_size),
         .edits = .init(gpa, core.world.chunk_radius),
         .blockers = .init(gpa),
@@ -233,22 +250,35 @@ pub fn deinit(s: *TerrainStream) void {
     s.prop_material.unload();
 }
 
-/// Drops everything loaded, every dig and what was picked up, and turns to world `number`: the
-/// next `update` starts loading it. Call it between ECS steps.
-pub fn reset(s: *TerrainStream, number: u32) void {
-    while (s.loaded.len > 0) s.unload(0);
-    s.broken.clearRetainingCapacity();
+/// Drops everything loaded, every dig and what was picked up, and turns to world `number`,
+/// placed by `params`: the next `update` starts loading it. Call it between ECS steps.
+pub fn reset(s: *TerrainStream, number: u32, params: core.Params) void {
     s.edits.clear();
     s.picked.clear();
-    s.forest.keepOnly(&.{});
     s.seeds = .of(number);
-    s.forest.settings = .seeded(s.seeds);
+    s.regrow(params);
+}
+
+/// Drops everything loaded, so that the next `update` starts loading it again,
+/// placed by `params`. What was dug stays dug, and what was picked up stays gone.
+/// Call it between ECS steps.
+pub fn regrow(s: *TerrainStream, params: core.Params) void {
+    while (s.loaded.len > 0) s.unload(0);
+    s.broken.clearRetainingCapacity();
+    s.forest.keepOnly(&.{});
+    s.params = params;
+    s.forest.settings = .of(s.seeds, &s.params);
 }
 
 /// How this world's terrain is coloured and lit, and what lies on it; dig
 /// bursts take their colour from it too.
 pub fn style(s: *const TerrainStream) core.ChunkMesh.Style {
-    return .{ .biomes = .{ .seed = s.seeds.biome } };
+    return .{ .biomes = s.biomes() };
+}
+
+/// Which biome lies where in this world.
+pub fn biomes(s: *const TerrainStream) core.Biomes {
+    return .{ .seed = s.seeds.biome };
 }
 
 /// Within `budget`: loads the missing chunks round world point `x`, `z` and frees
@@ -502,7 +532,7 @@ fn addProps(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     s.planted_buf.clearRetainingCapacity();
     const own = try s.forest.over(chunk.coord, s.gpa, &s.planted_buf);
     // With the trees round the chunk, whose crowns may reach over it.
-    try core.props.forChunk(s.seeds, chunk, &s.edits, &s.picked, .{ .trees = s.planted_buf.items }, s.gpa, &s.placed);
+    try core.props.forChunk(s.seeds, &s.params, chunk, &s.edits, &s.picked, .{ .trees = s.planted_buf.items }, s.gpa, &s.placed);
     var sprouts: core.Sprouts = try .init(s.gpa, s.placed.plants.items);
     errdefer sprouts.deinit(s.gpa, grower);
     s.tree_buf.clearRetainingCapacity();

@@ -10,10 +10,20 @@ const reflect = @import("reflect.zig");
 extern fn ecs_set_id(world: *ecs.world_t, entity: ecs.entity_t, component: ecs.id_t, size: usize, ptr: ?*const anyopaque) void;
 
 /// Registers component `T`, a struct. In `-Dexplorer` builds flecs also learns
-/// its fields (`reflect.describe`), so the Explorer can show them.
+/// its fields (`reflect.describe`), so the Explorer can show them, and what it is,
+/// if it has a line `brief`.
 pub fn component(world: *ecs.world_t, comptime T: type) void {
     ecs.COMPONENT(world, T);
     if (config.explorer) reflect.describe(world, T);
+    if (@hasDecl(T, "brief")) describe(world, ecs.id(T), T.brief);
+}
+
+extern fn ecs_doc_set_brief(world: *ecs.world_t, entity: ecs.entity_t, description: ?[*:0]const u8) void;
+
+/// Says in a line what `entity` is, for the Explorer; nothing in other builds.
+pub fn describe(world: *ecs.world_t, entity: ecs.entity_t, brief: [:0]const u8) void {
+    if (!config.explorer) return;
+    ecs_doc_set_brief(world, entity, brief);
 }
 
 /// Sets component `T` on `entity` to `val`.

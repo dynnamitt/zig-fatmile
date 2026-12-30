@@ -663,12 +663,7 @@ test "garbled bytes are errors" {
 }
 
 test "a pose is laid out as flora.rs reads it" {
-    var lines = std.mem.tokenizeScalar(u8, test_data.pose_table, '\n');
-    inline for (@typeInfo(Pose).@"struct".field_names) |name| {
-        const at = std.fmt.comptimePrint("{s}\t{d}", .{ name, @offsetOf(Pose, name) });
-        try testing.expectEqualStrings(at, lines.next().?);
-    }
-    try testing.expectEqual(null, lines.next());
+    try test_data.expectLayout(Pose, test_data.pose_table);
 }
 
 test "the species are gen-ffi's, in its order" {

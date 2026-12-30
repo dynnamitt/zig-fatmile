@@ -7,8 +7,9 @@
 //! one value) are left out, as there is nothing to show.
 //!
 //! A struct can say which values its fields may take, as a declaration
-//! `ranges`: one `[2]f32` (least, most) per field it limits, by name. The
-//! Explorer shows them but doesn't keep to them; `tunable.get` does.
+//! `ranges`: one `[2]f32` (least, most) per field it limits, by name, for every
+//! number in an array or a struct. The
+//! Explorer shows them but doesn't keep to them; `tunable.zig` does.
 const std = @import("std");
 const ecs = @import("zflecs");
 
@@ -31,10 +32,11 @@ extern fn ecs_enum_init(world: *ecs.world_t, desc: *const EnumDesc) ecs.entity_t
 /// Describes the registered component `T`, a struct, to flecs. Do it before
 /// any entity has one.
 pub fn describe(world: *ecs.world_t, comptime T: type) void {
-    describeStruct(world, ecs.id(T), T);
+    describeStruct(world, ecs.id(T), T, null);
 }
 
-fn describeStruct(world: *ecs.world_t, entity: ecs.entity_t, comptime T: type) void {
+/// @param around {?[2]f32} the range for all its numbers, if the field it is of has one.
+fn describeStruct(world: *ecs.world_t, entity: ecs.entity_t, comptime T: type, comptime around: ?[2]f32) void {
     const info = @typeInfo(T).@"struct";
     // Zeroed as bytes: a null name ends flecs' list of members, and zflecs'
     // `member_t` has no way to say it.
@@ -49,17 +51,19 @@ fn describeStruct(world: *ecs.world_t, entity: ecs.entity_t, comptime T: type) v
             .array => |a| .{ a.child, a.len },
             else => .{ F, 0 },
         };
+        const range: ?[2]f32 = comptime if (@hasDecl(T, "ranges") and @hasField(@TypeOf(T.ranges), name)) @field(T.ranges, name) else around;
         desc.members[n] = .{
             .name = name,
-            .type = typeOf(world, entity, name, Item),
+            .type = typeOf(world, entity, name, Item, range),
             .count = count,
             .offset = @offsetOf(T, name),
             .use_offset = true,
         };
-        if (@hasDecl(T, "ranges") and @hasField(@TypeOf(T.ranges), name)) {
-            const range: [2]f32 = @field(T.ranges, name);
-            desc.members[n].range = .{ .min = range[0], .max = range[1] };
-        }
+        // Flecs takes one on numbers alone; a struct passes it on to its own.
+        if (range) |r| switch (@typeInfo(Item)) {
+            .float, .int => desc.members[n].range = .{ .min = r[0], .max = r[1] },
+            else => {},
+        };
         n += 1;
     }
     std.debug.assert(ecs.struct_init(world, &desc) != 0);
@@ -69,12 +73,12 @@ fn describeStruct(world: *ecs.world_t, entity: ecs.entity_t, comptime T: type) v
 /// enums get a type of their own per field, named after it under `owner`: by
 /// `@typeName` some would clash, as `rock.Form` and `shroom.Form` are both
 /// `Form`.
-fn typeOf(world: *ecs.world_t, owner: ecs.entity_t, name: [:0]const u8, comptime T: type) ecs.entity_t {
+fn typeOf(world: *ecs.world_t, owner: ecs.entity_t, name: [:0]const u8, comptime T: type, comptime range: ?[2]f32) ecs.entity_t {
     switch (@typeInfo(T)) {
         .float, .int, .bool => return primitive(T),
         .@"struct" => {
             const entity = newType(world, owner, name, T);
-            describeStruct(world, entity, T);
+            describeStruct(world, entity, T, range);
             return entity;
         },
         .@"enum" => |info| {

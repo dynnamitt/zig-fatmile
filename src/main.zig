@@ -37,6 +37,9 @@ const turn_rate = 2.2; // rad/s, arrows and right stick at full tilt
 const stick_deadzone = 0.15;
 /// Gamepad button that digs and picks up, as F and right-click do.
 const pad_dig: rl.GamepadButton = .right_trigger_2;
+/// Regrows the world round the player by the Explorer's numbers (`regrow`), in
+/// `-Dexplorer` builds.
+const regrow_key: rl.KeyboardKey = .g;
 /// Gamepad button that opens the menu and goes back in it, as Escape does (Start).
 const pad_menu: rl.GamepadButton = .middle_right;
 /// Gamepad button that goes one step back in the menu (B).
@@ -121,6 +124,7 @@ pub fn main() !void {
     defer stream.deinit();
     around = .{ .ground = stream.terrain.asGround(), .blockers = &stream.blockers, .brush = &stream.brush };
     game.register(world, &around);
+    if (game.explorer.enabled) TerrainStream.showHabits(world); // only the Explorer reads them
     game.explorer.start(world); // -Dexplorer, native only
     if (config.threads > 0) ecs.set_threads(world, config.threads); // -Dthreads, native only
 
@@ -168,11 +172,21 @@ fn enter(playing: bool) void {
     caption = .{};
     clock = .{};
     title_yaw = 0;
-    stream.reset(if (playing) menu.number.value() else core.world.title_seed);
+    stream.reset(if (playing) menu.number.value() else core.world.title_seed, game.params.snapshot(world));
     if (respawn()) menu.enter(playing) else if (playing) {
         return enter(false); // the title's world did load once, so this ends there
     }
     updateCursor();
+}
+
+/// Regrows everything loaded by the numbers as they are now in the Explorer
+/// (`game.params`). The player stays where they are, and what they dug and picked
+/// up stays so. Holds up the frame, like `enter`.
+fn regrow() void {
+    game.focus.set(world, null); // on a prop that goes
+    stream.regrow(game.params.snapshot(world));
+    const at = ecs.get(world, player, game.player.Position).?.at;
+    stream.update(at.x, at.z, .all);
 }
 
 /// The web's loop driver. There is no window to close, so quitting
@@ -193,6 +207,7 @@ fn frame() void {
     for (std.enums.values(core.Menu.Item)) |item| if (item.key()) |key| {
         if (rl.isKeyPressed(@fromBackingInt(key))) pick(item);
     };
+    if (game.explorer.enabled and rl.isKeyPressed(regrow_key)) regrow();
     // With the menu open the world stands still: no input, no steps, no aim.
     const shovel_at: ?rl.Vector2 = if (menu.open) null else step();
     if (shovel_at == null) {
@@ -249,7 +264,7 @@ fn frame() void {
     // the mean, not one frame.
     rl.gl.rlDrawRenderBatchActive();
     stats.add(rl.getFrameTime(), @floatCast(rl.getTime() - work_start));
-    hud.drawStats(fonts, show_info, stats, stream.loaded.len, draws, auto_walk, lift);
+    hud.drawStats(fonts, show_info, stats, stream.loaded.len, draws, stream.biomes().at(.fromWorld(at.x, at.z, core.world.hex_size)), auto_walk, lift);
     if (show_hint) hud.drawHint(fonts, aim.free);
     if (!menu.open) hud.drawCaption(fonts, caption);
     if (shovel_at) |p| shovel.draw(p, target == .prop, verdict) else if (entering) menu_view.drawLoading(fonts) else menu_view.draw(menu, .{

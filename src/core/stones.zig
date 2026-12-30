@@ -5,9 +5,9 @@
 //! Placement depends on a part's area and outline alone, never on how many
 //! tris it is cut into.
 //!
-//! A third noise (`Settings.noise`, the game's own `Fbm`; the terrain's two
+//! A third noise (`Settings.seed`, the game's own `Fbm`; the terrain's two
 //! are apicult's), sampled at a part's centroid, sets how much of the part
-//! its stones' bases cover: none below the first of `Settings.levels`,
+//! its stones' bases cover: none below the first of `Pool.levels`,
 //! rising to `max_cover` at the second. Stones are added until they cover
 //! that much, or until `attempts` tries in a row fail, so the stones per m²
 //! follow one rule everywhere: a big hex top gets more stones, not bigger
@@ -23,10 +23,14 @@
 //! clear of one already in its part, otherwise anywhere in it: tight groups
 //! with open ground between them.
 //!
-//! Which mineral a stone is comes from a stream of its own (`Settings.minerals`),
+//! Which mineral a stone is comes from a stream of its own (`Pool.minerals`),
 //! so the mix changes no stone's place, size or shape.
 //!
-//! Every random draw is seeded from `Settings.noise.seed` and the part (its cell
+//! A biome changes the cover, how far the noise's clusters spread, and the
+//! minerals' shares (`Traits.Stones`), by the biome of the part, which is also
+//! the one that colours it.
+//!
+//! Every random draw is seeded from `Settings.seed` and the part (its cell
 //! and its index), so a chunk built again gives the same stones. Parts
 //! steeper than `max_slope` get none, nor do parts touching a cell with a
 //! stored edit, and `dropNearEdits` drops stones hanging over ground an edit
@@ -36,7 +40,9 @@
 //! part.
 const std = @import("std");
 const Chunk = @import("Chunk.zig");
+const Params = @import("Params.zig");
 const Part = @import("Part.zig");
+const PropMesh = @import("PropMesh.zig");
 const Fbm = @import("Fbm.zig");
 const Rng = @import("geom").Rng;
 const rock = @import("rock");
@@ -45,21 +51,20 @@ const scatter = @import("scatter.zig");
 const Hex = @import("Hex.zig");
 const Stone = @import("Stone.zig");
 const Terrain = @import("Terrain.zig");
+const Traits = @import("Traits.zig");
 const Vec3 = @import("geom").Vec3;
 const world = @import("world.zig");
 
-pub const Settings = struct {
-    /// How much of a part its stones cover, by its centroid. Its seed also
-    /// seeds every random draw.
-    noise: Fbm = .{ .seed = world.stone_seed, .scale = 16 },
-    /// Hex size of the terrain (centre to corner), to find the cells a part touches.
-    hex_size: f32 = world.hex_size,
+/// The world's own numbers, before a biome changes them (`Traits.Stones`).
+pub const Pool = struct {
+    /// Most of a part's area its stones' bases cover.
+    max_cover: f32 = 0.045,
     /// Noise levels, mapped to `0..1`: no stones below the first,
     /// `max_cover` from the second. Fbm seldom strays far from the middle,
     /// so they sit near it.
     levels: [2]f32 = .{ 0.52, 0.72 },
-    /// Most of a part's area its stones' bases cover.
-    max_cover: f32 = 0.045,
+    /// Size of the clusters: the noise's scale, in metres.
+    scale: f32 = 16,
     /// Smallest stones.
     min_reach: f32 = 0.12,
     /// No huge rocks.
@@ -82,13 +87,44 @@ pub const Settings = struct {
     /// Failed tries in a row before a part takes no more stones.
     attempts: u32 = 12,
     /// How many stones are of each mineral, against the others' numbers.
-    minerals: std.EnumArray(rock.minerals.Kind, f32) = .init(.{ .basalt = 11, .quartz = 3, .malachite = 2, .rhodonite = 2, .sulphur = 2 }),
+    minerals: Shares = .{ .basalt = 11, .quartz = 3, .malachite = 2, .rhodonite = 2, .sulphur = 2 },
 
-    /// The defaults, drawn from `seed`.
-    pub fn seeded(seed: u32) Settings {
-        var s: Settings = .{};
-        s.noise.seed = seed;
-        return s;
+    pub const Shares = std.enums.EnumFieldStruct(rock.minerals.Kind, f32, null);
+    pub const ranges = .{
+        .max_cover = [2]f32{ 0, 0.3 },
+        .levels = [2]f32{ 0, 1 },
+        .scale = [2]f32{ 2, 200 },
+        .min_reach = [2]f32{ 0.05, 0.5 },
+        .max_reach = [2]f32{ 0.05, PropMesh.max_size },
+        .small_bias = [2]f32{ 0.2, 5 },
+        .size_step = [2]f32{ 0.1, 1 },
+        .max_margin = [2]f32{ 0, 1 },
+        .clump = [2]f32{ 0, 1 },
+        .max_slope = [2]f32{ 0, 80 },
+        .inside = [2]f32{ 0, 1 },
+        .attempts = [2]f32{ 1, 40 },
+        .minerals = [2]f32{ 0, 100 },
+    };
+    pub const brief = "Where stones lie: how much ground they cover inside a cluster, the noise levels clusters lie between, sizes in m, shares of the minerals";
+};
+
+/// What placement goes by; the defaults are the pool's alone, no biome changing them.
+pub const Settings = struct {
+    /// Seeds the noise that says how much of a part its stones cover, by its
+    /// centroid, and every random draw.
+    seed: u32 = world.stone_seed,
+    /// Hex size of the terrain (centre to corner), to find the cells a part touches.
+    hex_size: f32 = world.hex_size,
+    pool: Pool = .{},
+    /// What each biome changes; a stone goes by that of its part.
+    land: Traits.Map = .{},
+
+    pub fn of(seeds: world.Seeds, params: *const Params) Settings {
+        return .{ .seed = seeds.stone, .pool = params.stones, .land = .of(seeds, params.biomes) };
+    }
+
+    fn noise(s: *const Settings) Fbm {
+        return .{ .seed = s.seed, .scale = s.pool.scale };
     }
 };
 
@@ -181,15 +217,22 @@ comptime {
     // A cell `near_cells + 1` away lies at least 1.5·(near_cells + 1) hex
     // sizes from the stone's cell's centre: past the stone's own hexagon (1)
     // and `nearCell`'s reach.
-    const s: Settings = .{};
-    std.debug.assert(1 + s.max_reach / s.hex_size + touch_radius < 1.5 * (near_cells + 1));
+    std.debug.assert(1 + Pool.ranges.max_reach[1] / world.hex_size + touch_radius < 1.5 * (near_cells + 1));
 }
 
 /// How much of `part` its stones' bases cover, by the noise at its centroid.
-/// @returns {f32} in `0..max_cover`.
-pub fn cover(s: Settings, part: Part) f32 {
+/// @param traits {Traits.Stones} its biome's.
+/// @returns {f32} in `0..max_cover · amount`.
+pub fn cover(s: Settings, part: Part, traits: Traits.Stones) f32 {
     const mid = part.centroid();
-    return s.noise.level(s.levels, mid.x, mid.z) * s.max_cover;
+    return s.noise().level(Traits.widened(s.pool.levels, traits.spread), mid.x, mid.z) * s.pool.max_cover * traits.amount;
+}
+
+/// How many stones are of each mineral in a biome with `traits`.
+fn shares(s: Settings, traits: Traits.Stones) std.EnumArray(rock.minerals.Kind, f32) {
+    var out: std.EnumArray(rock.minerals.Kind, f32) = .init(s.pool.minerals);
+    inline for (comptime std.enums.values(rock.minerals.Kind)) |kind| out.getPtr(kind).* *= @field(traits.minerals, @tagName(kind));
+    return out;
 }
 
 /// Appends the stones of one part to `out`.
@@ -199,19 +242,22 @@ pub fn forPart(s: Settings, part: Part, cell: Hex, index: u8, gpa: std.mem.Alloc
     const area = part.fan()[part.n - 3];
     if (!(area > 0)) return;
     const up = part.normal();
-    if (up.y < @cos(std.math.degreesToRadians(s.max_slope))) return;
+    if (up.y < @cos(std.math.degreesToRadians(s.pool.max_slope))) return;
     // No circle wider than `2·area / perimeter` fits in a convex polygon.
-    if (2 * area / part.perimeter() < s.inside * s.min_reach) return;
-    const target = cover(s, part) * area;
+    if (2 * area / part.perimeter() < s.pool.inside * s.pool.min_reach) return;
+    const traits = s.land.ofPart(cell, index).stones;
+    const target = cover(s, part, traits) * area;
     if (!(target > 0)) return;
-    var rng = Rng.init(s.noise.seed, cell.key(), index);
-    var placer: Placer = .{ .s = &s, .minerals = .init(s.noise.seed, cell.key(), mineral_stream + index), .cell = cell, .index = index, .gpa = gpa, .out = out, .first = out.items.len };
-    try scatter.fill(&part, up, &rng, target, s.attempts, s.clump, &placer);
+    var rng = Rng.init(s.seed, cell.key(), index);
+    var placer: Placer = .{ .pool = &s.pool, .shares = shares(s, traits), .minerals = .init(s.seed, cell.key(), mineral_stream + index), .cell = cell, .index = index, .gpa = gpa, .out = out, .first = out.items.len };
+    try scatter.fill(&part, up, &rng, target, s.pool.attempts, s.pool.clump, &placer);
 }
 
 /// Places one part's stones for `scatter.fill`.
 const Placer = struct {
-    s: *const Settings,
+    pool: *const Pool,
+    /// How many are of each mineral here.
+    shares: std.EnumArray(rock.minerals.Kind, f32),
     /// Draws each stone's mineral.
     minerals: Rng,
     cell: Hex,
@@ -228,13 +274,13 @@ const Placer = struct {
     }
 
     pub fn draw(p: *const Placer, rng: *Rng) Drawn {
-        const s = p.s;
+        const s = p.pool;
         const reach = s.min_reach * @exp(@log(s.max_reach / s.min_reach) * std.math.pow(f32, rng.unit(), s.small_bias));
         return .{ .reach = reach, .margin = rng.range(.{ 0, s.max_margin }) };
     }
 
     pub fn place(p: *Placer, rng: *Rng, d: Drawn, spot: scatter.Spot, plane: *const scatter.Plane) error{OutOfMemory}!?f32 {
-        const s = p.s;
+        const s = p.pool;
         const placed = p.out.items[p.first..];
         // As drawn, or once more a step smaller.
         const reach, const at = for ([_]f32{ d.reach, @max(s.min_reach, d.reach * s.size_step) }) |reach| {
@@ -247,7 +293,7 @@ const Placer = struct {
             };
             if (plane.part.insideBy(&plane.edges, at, s.inside * reach) and clearOf(placed, at, reach, d.margin)) break .{ reach, at };
         } else return null;
-        const mineral = if (Rng.weighted(&s.minerals.values, p.minerals.unit())) |i| std.enums.values(rock.minerals.Kind)[i] else .basalt;
+        const mineral = if (Rng.weighted(&p.shares.values, p.minerals.unit())) |i| std.enums.values(rock.minerals.Kind)[i] else .basalt;
         const base = rock.Form.drawBase(mineral, rng) orelse return null;
         try p.out.append(p.gpa, .{
             .form = .init(mineral, base, reach, .{ .e1 = plane.e1, .e2 = plane.e2, .up = plane.up }, rng),
@@ -301,12 +347,12 @@ test "every stone's centre lies `inside` its part, on it, and clear of the other
         const part: Part = .ofCell(chunk, st.cell, st.part);
         const n = part.normal();
         const c = part.slice();
-        try testing.expect(part.insideBy(&part.inward(n), st.center, s.inside * st.form.reach * 0.999));
+        try testing.expect(part.insideBy(&part.inward(n), st.center, s.pool.inside * st.form.reach * 0.999));
         // On the part's plane, its axis the part's normal.
         try testing.expectApproxEqAbs(0, st.center.sub(c[0]).dot(n), 1e-3);
         try testing.expectApproxEqAbs(1, st.form.up.dot(n), 1e-5);
-        try testing.expect(st.form.reach >= s.min_reach and st.form.reach <= s.max_reach);
-        try testing.expect(st.margin >= 0 and st.margin <= s.max_margin);
+        try testing.expect(st.form.reach >= s.pool.min_reach and st.form.reach <= s.pool.max_reach);
+        try testing.expect(st.margin >= 0 and st.margin <= s.pool.max_margin);
         var far: f32 = 0;
         for (st.form.outline, 0..) |o, k| {
             far = @max(far, o.length());
@@ -336,12 +382,12 @@ test "size and density don't depend on the part's kind" {
     var area: [3]f32 = @splat(0);
     for (0..chunk.cells.len) |i| for (0..Part.per_cell) |k| {
         const p: Part = .of(chunk.cellTris(i), @intCast(k));
-        if (cover(s, p) >= s.max_cover / 2) area[@backingInt(Part.kind(@intCast(k)))] += p.area();
+        if (cover(s, p, .{}) >= s.pool.max_cover / 2) area[@backingInt(Part.kind(@intCast(k)))] += p.area();
     };
     for (stones.items) |st| {
         const kind = @backingInt(Part.kind(st.part));
         try reaches[kind].append(testing.allocator, st.form.reach);
-        if (cover(s, .ofCell(chunk, st.cell, st.part)) >= s.max_cover / 2) count[kind] += 1;
+        if (cover(s, .ofCell(chunk, st.cell, st.part), .{}) >= s.pool.max_cover / 2) count[kind] += 1;
     }
     var all: std.ArrayListUnmanaged(f32) = .empty;
     defer all.deinit(testing.allocator);
@@ -385,7 +431,7 @@ test "spacing varies: some stones nearly touch, others stand apart" {
     variance /= @floatFromInt(gaps.items.len);
     try testing.expect(@sqrt(variance) / mean > 0.8);
     try testing.expect(least < 0.02);
-    try testing.expect(mean > s.max_margin);
+    try testing.expect(mean > s.pool.max_margin);
 }
 
 test "stones cluster: many parts have none, some hold several, of every kind" {
@@ -417,8 +463,7 @@ test "minerals come in their shares, and change no stone but its colour" {
     var plain: std.ArrayListUnmanaged(Stone) = .empty;
     defer plain.deinit(testing.allocator);
     var only: Settings = .{};
-    only.minerals = .initFill(0);
-    only.minerals.set(.basalt, 1);
+    only.pool.minerals = .{ .basalt = 1, .quartz = 0, .malachite = 0, .rhodonite = 0, .sulphur = 0 };
     try forChunk(only, chunk, NoEdits{}, testing.allocator, &plain);
     try testing.expectEqual(plain.items.len, mixed.items.len);
     var counts: std.EnumArray(rock.minerals.Kind, f32) = .initFill(0);
@@ -428,7 +473,7 @@ test "minerals come in their shares, and change no stone but its colour" {
         same.form.mineral = .basalt;
         try testing.expectEqual(p, same);
     }
-    const weights = (Settings{}).minerals;
+    const weights = shares(.{}, .{});
     var sum: f32 = 0;
     for (weights.values) |w| sum += w;
     const n: f32 = @floatFromInt(mixed.items.len);

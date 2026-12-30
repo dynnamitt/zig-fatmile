@@ -62,19 +62,19 @@ test "a picked stone is gone when its chunk is placed again, and nothing else ch
     defer picked.deinit(gpa);
     var before: props.Placed = .{};
     defer before.deinit(gpa);
-    try props.forChunk(.{}, chunk, test_data.NoEdits{}, &picked, .none, gpa, &before);
+    try props.forChunk(.{}, &.neutral, chunk, test_data.NoEdits{}, &picked, .none, gpa, &before);
     const gone = before.stones.items.len / 2;
     try picked.add(gpa, before.stones.items[gone]);
 
     var after: props.Placed = .{};
     defer after.deinit(gpa);
-    try props.forChunk(.{}, chunk, test_data.NoEdits{}, &picked, .none, gpa, &after);
+    try props.forChunk(.{}, &.neutral, chunk, test_data.NoEdits{}, &picked, .none, gpa, &after);
     _ = before.stones.orderedRemove(gone);
     try testing.expectEqualSlices(Stone, before.stones.items, after.stones.items);
     try testing.expectEqual(before.shrooms.items.len, after.shrooms.items.len);
     try testing.expectEqual(before.plants.items.len, after.plants.items.len);
 
     picked.clear();
-    try props.forChunk(.{}, chunk, test_data.NoEdits{}, &picked, .none, gpa, &after);
+    try props.forChunk(.{}, &.neutral, chunk, test_data.NoEdits{}, &picked, .none, gpa, &after);
     try testing.expectEqual(before.stones.items.len + 1, after.stones.items.len);
 }

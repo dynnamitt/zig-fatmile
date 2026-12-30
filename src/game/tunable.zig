@@ -1,7 +1,9 @@
 //! Values to change while the game runs, from the Explorer: a component with
 //! defaults for all its fields, held by its own entity, so there is one.
 //! It may limit fields in a declaration `ranges`: `[2]f32` (least, most) by
-//! field name. `get` keeps to them, whatever was set.
+//! field name, which goes for every number in an array or a struct. `get` keeps to
+//! them, whatever was set, and `within` does for components held elsewhere
+//! (`params.zig`).
 const std = @import("std");
 const ecs = @import("zflecs");
 const flecs = @import("flecs.zig");
@@ -16,12 +18,27 @@ pub fn register(world: *ecs.world_t, comptime T: type) void {
 /// Safe in systems, which only read it.
 pub fn get(world: *const ecs.world_t, comptime T: type) T {
     if (!ecs.is_alive(world, ecs.id(T))) return .{}; // flecs asserts on a deleted entity
-    var t = (ecs.get(world, ecs.id(T), T) orelse return .{}).*;
+    return within(T, (ecs.get(world, ecs.id(T), T) orelse return .{}).*);
+}
+
+/// `value` with every field that has one in its range (`T.ranges`).
+pub fn within(comptime T: type, value: T) T {
+    var t = value;
     if (@hasDecl(T, "ranges")) inline for (@typeInfo(@TypeOf(T.ranges)).@"struct".field_names) |name| {
-        const range: [2]f32 = @field(T.ranges, name);
-        @field(t, name) = std.math.clamp(@field(t, name), range[0], range[1]);
+        limit(&@field(t, name), @field(T.ranges, name));
     };
     return t;
+}
+
+/// Keeps `v`, a number, or every number in an array or struct, to `range`.
+fn limit(v: anytype, range: [2]f32) void {
+    switch (@typeInfo(@TypeOf(v.*))) {
+        .float => v.* = std.math.clamp(v.*, range[0], range[1]),
+        .int => v.* = std.math.clamp(v.*, @as(@TypeOf(v.*), @intFromFloat(range[0])), @as(@TypeOf(v.*), @intFromFloat(range[1]))),
+        .array => for (v) |*x| limit(x, range),
+        .@"struct" => |s| inline for (s.field_names) |name| limit(&@field(v, name), range),
+        else => @compileError("a " ++ @typeName(@TypeOf(v.*)) ++ " has no range"),
+    }
 }
 
 const testing = std.testing;
@@ -46,4 +63,15 @@ test "kept in range where there is one; deleted, it's the defaults" {
     flecs.set(world, ecs.id(Knobs), Knobs, .{ .speed = 3 });
     ecs.delete(world, ecs.id(Knobs));
     try testing.expectEqual(Knobs{}, get(world, Knobs));
+}
+
+test "a range goes for whole numbers, and all of an array or struct" {
+    const Many = struct {
+        n: u32,
+        pair: [2]f32,
+        parts: struct { a: f32, b: f32 },
+        pub const ranges = .{ .n = [2]f32{ 1, 9 }, .pair = [2]f32{ 0, 1 }, .parts = [2]f32{ -1, 1 } };
+    };
+    try testing.expectEqual(Many{ .n = 1, .pair = .{ 0, 1 }, .parts = .{ .a = -1, .b = 0.5 } }, within(Many, .{ .n = 0, .pair = .{ -3, 3 }, .parts = .{ .a = -2, .b = 0.5 } }));
+    try testing.expectEqual(9, within(Many, .{ .n = 4_000_000_000, .pair = .{ 0, 1 }, .parts = .{ .a = 0, .b = 0 } }).n);
 }
