@@ -72,7 +72,7 @@ pub const Woods = struct {
 };
 
 /// Trees everywhere, of any trunk.
-pub const wooded: placed_trees.Settings = .{ .wood_levels = everywhere, .clump_levels = everywhere, .odds = 0.4 };
+pub const wooded: placed_trees.Settings = .{ .pool = .{ .wood_levels = everywhere, .clump_levels = everywhere, .wood_odds = 0.4 } };
 
 /// Noise levels (`Fbm.level`) that every point is past: a full 1 everywhere.
 pub const everywhere: [2]f32 = .{ -1, -0.5 };
@@ -100,6 +100,8 @@ pub const species_table = @embedFile("species");
 /// flora.rs's `Pose`, a line a field: its name and offset (kept by its
 /// `pose_table_is_current`).
 pub const pose_table = @embedFile("pose");
+/// Likewise its `ShownHabit` (`habit_table_is_current`).
+pub const habit_table = @embedFile("habit");
 
 /// No cell edited.
 pub const NoEdits = struct {

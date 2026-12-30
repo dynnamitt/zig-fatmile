@@ -18,17 +18,18 @@ const caption_y = 0.72;
 const buf_len = 64;
 
 /// Draws FPS, `stats` (mean/max CPU ms per frame), the loaded chunk count
-/// and how many meshes were drawn after culling, in the top-right corner while
+/// and how many meshes were drawn after culling, and the player's `biome`, in the top-right corner while
 /// `info` is on; under them, always, "auto-walk" while on, and the debug
 /// camera lift while above the eye. Not rl.drawFPS: its lime/orange/red
 /// colours ignore the theme.
-pub fn drawStats(fonts: Fonts, info: bool, stats: core.FrameStats, chunks: usize, draws: usize, auto_walk: bool, lift: f32) void {
+pub fn drawStats(fonts: Fonts, info: bool, stats: core.FrameStats, chunks: usize, draws: usize, biome: core.Biomes.Biome, auto_walk: bool, lift: f32) void {
     var buf: [buf_len]u8 = undefined;
     var line: i32 = 0;
     if (info) {
         drawLine(fonts, std.fmt.bufPrintSentinel(&buf, "{d} FPS", .{rl.getFPS()}, 0) catch "FPS ?", &line);
         drawLine(fonts, std.fmt.bufPrintSentinel(&buf, "cpu {d:.2}/{d:.2} ms", .{ stats.mean_ms, stats.max_ms }, 0) catch "cpu ?", &line);
         drawLine(fonts, std.fmt.bufPrintSentinel(&buf, "{d} chunks, {d} draws", .{ chunks, draws }, 0) catch "chunks ?", &line);
+        drawLine(fonts, std.fmt.bufPrintSentinel(&buf, "{t} biome", .{biome}, 0) catch "biome ?", &line);
     }
     if (auto_walk) drawLine(fonts, "auto-walk", &line);
     if (lift > 0) drawLine(fonts, std.fmt.bufPrintSentinel(&buf, "lift {d:.0} m", .{lift}, 0) catch "lift ?", &line);

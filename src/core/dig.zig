@@ -251,7 +251,7 @@ test "verdictAt: blocked where a placed obstacle blocks, no_cell while a holding
     defer terrain.deinit();
     var on: props.Placed = .{};
     defer on.deinit(testing.allocator);
-    try props.forChunk(.{}, chunk, test_data.NoEdits{}, &.empty, .none, testing.allocator, &on);
+    try props.forChunk(.{}, &.neutral, chunk, test_data.NoEdits{}, &.empty, .none, testing.allocator, &on);
     const list = on.shrooms;
     var b: Blockers = .init(testing.allocator);
     defer b.deinit();
@@ -311,7 +311,7 @@ test "blocks: youth, adults and ancients on a part the dig touches; never infant
     defer terrain.deinit();
     var on: props.Placed = .{};
     defer on.deinit(testing.allocator);
-    try props.forChunk(.{}, chunk, test_data.NoEdits{}, &.empty, .none, testing.allocator, &on);
+    try props.forChunk(.{}, &.neutral, chunk, test_data.NoEdits{}, &.empty, .none, testing.allocator, &on);
     const list = on.shrooms;
     var touching: usize = 0;
     var apart: usize = 0;

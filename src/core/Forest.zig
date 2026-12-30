@@ -19,7 +19,7 @@ const Forest = @This();
 const Spot = struct {
     /// How many chunks list the cell.
     chunks: u32 = 0,
-    /// How many seeds were tried; it stays bare once that is `max_seeds`.
+    /// How many seeds were tried; it stays bare once that is `trees.Pool.max_seeds`.
     tried: u32 = 0,
     planted: ?trees.Planted = null,
 };
@@ -100,7 +100,7 @@ pub fn ready(f: *const Forest, coord: Hex) bool {
 fn nextOf(f: *const Forest, plan: Plan) ?Hex {
     return for (plan.cells) |c| {
         const spot = f.spots.get(c).?;
-        if (spot.planted == null and spot.tried < f.settings.max_seeds) break c;
+        if (spot.planted == null and spot.tried < f.settings.pool.max_seeds) break c;
     } else null;
 }
 
@@ -114,7 +114,7 @@ pub fn growNext(f: *Forest, coord: Hex, grower: anytype) error{ BadTree, OutOfMe
     const cell = f.nextOf(plan) orelse return;
     const spot = f.spots.getPtr(cell).?;
     spot.planted = trees.plant(f.settings, plan.field, cell, spot.tried, grower, f.gpa) catch |err| {
-        if (err == error.BadTree) spot.tried = f.settings.max_seeds;
+        if (err == error.BadTree) spot.tried = f.settings.pool.max_seeds;
         return err;
     };
     spot.tried += 1;

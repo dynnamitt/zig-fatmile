@@ -645,6 +645,49 @@ impl Pose {
     }
 }
 
+/// One of a species' habits (`Habit`) for the game to show, which can't change it
+/// (`core.Habit`, kept the same by `habit.tsv`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ShownHabit {
+    depth: u32,
+    kids: u32,
+    min_r: f32,
+    rad_side: f32,
+    deflect: f32,
+    base_r: [f32; 2],
+    angle: [f32; 2],
+    len_side: [f32; 2],
+    len_lead: [f32; 2],
+    gravity: [f32; 2],
+    light: [f32; 2],
+    prune: [f32; 2],
+    lean: [f32; 2],
+    bend: [f32; 2],
+}
+
+impl From<&Habit> for ShownHabit {
+    fn from(habit: &Habit) -> ShownHabit {
+        let span = |span: Span| span.map(|v| v as f32);
+        ShownHabit {
+            depth: habit.depth,
+            kids: habit.kids,
+            min_r: habit.min_r as f32,
+            rad_side: habit.rad_side as f32,
+            deflect: habit.deflect as f32,
+            base_r: span(habit.base_r),
+            angle: span(habit.angle),
+            len_side: span(habit.len_side),
+            len_lead: span(habit.len_lead),
+            gravity: span(habit.gravity),
+            light: span(habit.light),
+            prune: span(habit.prune),
+            lean: span(habit.lean),
+            bend: span(habit.bend),
+        }
+    }
+}
+
 /// The species as flora grows it for `seed`: a habit, and its proportions.
 fn drawn(species: u32, seed: u32) -> Resolved {
     let mut draws = Mulberry32::new(seed);
@@ -826,6 +869,23 @@ pub unsafe extern "C" fn fl_tree(
 ) -> *mut u8 {
     let bytes = grown(species, seed, pose).map_or_else(Vec::new, |tree| encode(species, &tree));
     unsafe { crate::hand_over(bytes, out_len) }
+}
+
+/// Writes one of a species' habits to `out`.
+///
+/// @param species {u32} — its place in `KINDS`.
+/// @param index {u32} — which habit, from 0 on.
+/// @returns {bool} false, with `out` as it was, if there is no such habit.
+///
+/// # Safety
+/// `out` must be valid for a write.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fl_habit(species: u32, index: u32, out: *mut ShownHabit) -> bool {
+    let kind = KINDS.get(species as usize);
+    let habit = kind.and_then(|kind| kind.habits.get(index as usize));
+    habit
+        .map(|habit| unsafe { out.write(habit.into()) })
+        .is_some()
 }
 
 #[cfg(test)]
@@ -1033,6 +1093,51 @@ mod tests {
         .map(|(name, at)| format!("{name}\t{at}\n"))
         .concat();
         crate::tests::fixture_holds("pose.tsv", table.as_bytes());
+    }
+
+    #[test]
+    fn habit_table_is_current() {
+        // Zig checks its own `Habit` against this one.
+        let table = [
+            ("depth", std::mem::offset_of!(ShownHabit, depth)),
+            ("kids", std::mem::offset_of!(ShownHabit, kids)),
+            ("min_r", std::mem::offset_of!(ShownHabit, min_r)),
+            ("rad_side", std::mem::offset_of!(ShownHabit, rad_side)),
+            ("deflect", std::mem::offset_of!(ShownHabit, deflect)),
+            ("base_r", std::mem::offset_of!(ShownHabit, base_r)),
+            ("angle", std::mem::offset_of!(ShownHabit, angle)),
+            ("len_side", std::mem::offset_of!(ShownHabit, len_side)),
+            ("len_lead", std::mem::offset_of!(ShownHabit, len_lead)),
+            ("gravity", std::mem::offset_of!(ShownHabit, gravity)),
+            ("light", std::mem::offset_of!(ShownHabit, light)),
+            ("prune", std::mem::offset_of!(ShownHabit, prune)),
+            ("lean", std::mem::offset_of!(ShownHabit, lean)),
+            ("bend", std::mem::offset_of!(ShownHabit, bend)),
+        ]
+        .map(|(name, at)| format!("{name}\t{at}\n"))
+        .concat();
+        crate::tests::fixture_holds("habit.tsv", table.as_bytes());
+    }
+
+    #[test]
+    fn every_habit_is_handed_over_and_no_more() {
+        let habits = |s: u32| {
+            (0..).map_while(move |i| {
+                let mut out = std::mem::MaybeUninit::<ShownHabit>::uninit();
+                unsafe { fl_habit(s, i, out.as_mut_ptr()).then(|| out.assume_init()) }
+            })
+        };
+        species().for_each(|s| {
+            let own = KINDS[s as usize].habits;
+            assert_eq!(habits(s).count(), own.len());
+            habits(s).zip(own).for_each(|(shown, habit)| {
+                assert_eq!(
+                    (shown.depth, shown.bend[1]),
+                    (habit.depth, habit.bend[1] as f32)
+                );
+            });
+        });
+        assert_eq!(habits(KINDS.len() as u32).count(), 0);
     }
 
     #[test]

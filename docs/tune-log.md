@@ -2,7 +2,9 @@
 
 What each drawn feature costs the GPU, and the knobs that set it. Every knob listed here
 is meant to become a **Tunable**: a value the explorer can change while the game runs, to
-test the look against the cost directly. Until then it's a constant in code.
+test the look against the cost directly. The fields of a `Pool` and of `core.Traits` are:
+change them in a `-Dexplorer` build and press G (CLAUDE.md, "Explorer"). The others are
+still constants in code.
 
 How to keep it (CLAUDE.md asks for this):
 
@@ -24,7 +26,8 @@ keeps 3 (up to 37). The fog hides everything past `sky.fog_end` = 110 m.
 
 The fixture chunk, measured on 2026-12-02; stones and infants on 2026-12-21
 (before trees, which take a few of their places), trees on 2026-12-23, undergrowth on
-2026-12-25, trees again that day, by biome (the chunk is yellow).
+2026-12-25, trees again that day, by biome (91 of the chunk's cells are yellow, 36 cyan); stones and
+shrooms again on 2026-12-30, by biome, with its trees standing.
 
 | what | tris per unit | units in the chunk | tris in the chunk | drawn |
 |---|---|---|---|---|
@@ -35,11 +38,11 @@ The fixture chunk, measured on 2026-12-02; stones and infants on 2026-12-21
 | trees, near, full pine needles on | 5,492 on average here | 3 | 16,477 | instead of the above |
 | undergrowth, far | 415 on average here, 540 over 19 chunks | 5 | 2,077 | sent to the fog; each shown to 100 m per m of its height |
 | undergrowth, near | 989 on average here, 1,060 over 19 chunks | 5 | 4,946 | within 15 m (+8 m kept) |
-| stones, far | 16 | 595 | 9,520 | sent to the fog; each shown to 250 × its reach |
-| stones, near | 28 | 595 | 16,660 | within 20 m (+8 m kept) |
-| shrooms, far (youth to ancient) | 48 | 7 | 336 | always, to the fog |
-| shrooms, near | 96 | 7 | 672 | within 20 m (+8 m kept) |
-| infant shrooms | 48 | 270 | 12,960 | within 37.5 m (+8 m kept); each shown to 250 × its cap reach |
+| stones, far | 16 | 480 | 7,680 | sent to the fog; each shown to 250 × its reach |
+| stones, near | 28 | 480 | 13,440 | within 20 m (+8 m kept) |
+| shrooms, far (youth to ancient) | 48 | 13 | 624 | always, to the fog |
+| shrooms, near | 96 | 13 | 1,248 | within 20 m (+8 m kept) |
+| infant shrooms | 48 | 643 | 30,864 | within 37.5 m (+8 m kept); each shown to 250 × its cap reach |
 | dig burst chips | 4 per chip | 288 chips a burst | 1,152 a burst | 1.1 s per dig |
 | sky | 2 | 1 quad | 2 | always, full screen |
 
@@ -49,35 +52,52 @@ shrooms up to 3 (far, near and infants). Near meshes overlap the far ones in ver
 sent: within 20 m both meshes run their vertex shader, and `showRange` clips one of each
 pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 after.
 
+## Biomes (`core.Traits`)
+
+What each biome changes, in `Traits.biomes`; the pools below are what it changes it from.
+Props on the fixture chunk with the biome forced on all of it, trees where they stand there
+(measured). With neutral traits it has 594 stones, 271 infants, 7 older shrooms and 5 young trees.
+
+| biome | its extremes | on the fixture chunk | cost |
+|---|---|---|---|
+| blue | `TreePose.droop` 1–12 and `TreeGrowth.air` 0.12; `Stones` `amount` 0.3, `spread` -0.12; `YoungTrees` `amount` 3, `spread` 1 m | 59 stones, 25 young trees | stones a tenth; young trees up to 5 times, the dearest of them all in a wood |
+| purple | `TreePose` `lean` 0–20°, `bend` 35–110°, `bends` 1.5–5, `air` 0.5; quartz × 15; `YoungTrees.amount` 0 | 594 stones, no young trees | the least: no undergrowth, for trees of a few more tris |
+| red | `Stones` `amount` 2, `spread` 0.04; malachite × 8; every shroom's `amount` 0 (and `droop` -1–4) | 1,427 stones, no shrooms | stones 2.4 times (+13,328 tris far), all shrooms saved |
+| yellow | `TreeGrowth.size` 0.33 (`air` 0.33); `ShroomInfant` `amount` 2, `spread` 0.05; sulphur × 12 | 828 infants | infants 3.1 times (+26,736 tris, within 37.5 m) |
+| cyan | `ShroomAncient` `amount` 10, `spread` 0.15; `ShroomAdult` `amount` 3, `spread` 0.1; `Stones` `amount` 0.5, `spread` -0.05; rhodonite × 12 | 223 stones, 14 ancients, 13 adults | far fewer stones (-5,936 far); an older shroom is 48 tris, 96 near |
+
+`Stones.amount` below 1 barely thins stones, as any part with some cover gets at least one:
+a `spread` below 0 does. The minerals are colours, 0 tris.
+
 ## Trees (`core.tree_mesh`, `core.trees`, `gen-ffi/src/flora.rs`)
 
 | knob | where | value | cost |
 |---|---|---|---|
 | tris per tree | `KINDS` in flora.rs: each habit's `form.depth`, `kids` and above all `minR` (the thinnest twig, 0.18–0.3) | near about 3,200 on average (3,800 with full pine needles), far 1,670 | flora sweeps one tube per axis, twigs with 3 sides; a thicker `minR` ends the branches sooner. Dead stubs are cut out |
 | droop | `KINDS` in flora.rs: `gravity` | 0.1–0.3 | 0 tris; more droop and fewer pines fit the ground |
-| droop by biome | `Growth.biomes`: `droop`, times `gravity` | red -1–4, blue 1–12, else 1 | about 0 tris; CPU: 3.1 seeds a cell in red, 6.4 in blue, 2.3 in cyan |
-| bends by biome | `Growth.biomes`: `lean`, `bend`, `bends` | purple 0–20°, 35–110°, 1.5–5; else none | a bent trunk needs more rings: 6% more tris near, 15% far; 4.1 seeds a cell |
-| size by biome | `Growth.biomes`: `size` | yellow 0.33 | 0 tris: the same tree, smaller, and drawn to the fog all the same |
-| air under branches | `Growth.biomes`: `air`, of `ground.head_height` | blue 0.12, purple 0.5, yellow 0.33, else 1 | less: fewer seeds tried, more trees the walker wades through |
+| droop by biome | `Traits.TreePose.droop`, times `gravity` | red -1–4, blue 1–12, else 1 | about 0 tris; CPU: 3.1 seeds a cell in red, 6.4 in blue, 2.3 in cyan |
+| bends by biome | `Traits.TreePose`: `lean`, `bend`, `bends` | purple 0–20°, 35–110°, 1.5–5; else none | a bent trunk needs more rings: 6% more tris near, 15% far; 4.1 seeds a cell |
+| size by biome | `Traits.TreeGrowth.size` | yellow 0.33 | 0 tris: the same tree, smaller, and drawn to the fog all the same |
+| air under branches | `Traits.TreeGrowth.air`, of `ground.head_height` | blue 0.12, purple 0.5, yellow 0.33, else 1 | less: fewer seeds tried, more trees the walker wades through |
 | how strange | flora.rs: `Looks::strange`, for a tree with a pose of its own | past its species' `Looks`: 3/5 of the cards, foliage 0.15 lower and 0.25 further off the foot, 0.35 wider (over its height), 10 trunk radii shorter | CPU: tighter, and more seeds are refused |
-| crown | `trees.max_crown` | 16 m | wider than this and the seed is dropped; the most `CellField` allows |
-| seeds a cell | `trees.max_seeds` | 24 | CPU: 2–6.4 are tried on average, by biome; none of 765 cells stayed bare. From the 13th on a pose goes back towards the plain tree |
+| crown | `trees.Pool.max_crown` | 16 m | wider than this and the seed is dropped; the most `CellField` allows |
+| seeds a cell | `trees.Pool.max_seeds` | 24 | CPU: 2–6.4 are tried on average, by biome; none of 765 cells stayed bare. From the 13th on a pose goes back towards the plain tree |
 | seeds a frame | `TerrainStream.tree_seeds_per_frame` | 2 | CPU: at most 0.9 ms a seed natively. In the thickest woods a chunk waits up to 47 frames for its trees, still past the fog |
 | foliage | `KINDS` in flora.rs: `foliage` density, `perTip`; `widen` (45 for needles: how wide a tuft opens; 1.5 for leaves) | a tuft a needle card, 2 tris a leaf, turned to the eye by the shader (`PropMesh.asides`, 16 B a vertex) | `widen` costs fragments only, and a wider tuft needs more room over the ground |
 | needles a tuft | `tree_mesh.far_needles` (3), `near_needles` (6), `full_needles` (9) | 1 tri each | about 430 tufts a pine: each step of `far_needles` is 430 tris a pine to the fog, of the others 430 within 30 m, sent whole at any distance |
 | full pine needles | `TerrainStream.full_needles` (menu, N) | off | on: up to `full_needles` a tuft within 30 m (`tree_mesh.Lod.near_full`), else up to `near_needles` |
 | needle years | `KINDS` in flora.rs: `foliage` `years` | 3 | the third year is the old, yellow and red ones near the trunk: about 7% of a pine's tufts |
 | needle width | `tree_mesh.needle_width` (0.22 of the tuft), narrowed by `tree_mesh.needleWidth` | full at `near_distance`, down to `tree_mesh.leastWidth` of it: half from 15 m in, a third from 10 m in with full needles | 0 tris; a few operations a vertex |
-| odds | `trees.wood_odds` | 0.55 | per cell in the thick of a wood; the main knob for how dense woods get |
-| woods | `trees.wood_scale` (220 m), `trees.wood_levels` ({0.49, 0.6}) | | a lower first level: less open ground, more trees everywhere |
-| clumps | `trees.clump_scale` (25 m), `trees.clump_levels` ({0.45, 0.6}), `trees.between_clumps` (0.06) | | more between the clumps: fuller woods |
-| lone trees | `trees.lone_odds` | 0.004 | per cell anywhere, fewer on wide tops: about 1 in 3 chunks |
-| spacing | `trees.tree_spacing` | 2 steps kept clear between species | one species stands side by side, so this caps mixed woods only |
-| which hexes | `trees.hex_tops` ({1, 2.6} m), `trees.wide_top_odds` (0.2) | full odds on small tops, a fifth on wide ones | higher: more cells grow trees |
-| species | `trees.pine_odds` ({0.25, 0.92}) between `trees.pine_heights` ({2, 24} m) | | pines take over with height |
-| tree size | `trees.height_range`, `height_bias`, `min_trunk` | 8–28 m, half under 14 m | 0 tris: the same tree, larger; wide crowns run into `max_crown`. On wide tops `min_trunk` often sets the height (`docs/trees-plan.md`, side note) |
+| odds | `trees.Pool.wood_odds` | 0.55 | per cell in the thick of a wood; the main knob for how dense woods get |
+| woods | `trees.Pool.wood_scale` (220 m), `trees.Pool.wood_levels` ({0.49, 0.6}) | | a lower first level: less open ground, more trees everywhere |
+| clumps | `trees.Pool.clump_scale` (25 m), `trees.Pool.clump_levels` ({0.45, 0.6}), `trees.Pool.between_clumps` (0.06) | | more between the clumps: fuller woods |
+| lone trees | `trees.Pool.lone_odds` | 0.004 | per cell anywhere, fewer on wide tops: about 1 in 3 chunks |
+| spacing | `trees.Pool.spacing` | 2 steps kept clear between species | one species stands side by side, so this caps mixed woods only |
+| which hexes | `trees.Pool.hex_tops` ({1, 2.6} m), `trees.Pool.wide_top_odds` (0.2) | full odds on small tops, a fifth on wide ones | higher: more cells grow trees |
+| species | `trees.Pool.pine_odds` ({0.25, 0.92}) between `trees.Pool.pine_heights` ({2, 24} m) | | pines take over with height |
+| tree size | `trees.Pool.height_range`, `height_bias`, `min_trunk` | 8–28 m, half under 14 m | 0 tris: the same tree, larger; wide crowns run into `max_crown`. On wide tops `min_trunk` often sets the height (`docs/trees-plan.md`, side note) |
 | natural look | flora.rs: `TREE` (a `Looks`: `height`, `min_cards`, `bare`, `max_offset`), `max_reach` | | CPU: about 45% of the seeds are refused by it |
-| trunk margin | `trees.trunk_margin` | at least 0.2 of the top's radius left bare | only the thickest trunks feel it |
+| trunk margin | `trees.Pool.trunk_margin` | at least 0.2 of the top's radius left bare | only the thickest trunks feel it |
 | far wood | `KINDS` in flora.rs: `far_twig` | branches from 0.3 (pine) and 0.25 (broadleaf) of the trunk's radius up | 0.35 for the broadleaf saves about 300 tris a tree, but limbs in view pop at the switch |
 | dissolve | `PropMesh.dissolve_distance` | the last 15 m before the fog's end | 0 tris; a dither test per pixel of every prop, and `discard` in its shader. Must stay above 0 |
 | near trees a frame | `TerrainStream.heavy_meshes_per_frame` | 1 chunk | CPU and upload per frame, not tris; the others wait at the far level |
@@ -89,12 +109,12 @@ Ten young species, drawn as the trees are.
 
 | knob | where | value | cost |
 |---|---|---|---|
-| plants a tree | `undergrowth.companions` | 0–4 | the main knob: about 1.9 plants a tree. It follows the trees' odds, so a change of those moves both |
-| where round the tree | `undergrowth.round_trunk` (0.8–10 m), `clump` (0.5), `beside` (0.8–2.6 m), `farthest` (14 m) | | tighter: more find no room |
-| crowding | `undergrowth.crowding` | 0.45 of both reaches | higher: fewer plants in a clump |
-| under branches | `undergrowth.height_tries` | 4 | CPU: heights tried, down to the species' least, before a plant is left out |
-| which species | `undergrowth.kinds` (`pine`, `broadleaf`, `low`, `high`, `steepest`), `patch_scale`, `patch_levels`, `between_patches` | | a pine species costs the most up close, a tuft the least |
-| plant size | `undergrowth.kinds` (`height`), `height_bias`, `most_of_tree` (0.5 of its tree) | 0.4–4 m | 0 tris: the same plant, larger; a taller one shows from further away |
+| plants a tree | `undergrowth.Pool.companions` | 0–4 | the main knob: about 1.9 plants a tree. It follows the trees' odds, so a change of those moves both |
+| where round the tree | `undergrowth.Pool.round_trunk` (0.8–10 m), `clump` (0.5), `beside` (0.8–2.6 m), `undergrowth.farthest` (14 m) | | tighter: more find no room |
+| crowding | `undergrowth.Pool.crowding` | 0.45 of both reaches | higher: fewer plants in a clump |
+| under branches | `undergrowth.Pool.height_tries` | 4 | CPU: heights tried, down to the species' least, before a plant is left out |
+| which species | `undergrowth.kinds` (`pine`, `broadleaf`, `low`, `high`, `steepest`), `undergrowth.Pool.patch_scale`, `patch_levels`, `between_patches` | | a pine species costs the most up close, a tuft the least |
+| plant size | `undergrowth.kinds` (`height`), `undergrowth.Pool.height_bias`, `most_of_tree` (0.5 of its tree) | 0.4–4 m | 0 tris: the same plant, larger; a taller one shows from further away |
 | tris per plant | `KINDS` in flora.rs, from the third on: `depth`, `kids`, `min_r`, `far_twig` | near about 1,060, far 540 | as for trees; `far_twig` drops the wood that foliage hides |
 | size cull | `undergrowth.cull_size` | 0.4 of the height, × `PropMesh.cull_per_metre` | vertices still run; saves fragments |
 | level of detail | `undergrowth.near_distance` | 15 m | half the trees' |
@@ -111,7 +131,7 @@ Ten young species, drawn as the trees are.
 | infant draw distance | `shroom_mesh.infant_distance` = `cull_per_metre` × the largest infant cap reach | 37.5 m | how far infant meshes are built, where the size cull ends the biggest infant |
 | near/far switch | `PropMesh.near_distance` | 20 m | shared with stones |
 | near mesh kept | `PropMesh.hysteresis` | 8 m | fewer rebuilds, more memory |
-| infant density | `shrooms.Settings.max_cover` (0.0075), `levels` ({0.55, 0.72}), `clump` (0.8), `small_bias` (1) | 270 infants in the fixture | the biggest shroom cost |
+| infant density | `ShroomPool.Infants.max_cover` (0.0075), `levels` ({0.55, 0.72}), `clump` (0.8), `small_bias` (1) | 643 infants in the fixture (271 neutral) | the biggest shroom cost |
 | obstacle shroom odds | `ShroomPool.odds` | youth 0.65, adult 0.17, ancient 0.1 | few, cheap |
 | cap tone | `Species.tone` ({0.82, 1.15}), `tone_bias` (1) | 0 tris | a colour only |
 | props per frame | `TerrainStream.prop_loads_per_frame` | 1 chunk | CPU and upload per frame, not tris |
@@ -122,13 +142,13 @@ Ten young species, drawn as the trees are.
 |---|---|---|---|
 | near level | `stone_mesh.tris(.near)` | 28 tris | per stone within `near_distance` |
 | far level | `stone_mesh.tris(.far)` | 16 tris | per stone, to the fog |
-| density | `stones.Settings.max_cover` (0.045), `levels` ({0.52, 0.72}), `clump` (0.6) | 595 stones in the fixture | the biggest prop cost per chunk; an overhanging stone's whole base counts to its own part's cover |
-| overhang | `stones.Settings.inside` | 0.5 | centre at least this × reach inside its part; lower fits bigger stones, so fewer fill the cover |
-| sizes | `stones.Settings.min_reach`, `max_reach`, `small_bias` | 0.12 m, 0.6 m, 1.5 | smaller stones: more of them for the same cover |
+| density | `stones.Pool.max_cover` (0.045), `levels` ({0.52, 0.72}), `clump` (0.6) | 480 stones in the fixture (594 neutral) | the biggest prop cost per chunk; an overhanging stone's whole base counts to its own part's cover |
+| overhang | `stones.Pool.inside` | 0.5 | centre at least this × reach inside its part; lower fits bigger stones, so fewer fill the cover |
+| sizes | `stones.Pool.min_reach`, `max_reach`, `small_bias` | 0.12 m, 0.6 m, 1.5 | smaller stones: more of them for the same cover |
 | draw distance | `PropMesh.far_distance` = `sky.fog_end` | 110 m | far mesh sent to the fog |
 | size cull | `PropMesh.cull_per_metre` (250), `max_size` (1 m) | stone shown to 250 × reach (min about 30 m); those of 0.44 m and up reach the fog | 0 B a vertex (alpha byte); vertices still sent, fragments saved |
 | ground blend | `rock.Material.ground_blend`, per mineral in `rock.minerals` | basalt 0.55, quartz 0.1, the others 0.25 | 0 tris, a colour only |
-| mineral mix | `stones.Settings.minerals` | basalt 11, quartz 3, malachite, rhodonite and sulphur 2 each | 0 tris, a colour only |
+| mineral mix | `stones.Pool.minerals` | basalt 11, quartz 3, malachite, rhodonite and sulphur 2 each | 0 tris, a colour only |
 
 ## Terrain and chunk seams (`core.ChunkMesh`, `TerrainStream`)
 
@@ -156,6 +176,30 @@ Ten young species, drawn as the trees are.
 | sky | — | `render/Sky.zig` | 2 tris | fragment cost: every uncovered pixel |
 
 ## Log
+
+### 2026-12-30: two to four extremes a biome
+
+- `Traits.biomes` (`core.Traits`) now also changes how many stones, shrooms and young trees stand in a
+  biome and which mineral is common; the trees are as they were. The numbers that were constants of
+  `trees`, `stones`, `shrooms` and `undergrowth` moved into their `Pool`s and kept their values.
+- With neutral traits every prop is where it was: compared bit for bit on the fixture chunk, for 4
+  world seeds and 2 densities of trees.
+- Three spots of each biome in the default world, the 19 chunks loaded round each, which often reach into
+  the next biomes. Neutral → its own traits, far tris in thousands. Measured.
+
+| biome | stones | infants | adults and ancients | young trees | what changed most, far tris |
+|---|---|---|---|---|---|
+| blue | 11.5k → 1.5–3.1k | 6.9–7.1k → 6.8–9.2k | 28–49 → 32–64 | 119–196 → 228–541 | stones 184 → 24–50, undergrowth 69–110 → 124–299 |
+| purple | about the same | about the same | about the same | 118–151 → 0–22 | undergrowth 67–84 → 0–11 |
+| red | 11.0–11.5k → 23.6–27.1k | 7k → 0.1–0.9k | 33–41 → 0–5 | about the same | stones 180 → 377–433 |
+| yellow | 11.2–11.8k → 11.5–13.0k | 6.4–6.9k → 16.7–18.4k | about the same | about the same | infants 309–333 → 802–882, if all were within 37.5 m |
+| cyan | 11.3–12.4k → 5.0–6.0k | 6.6–7.2k → 6.6–8.6k | 28–46 → 355–419 | about the same | stones 190 → 79–96, shrooms 8 → 22–25 |
+
+- Tried and dropped as too dear: red stones at 2.5 / 0.06 (about 40k stones), yellow infants at
+  2.5 / 0.08 (about 28k).
+- CPU: all 19 chunks at once, as a regrow does (G, `-Dexplorer`), take 0.3–0.8 s natively. Measured.
+- No draw calls were added.
+- Not measured: frame rate on a real GPU.
 
 ### 2026-12-25: every biome its own trees
 

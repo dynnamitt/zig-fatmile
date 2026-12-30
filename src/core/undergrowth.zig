@@ -11,7 +11,9 @@
 //! species' own, so the plants of a neighbourhood are mostly of a few kinds.
 //!
 //! A tree's draws depend on its cell alone, so every chunk near it works out the
-//! same spots, and the one that owns the ground under a spot grows the plant.
+//! same spots, and the one that owns the ground under a spot grows the plant. That
+//! goes for a biome's changes too (`Traits.YoungTrees`): they are those of the
+//! tree's cell, not of the ground the plant stands on.
 //!
 //! **Digs only take plants away**, as for shrooms: they're placed on the
 //! ground as generated, against trees and obstacle shrooms as generated, and those
@@ -21,32 +23,52 @@
 
 // ---- Tuning: change these to change the undergrowth. ----
 
-/// Plants a tree draws, from the fewest to the most, every number as likely.
-/// Nearly all find room: this comes to about twice as many plants as trees.
-pub const companions: [2]u32 = .{ 0, 4 };
-/// How far from its tree's trunk a plant stands, m; near is likelier per m².
-pub const round_trunk: [2]f32 = .{ 0.8, 10 };
-/// Odds that it stands beside its tree's plant before it instead, and how far, m.
-pub const clump: f32 = 0.5;
-pub const beside: [2]f32 = .{ 0.8, 2.6 };
-/// The farthest a clump strays from the trunk, m.
+/// The world's own numbers, before a biome changes them (`Traits.YoungTrees`).
+pub const Pool = struct {
+    /// Plants a tree draws, from the fewest to the most, every number as likely.
+    /// Nearly all find room: this comes to about twice as many plants as trees.
+    companions: [2]u32 = .{ 0, 4 },
+    /// How far from its tree's trunk a plant stands, m; near is likelier per m².
+    round_trunk: [2]f32 = .{ 0.8, 10 },
+    /// Odds that it stands beside its tree's plant before it instead, and how far, m.
+    clump: f32 = 0.5,
+    beside: [2]f32 = .{ 0.8, 2.6 },
+    /// Size of one species' patches, m, and the noise levels they lie between.
+    patch_scale: f32 = 60,
+    patch_levels: [2]f32 = .{ 0.4, 0.62 },
+    /// What is left of a species' weight outside its patches.
+    between_patches: f32 = 0.06,
+    /// The heights that count as low and high ground (`Kind.low`, `Kind.high`), m.
+    low_to_high: [2]f32 = .{ 2, 22 },
+    /// How rare tall ones are: 1 makes every height as likely, more favours low.
+    height_bias: f32 = 1.4,
+    /// How tall a plant may be next to the tree it keeps company, unless its species
+    /// is taller than that at its least.
+    most_of_tree: f32 = 0.5,
+    /// Heights tried under branches, from the one drawn down to the species' least.
+    height_tries: u32 = 4,
+    /// How near two plants may stand, as a share of both their reaches.
+    crowding: f32 = 0.45,
+
+    pub const ranges = .{
+        .companions = [2]f32{ 0, 20 },
+        .round_trunk = [2]f32{ 0, farthest },
+        .clump = [2]f32{ 0, 1 },
+        .beside = [2]f32{ 0, farthest },
+        .patch_scale = [2]f32{ 5, 500 },
+        .patch_levels = [2]f32{ 0, 1 },
+        .between_patches = [2]f32{ 0, 1 },
+        .low_to_high = [2]f32{ 0, world.max_height },
+        .height_bias = [2]f32{ 0.2, 5 },
+        .most_of_tree = [2]f32{ 0, 1 },
+        .height_tries = [2]f32{ 2, 8 },
+        .crowding = [2]f32{ 0, 1 },
+    };
+    pub const brief = "Where young plants grow: how many a tree draws, how far round its trunk in m, each species' patches, how near two may stand";
+};
+
+/// The farthest a plant stands from its tree's trunk, m.
 pub const farthest: f32 = 14;
-/// Size of one species' patches, m, and the noise levels they lie between.
-pub const patch_scale: f32 = 60;
-pub const patch_levels: [2]f32 = .{ 0.4, 0.62 };
-/// What is left of a species' weight outside its patches.
-pub const between_patches: f32 = 0.06;
-/// The heights that count as low and high ground (`Kind.low`, `Kind.high`), m.
-pub const low_to_high: [2]f32 = .{ 2, 22 };
-/// How rare tall ones are: 1 makes every height as likely, more favours low.
-pub const height_bias: f32 = 1.4;
-/// How tall a plant may be next to the tree it keeps company, unless its species
-/// is taller than that at its least.
-pub const most_of_tree: f32 = 0.5;
-/// Heights tried under branches, from the one drawn down to the species' least.
-pub const height_tries: u32 = 4;
-/// How near two plants may stand, as a share of both their reaches.
-pub const crowding: f32 = 0.45;
 /// Seeds tried for a plant before it is left out.
 pub const max_seeds: u32 = 4;
 /// Steps round the player's spawn cell with no plant.
@@ -99,12 +121,14 @@ const CellParts = @import("CellParts.zig");
 const Chunk = @import("Chunk.zig");
 const Fbm = @import("Fbm.zig");
 const Hex = @import("Hex.zig");
+const Params = @import("Params.zig");
 const Part = @import("Part.zig");
 const Plant = @import("Plant.zig");
 const Rng = @import("geom").Rng;
 const Shroom = @import("Shroom.zig");
 const Stone = @import("Stone.zig");
 const Terrain = @import("Terrain.zig");
+const Traits = @import("Traits.zig");
 const Tree = @import("Tree.zig");
 const TreeShape = @import("TreeShape.zig");
 const Vec3 = @import("geom").Vec3;
@@ -123,31 +147,30 @@ pub fn kindOf(species: Species) *const Kind {
     return &kinds[@backingInt(species) - Species.first_young];
 }
 
-/// What placement goes by; the defaults are the tuning constants at the top.
+/// What placement goes by; the defaults are the pool's alone, no
+/// biome changing them.
 pub const Settings = struct {
-    companions: [2]u32 = companions,
-    /// The first species' patches; each later one's seed is `patch_octaves` on.
-    /// Its seed also seeds every random draw.
-    patches: Fbm = .{ .seed = world.undergrowth_seed, .scale = patch_scale, .octaves = patch_octaves },
+    /// The first species' patches' seed; each later one's is `patch_octaves` on.
+    /// It also seeds every random draw.
+    seed: u32 = world.undergrowth_seed,
     hex_size: f32 = world.hex_size,
+    pool: Pool = .{},
+    /// What each biome changes; a plant goes by that of its tree's cell.
+    land: Traits.Map = .{},
 
-    /// The defaults with another seed, a world's (`world.Seeds`).
-    pub fn seeded(seed: u32) Settings {
-        var s: Settings = .{};
-        s.patches.seed = seed;
-        return s;
+    pub fn of(seeds: world.Seeds, params: *const Params) Settings {
+        return .{ .seed = seeds.undergrowth, .pool = params.young_trees, .land = .{ .biomes = .{ .seed = seeds.biome }, .table = params.biomes } };
     }
 
     /// What grows at `at`, by a tree of species `by`, on ground whose slope has
     /// the tangent `slope`, for a draw `u` in `0..1`.
     fn speciesAt(s: Settings, by: Species, at: Vec3, slope: f32, u: f32) ?Species {
-        const high = std.math.clamp((at.y - low_to_high[0]) / (low_to_high[1] - low_to_high[0]), 0, 1);
+        const high = std.math.clamp((at.y - s.pool.low_to_high[0]) / (s.pool.low_to_high[1] - s.pool.low_to_high[0]), 0, 1);
         var weights: [kinds.len]f32 = @splat(0);
         for (kinds, &weights, 0..) |k, *w, i| {
             if (slope <= @tan(std.math.degreesToRadians(k.steepest))) {
-                var patch = s.patches;
-                patch.seed +%= @intCast(i * patch_octaves);
-                const thick = std.math.lerp(between_patches, 1, patch.level(patch_levels, at.x, at.z));
+                const patch: Fbm = .{ .seed = s.seed +% @as(u32, @intCast(i * patch_octaves)), .scale = s.pool.patch_scale, .octaves = patch_octaves };
+                const thick = std.math.lerp(s.pool.between_patches, 1, patch.level(s.pool.patch_levels, at.x, at.z));
                 w.* = (if (by == .pine) k.pine else k.broadleaf) * std.math.lerp(k.low, k.high, high) * thick;
             }
         }
@@ -181,13 +204,13 @@ comptime {
 pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, grove: trees.Grove, obstacles: []const Shroom, stone_list: *std.ArrayListUnmanaged(Stone), shroom_list: *std.ArrayListUnmanaged(Shroom), gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Plant)) error{OutOfMemory}!void {
     std.debug.assert(out.items.len == 0);
     for (grove.trees) |t| {
-        var spots: Spots = .init(s, t.tree);
+        var spots: Spots = .init(&s, t.tree);
         while (spots.next()) |spot| {
             const ground = groundAt(s, chunk, edits, spot.xz) orelse continue;
             if (ground.cell.distance(.zero) <= spawn_clear_rings) continue;
             var rng = spot.rng;
             var p = plantOn(s, t, ground, &rng) orelse continue;
-            if (fitted(&p, grove, obstacles, out.items)) try out.append(gpa, p);
+            if (fitted(&s.pool, &p, grove, obstacles, out.items)) try out.append(gpa, p);
         }
     }
     var kept: usize = 0;
@@ -216,15 +239,25 @@ pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, grove: trees.Grove, o
 
 /// The spots round one tree, the same whichever chunk asks.
 const Spots = struct {
-    s: Settings,
+    s: *const Settings,
     tree: Tree,
+    /// Its biome's.
+    traits: Traits.YoungTrees,
     left: u32,
     n: u8 = 0,
     before: ?[2]f32 = null,
 
-    fn init(s: Settings, tree: Tree) Spots {
-        var rng: Rng = .init(s.patches.seed, tree.cell.key(), 0);
-        return .{ .s = s, .tree = tree, .left = s.companions[0] + @as(u32, @intCast(rng.index(s.companions[1] - s.companions[0] + 1))) };
+    fn init(s: *const Settings, tree: Tree) Spots {
+        var rng: Rng = .init(s.seed, tree.cell.key(), 0);
+        const traits = s.land.at(tree.cell).young_trees;
+        const fewest = times(s.pool.companions[0], traits.amount);
+        const most = @max(fewest, times(s.pool.companions[1], traits.amount));
+        const n = fewest + @as(u32, @intCast(rng.index(most - fewest + 1)));
+        return .{ .s = s, .tree = tree, .traits = traits, .left = n };
+    }
+
+    fn times(n: u32, amount: f32) u32 {
+        return @round(@as(f32, @floatFromInt(n)) * amount);
     }
 
     /// The next spot, and the stream its plant is drawn from.
@@ -232,14 +265,16 @@ const Spots = struct {
         if (it.left == 0) return null;
         it.left -= 1;
         it.n += 1;
-        var rng: Rng = .init(it.s.patches.seed, it.tree.cell.key(), it.n);
+        var rng: Rng = .init(it.s.seed, it.tree.cell.key(), it.n);
         const trunk: [2]f32 = .{ it.tree.base.x, it.tree.base.z };
         const angle = rng.range(.{ 0, std.math.tau });
         const u = rng.unit();
-        const by_last = rng.unit() < clump;
-        var xz = stepFrom(trunk, angle, it.tree.radius + std.math.lerp(round_trunk[0], round_trunk[1], u));
+        const pool = &it.s.pool;
+        const by_last = rng.unit() < pool.clump;
+        const from_bark = @max(0, std.math.lerp(pool.round_trunk[0], pool.round_trunk[1], u) + it.traits.spread);
+        var xz = stepFrom(trunk, angle, @min(it.tree.radius + from_bark, farthest));
         if (by_last) if (it.before) |last| {
-            const near = stepFrom(last, angle, std.math.lerp(beside[0], beside[1], u));
+            const near = stepFrom(last, angle, std.math.lerp(pool.beside[0], pool.beside[1], u));
             if (std.math.hypot(near[0] - trunk[0], near[1] - trunk[1]) <= farthest) xz = near;
         };
         it.before = xz;
@@ -274,8 +309,8 @@ fn plantOn(s: Settings, by: trees.Planted, g: Ground, rng: *Rng) ?Plant {
     const species = s.speciesAt(by.shape.species, g.at, g.slope, rng.unit()) orelse return null;
     const kind = kindOf(species);
     // The young don't outgrow the old: this matters by small trees only.
-    const tallest = std.math.clamp(most_of_tree * by.shape.height * by.tree.radius, kind.height[0], kind.height[1]);
-    const height = std.math.lerp(kind.height[0], tallest, std.math.pow(f32, rng.unit(), height_bias));
+    const tallest = std.math.clamp(s.pool.most_of_tree * by.shape.height * by.tree.radius, kind.height[0], kind.height[1]);
+    const height = std.math.lerp(kind.height[0], tallest, std.math.pow(f32, rng.unit(), s.pool.height_bias));
     return .{
         .species = species,
         .seed = @truncate(rng.inner.next()),
@@ -291,18 +326,18 @@ fn plantOn(s: Settings, by: trees.Planted, g: Ground, rng: *Rng) ?Plant {
 
 /// Makes `p` as much shorter as it takes to fit in.
 /// @returns {bool} whether it `fits` then.
-fn fitted(p: *Plant, grove: trees.Grove, obstacles: []const Shroom, before: []const Plant) bool {
+fn fitted(pool: *const Pool, p: *Plant, grove: trees.Grove, obstacles: []const Shroom, before: []const Plant) bool {
     const least = kindOf(p.species).height[0];
     const drawn = p.height;
-    for (0..height_tries) |i| {
-        p.height = std.math.lerp(drawn, least, @as(f32, @floatFromInt(i)) / (height_tries - 1));
-        if (fits(p.*, grove, obstacles, before)) return true;
+    for (0..pool.height_tries) |i| {
+        p.height = std.math.lerp(drawn, least, @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(pool.height_tries - 1)));
+        if (fits(pool.crowding, p.*, grove, obstacles, before)) return true;
     }
     return false;
 }
 
 /// Whether `p` is clear of the trees, the obstacle shrooms and the plants before it.
-fn fits(p: Plant, grove: trees.Grove, obstacles: []const Shroom, before: []const Plant) bool {
+fn fits(crowding: f32, p: Plant, grove: trees.Grove, obstacles: []const Shroom, before: []const Plant) bool {
     const top = p.at.y + p.height;
     // Leaves may mingle; stems and most of a crown may not.
     const core_reach = p.reach() / 2;
@@ -327,11 +362,12 @@ pub fn clearedBy(terrain: *const Terrain, cell: Hex, plant: Plant) bool {
 }
 
 const testing = std.testing;
+const Biomes = @import("Biomes.zig");
 const test_data = @import("test_data.zig");
 const stones = @import("stones.zig");
 
 /// Many plants round each tree.
-const everywhere_thick: Settings = .{ .companions = .{ 12, 12 } };
+const everywhere_thick: Settings = .{ .pool = .{ .companions = .{ 12, 12 } } };
 
 const Placed = struct {
     stones: std.ArrayListUnmanaged(Stone) = .empty,
@@ -376,7 +412,7 @@ test "plants stand on every kind of ground, in and on it, clear of each other an
         try testing.expect(a.slope <= @tan(std.math.degreesToRadians(kind.steepest)));
         try testing.expect(a.height >= kind.height[0] and a.height <= kind.height[1]);
         try testing.expect(a.cell.distance(.zero) > spawn_clear_rings);
-        for (p.plants.items[i + 1 ..]) |b| try testing.expect(a.at.planDistance(b.at) >= crowding * (a.reach() + b.reach()));
+        for (p.plants.items[i + 1 ..]) |b| try testing.expect(a.at.planDistance(b.at) >= everywhere_thick.pool.crowding * (a.reach() + b.reach()));
         for (p.obstacles.items) |b| try testing.expect(a.at.planDistance(b.center) >= b.form.stem_reach + a.reach() / 2);
         for (p.stones.items) |st| try testing.expect(a.at.planDistance(st.center) >= st.form.reach + stem_room);
         for (p.shrooms.items) |sh| if (!sh.isObstacle()) try testing.expect(a.at.planDistance(sh.center) >= sh.reach() + stem_room);
@@ -430,6 +466,51 @@ test "a dig only takes plants away: those on parts touching the cell" {
     }
     try testing.expectEqual(left.plants.items.len, next);
     try testing.expect(next < all.plants.items.len);
+}
+
+test "across a border a plant goes by its tree's biome, whatever ground it stands on" {
+    const chunk = try Chunk.parse(test_data.chunk_bytes);
+    // A world with a border over the chunk, so trees and ground of both sides meet.
+    const land: Traits.Map = for (0..200) |seed| {
+        const biomes: Biomes = .{ .seed = @intCast(seed) };
+        var other: usize = 0;
+        for (chunk.cells) |c| other += @intFromBool(biomes.at(c.hex()) != biomes.at(.zero));
+        if (other > chunk.cells.len / 3) break .{ .biomes = biomes };
+    } else return error.NoBorder;
+    var woods: test_data.Woods = try .init(test_data.wooded);
+    defer woods.deinit();
+    const here = land.biomes.at(.zero);
+    var s = everywhere_thick;
+    s.land = land;
+    s.land.table.set(here, .{ .young_trees = .{ .amount = 0 } });
+    // The trees of one biome grow all the plants, those of the other none: just
+    // as if the others weren't there.
+    var all: Placed = try .of(s, &woods, test_data.NoEdits{});
+    defer all.deinit();
+    var stray: usize = 0;
+    for (all.plants.items) |p| stray += @intFromBool(land.biomes.at(p.cell) == here);
+    try testing.expect(stray > 0);
+    for (woods.list.items) |t| {
+        var spots: Spots = .init(&s, t.tree);
+        try testing.expectEqual(land.biomes.at(t.tree.cell) == here, spots.next() == null);
+    }
+}
+
+test "a biome's spread moves plants out from the trunk, within `farthest`" {
+    var mean: [3]f32 = @splat(0);
+    for ([_]f32{ -5, 0, 13 }, &mean) |spread, *m| {
+        var s = everywhere_thick;
+        s.pool.clump = 0;
+        s.land.table = .initFill(.{ .young_trees = .{ .spread = spread } });
+        const tree: Tree = .forTest(3, 4, 1.5);
+        var spots: Spots = .init(&s, tree);
+        while (spots.next()) |spot| {
+            const d = std.math.hypot(spot.xz[0] - tree.base.x, spot.xz[1] - tree.base.z);
+            try testing.expect(d >= tree.radius - 1e-4 and d <= farthest + 1e-4);
+            m.* += d;
+        }
+    }
+    try testing.expect(mean[0] < mean[1] and mean[1] < mean[2]);
 }
 
 test "steep ground takes the plants that hold on, and a cliff none" {
