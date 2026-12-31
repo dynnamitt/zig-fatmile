@@ -261,7 +261,7 @@ test "splitDecor: pebbles and infants out, in order, nothing lost" {
     const n_shrooms = placed.shrooms.items.len;
     var expected: std.ArrayListUnmanaged(Stone) = .empty;
     defer expected.deinit(testing.allocator);
-    for (placed.stones.items) |s| if (s.form.reach < 0.25) try expected.append(testing.allocator, s);
+    for (placed.stones.items) |s| if (s.form.reach < pool.decor_reach) try expected.append(testing.allocator, s);
     var decor: Placed = .{};
     defer decor.deinit(testing.allocator);
     try splitDecor(&pool, &placed, testing.allocator, &decor);

@@ -13,8 +13,8 @@
 //! fog), and are deleted with it; a dig keeps them, but for
 //! the ones round the dug cell. Its decor (`core.props.isDecor`: pebbles and
 //! infant shrooms) takes no entity: it is a list kept with the chunk, drawn
-//! in the same meshes, and a dig clears it by the same rules. Its prop meshes: stones and shrooms each at
-//! the far level, and at the near level while the eye is close; and its
+//! in the same meshes, and a dig clears it by the same rules. Its prop
+//! meshes: stones and shrooms each at the far level, and at the near level while the eye is close; and its
 //! infant shrooms while the eye is within `core.shroom_mesh.infant_distance`
 //! (`core.PropMesh.wanted`).
 //! The world has no edge within any walkable distance
@@ -732,11 +732,12 @@ fn nearMesh(s: *TerrainStream, i: usize, kind: Kind) error{OutOfMemory}!core.Pro
             try s.withDecor(&s.loaded.items(.decor)[i]);
             return core.stone_mesh.build(s.gpa, s.placed.stones.items, .near, s.style());
         },
-        .shrooms, .infants => {
+        // Shroom entities are obstacles only, the infants all decor.
+        .shrooms => {
             try s.collect(parent, core.Shroom, &s.placed.shrooms);
-            try s.withDecor(&s.loaded.items(.decor)[i]);
-            return core.shroom_mesh.build(s.gpa, s.placed.shrooms.items, if (kind == .infants) .infants else .near, s.style());
+            return core.shroom_mesh.build(s.gpa, s.placed.shrooms.items, .near, s.style());
         },
+        .infants => return core.shroom_mesh.build(s.gpa, s.loaded.items(.decor)[i].shrooms.items, .infants, s.style()),
     }
 }
 
