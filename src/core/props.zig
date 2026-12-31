@@ -73,6 +73,37 @@ pub fn nearMesh(gpa: std.mem.Allocator, prop: anytype, style: ChunkMesh.Style) e
     };
 }
 
+/// Whether `prop`, a `Stone` or a `Shroom`, is decor: a pebble under
+/// `pool.decor_reach`, or an infant shroom. Decor takes no entity, focus or pick-up.
+pub fn isDecor(pool: *const stones.Pool, prop: anytype) bool {
+    return switch (@TypeOf(prop)) {
+        Stone => prop.form.reach < pool.decor_reach,
+        Shroom => !prop.isObstacle(),
+        else => @compileError("not a prop"),
+    };
+}
+
+/// Moves the decor of `placed` to `decor`, each list keeping its order.
+/// @param decor {*Placed} cleared first; its plants stay empty.
+pub fn splitDecor(pool: *const stones.Pool, placed: *Placed, gpa: std.mem.Allocator, decor: *Placed) error{OutOfMemory}!void {
+    decor.stones.clearRetainingCapacity();
+    decor.shrooms.clearRetainingCapacity();
+    decor.plants.clearRetainingCapacity();
+    inline for (.{ "stones", "shrooms" }) |field| {
+        const list = &@field(placed, field);
+        var kept: usize = 0;
+        for (list.items) |p| {
+            if (isDecor(pool, p)) {
+                try @field(decor, field).append(gpa, p);
+            } else {
+                list.items[kept] = p;
+                kept += 1;
+            }
+        }
+        list.items.len = kept;
+    }
+}
+
 const testing = std.testing;
 const Biome = @import("Biomes.zig").Biome;
 const Hex = @import("Hex.zig");
@@ -218,4 +249,28 @@ test "a dig only takes props away, in every biome" {
             try testing.expect(left.stones.items.len <= all.stones.items.len);
         }
     }
+}
+
+test "splitDecor: pebbles and infants out, in order, nothing lost" {
+    const chunk = try Chunk.parse(test_data.chunk_bytes);
+    var placed: Placed = .{};
+    defer placed.deinit(testing.allocator);
+    try forChunk(.{}, &.neutral, chunk, test_data.NoEdits{}, &.empty, .none, testing.allocator, &placed);
+    const pool: stones.Pool = .{};
+    const n_stones = placed.stones.items.len;
+    const n_shrooms = placed.shrooms.items.len;
+    var expected: std.ArrayListUnmanaged(Stone) = .empty;
+    defer expected.deinit(testing.allocator);
+    for (placed.stones.items) |s| if (s.form.reach < 0.25) try expected.append(testing.allocator, s);
+    var decor: Placed = .{};
+    defer decor.deinit(testing.allocator);
+    try splitDecor(&pool, &placed, testing.allocator, &decor);
+    try testing.expectEqual(n_stones, placed.stones.items.len + decor.stones.items.len);
+    try testing.expectEqual(n_shrooms, placed.shrooms.items.len + decor.shrooms.items.len);
+    for (decor.stones.items) |s| try testing.expect(isDecor(&pool, s));
+    for (decor.shrooms.items) |s| try testing.expect(isDecor(&pool, s));
+    for (placed.stones.items) |s| try testing.expect(!isDecor(&pool, s));
+    for (placed.shrooms.items) |s| try testing.expect(!isDecor(&pool, s));
+    try testing.expectEqualSlices(Stone, expected.items, decor.stones.items);
+    try testing.expect(decor.stones.items.len * 10 > n_stones * 4);
 }

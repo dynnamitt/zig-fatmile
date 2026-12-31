@@ -86,6 +86,8 @@ pub const Pool = struct {
     inside: f32 = 0.5,
     /// Failed tries in a row before a part takes no more stones.
     attempts: u32 = 12,
+    /// Stones of less reach than this are decor: drawn, but no entity.
+    decor_reach: f32 = 0.25,
     /// How many stones are of each mineral, against the others' numbers.
     minerals: Shares = .{ .basalt = 11, .quartz = 3, .malachite = 2, .rhodonite = 2, .sulphur = 2 },
 
@@ -103,9 +105,10 @@ pub const Pool = struct {
         .max_slope = [2]f32{ 0, 80 },
         .inside = [2]f32{ 0, 1 },
         .attempts = [2]f32{ 1, 40 },
+        .decor_reach = [2]f32{ 0, 0.6 },
         .minerals = [2]f32{ 0, 100 },
     };
-    pub const brief = "Where stones lie: how much ground they cover inside a cluster, the noise levels clusters lie between, sizes in m, shares of the minerals";
+    pub const brief = "Where stones lie: how much ground they cover inside a cluster, the noise levels clusters lie between, sizes in m, shares of the minerals, the reach under which a stone is decor";
 };
 
 /// What placement goes by; the defaults are the pool's alone, no biome changing them.
