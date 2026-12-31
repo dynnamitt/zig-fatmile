@@ -11,8 +11,19 @@ const core = @import("core");
 const glsl = @import("glsl.zig");
 const Ink = @This();
 
+/// The alpha the focus outline writes into the target (`outline.zig`), which
+/// the ink shader leaves clean: between foliage's 0 and the rest's 1.
+pub const outline_alpha: u8 = 0x80;
 /// raylib's own format number for a depth texture (`LoadRenderTexture`); only the id is read.
 const depth_format = 19;
+
+/// GL's `GL_EXTENSIONS`, for `glGetString`.
+const gl_extensions = 0x1F03;
+/// The extensions by which rlgl gives GL 2.1 and GLES 2 depth textures.
+const depth_extensions = [_][]const u8{ "GL_ARB_depth_texture", "GL_OES_depth_texture", "GL_WEBGL_depth_texture" };
+
+// GL itself, which rlgl doesn't wrap; native GL and emscripten's WebGL both have it.
+extern fn glGetString(name: c_uint) callconv(.c) ?[*:0]const u8;
 
 const vs =
     \\IN vec3 vertexPosition;
@@ -27,6 +38,8 @@ const vs =
 const fs =
     \\#ifdef GL_FRAGMENT_PRECISION_HIGH
     \\precision highp float;
+    \\// GLSL ES samplers default to lowp, which would crush the depth.
+    \\precision highp sampler2D;
     \\#endif
     \\IN vec2 uv;
     \\uniform sampler2D texture0;
@@ -45,6 +58,11 @@ const fs =
     \\    float d = TEX(depthTex, p).r * 2.0 - 1.0;
     \\    return 2.0 * clip.x * clip.y / (clip.y + clip.x - d * (clip.y - clip.x));
     \\}
+    \\// Alpha 1 takes ink; 0 is foliage (props.zig) and outline_alpha the
+    \\// focus outline (outline.zig), which don't.
+    \\float inkable(float a) {
+    \\    return step(0.75, a);
+    \\}
     \\// core.ink.edge
     \\float edge(float a, float c, float b) {
     \\    return 2.0 - c / a - c / b;
@@ -62,14 +80,15 @@ const fs =
     \\    float ex = edge(l, c, r);
     \\    float ey = edge(d, c, u);
     \\    // core.ink.inks, on both sides of a silhouette; none where the nearer
-    \\    // surface is foliage (alpha 0): the pixel itself on the near side,
-    \\    // its nearer neighbour on the far side.
-    \\    float nearSide = step(edgeMin, max(ex, ey)) * here.a;
-    \\    float farX = step(edgeMin, -ex) * TEX(texture0, l < r ? uv - dx : uv + dx).a;
-    \\    float farY = step(edgeMin, -ey) * TEX(texture0, d < u ? uv - dy : uv + dy).a;
+    \\    // surface isn't inkable: the pixel itself on the near side, its
+    \\    // nearer neighbour on the far side. Never on the focus outline.
+    \\    float nearSide = step(edgeMin, max(ex, ey)) * inkable(here.a);
+    \\    float farX = step(edgeMin, -ex) * inkable(TEX(texture0, l < r ? uv - dx : uv + dx).a);
+    \\    float farY = step(edgeMin, -ey) * inkable(TEX(texture0, d < u ? uv - dy : uv + dy).a);
+    \\    float outline = step(0.25, here.a) * (1.0 - step(0.75, here.a));
     \\    // Faded by the nearer surface's distance, not the sky's behind it.
     \\    float z = min(c, min(min(l, r), min(d, u)));
-    \\    float ink = max(nearSide, max(farX, farY)) * (1.0 - smoothstep(fogStart, fogEnd, z));
+    \\    float ink = max(nearSide, max(farX, farY)) * (1.0 - outline) * (1.0 - smoothstep(fogStart, fogEnd, z));
     \\    FRAG_COLOR = vec4(mix(here.rgb, here.rgb * inkShade, ink), 1.0);
     \\}
 ;
@@ -157,11 +176,13 @@ fn make(w: i32, h: i32) error{ NoFramebuffer, NoDepthTexture }!rl.RenderTexture2
     const gl = rl.gl;
     const id = gl.rlLoadFramebuffer();
     if (id == 0) return error.NoFramebuffer;
-    const color = gl.rlLoadTexture(null, w, h, @backingInt(gl.rlPixelFormat.rl_pixelformat_uncompressed_r8g8b8a8), 1);
-    // rlgl falls back to a renderbuffer, which can't be sampled, when the GPU
-    // has no depth textures: attaching it as a texture then leaves the
-    // framebuffer incomplete.
+    errdefer gl.rlUnloadFramebuffer(id);
+    // Without depth textures rlgl hands back a renderbuffer, which can't be
+    // sampled; attached as a texture it may leave the framebuffer complete
+    // with no depth at all (WebGL), or attach another texture of that id.
+    if (!depthTextures()) return error.NoDepthTexture;
     const depth = gl.rlLoadTextureDepth(w, h, false);
+    const color = gl.rlLoadTexture(null, w, h, @backingInt(gl.rlPixelFormat.rl_pixelformat_uncompressed_r8g8b8a8), 1);
     const texture2d: i32 = @intCast(@backingInt(gl.rlFramebufferAttachTextureType.rl_attachment_texture2d));
     gl.rlFramebufferAttach(id, color, @intCast(@backingInt(gl.rlFramebufferAttachType.rl_attachment_color_channel0)), texture2d, 0);
     gl.rlFramebufferAttach(id, depth, @intCast(@backingInt(gl.rlFramebufferAttachType.rl_attachment_depth)), texture2d, 0);
@@ -171,8 +192,22 @@ fn make(w: i32, h: i32) error{ NoFramebuffer, NoDepthTexture }!rl.RenderTexture2
         .depth = .{ .id = depth, .width = w, .height = h, .mipmaps = 1, .format = @fromBackingInt(@intCast(depth_format)) },
     };
     if (!gl.rlFramebufferComplete(id)) {
-        rl.unloadRenderTexture(t);
+        gl.rlUnloadTexture(color); // the depth texture goes with the framebuffer
         return error.NoDepthTexture;
     }
     return t;
+}
+
+/// Whether `rlLoadTextureDepth` makes a texture, by rlgl's own rule: always
+/// on GL 3.3+ and GLES 3, by extension on GL 2.1 and GLES 2.
+fn depthTextures() bool {
+    return switch (@as(rl.gl.rlGlVersion, @fromBackingInt(@intCast(rl.gl.rlGetVersion())))) {
+        .rl_opengl_33, .rl_opengl_43, .rl_opengl_es_30 => true,
+        .rl_opengl_11, .rl_opengl_software => false,
+        .rl_opengl_21, .rl_opengl_es_20 => {
+            const list = std.mem.span(glGetString(gl_extensions) orelse return false);
+            for (depth_extensions) |e| if (std.mem.indexOf(u8, list, e) != null) return true;
+            return false;
+        },
+    };
 }

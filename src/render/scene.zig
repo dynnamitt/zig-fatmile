@@ -73,6 +73,6 @@ fn draw3D(view: p.View, sky: Sky, pieces: []const terrain.Piece, material: terra
     chips.draw(world, alpha, view.dir);
     sky.draw(view_proj);
     // After the sky: the outline may leave no depth, so the sky would cover it.
-    n += outline.draw(view, frustum, prop_material, near_plane);
+    n += outline.draw(view, frustum, prop_material, near_plane, inked);
     return n;
 }

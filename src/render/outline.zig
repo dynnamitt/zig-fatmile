@@ -17,6 +17,7 @@ const game = @import("game");
 const glsl = @import("glsl.zig");
 const mesh_upload = @import("mesh.zig");
 const props = @import("props.zig");
+const Ink = @import("Ink.zig");
 
 comptime {
     std.debug.assert(game.player.Tuning.ranges.reach[1] < core.sky.fog_start);
@@ -147,18 +148,21 @@ pub const Outline = struct {
     /// @param frustum {core.Frustum} the same, for the prop's second draw.
     /// @param m {props.Material} the props'.
     /// @param near {f32} the near plane's distance, m.
+    /// @param inked {bool} drawn into `Ink`'s target: marked so it takes no ink.
     /// @returns {usize} how many meshes were drawn.
-    pub fn draw(o: Outline, view: game.player.View, frustum: core.Frustum, m: props.Material, near: f32) usize {
+    pub fn draw(o: Outline, view: game.player.View, frustum: core.Frustum, m: props.Material, near: f32, inked: bool) usize {
+        // Blending is off while inked, so the alpha is only a mark.
+        const color = if (inked) o.color & 0xFFFFFF00 | Ink.outline_alpha else o.color;
         switch ((o.made orelse return 0).shape) {
             .hull => |mesh| {
-                glsl.setColor(o.material.shader, "lineColor", o.color);
+                glsl.setColor(o.material.shader, "lineColor", color);
                 rl.gl.rlSetCullFace(@backingInt(rl.gl.rlCullMode.rl_cull_face_front));
                 defer rl.gl.rlSetCullFace(@backingInt(rl.gl.rlCullMode.rl_cull_face_back));
                 rl.drawMesh(mesh, o.material, rl.Matrix.identity());
                 return 1;
             },
             .sticker => |s| {
-                drawBorder(s.sticker, .along(view.eye, view.dir, near * near_margin), o.color);
+                drawBorder(s.sticker, .along(view.eye, view.dir, near * near_margin), color);
                 // The same vertices through the same shader land at the same
                 // depth, so the prop covers all of the border inside its
                 // silhouette, and nothing that stands in front of it.
