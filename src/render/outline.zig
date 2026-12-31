@@ -74,6 +74,8 @@ pub const Outline = struct {
     material: rl.Material,
     /// Change it freely: `update` remakes the shape.
     look: Look = .sticker,
+    /// Its colour (0xRRGGBBAA); change it freely.
+    color: u32 = core.palette.focus_outline,
     /// The shape and the prop it was made for.
     made: ?struct { entity: ecs.entity_t, shape: Shape } = null,
 
@@ -82,7 +84,6 @@ pub const Outline = struct {
         const shader = try glsl.load(vs, fs);
         errdefer rl.unloadShader(shader);
         glsl.setFloat(shader, "width", width);
-        glsl.setColor(shader, "lineColor", core.palette.focus_outline);
         var material = try rl.loadMaterialDefault();
         material.shader = shader;
         return .{ .gpa = gpa, .material = material };
@@ -150,13 +151,14 @@ pub const Outline = struct {
     pub fn draw(o: Outline, view: game.player.View, frustum: core.Frustum, m: props.Material, near: f32) usize {
         switch ((o.made orelse return 0).shape) {
             .hull => |mesh| {
+                glsl.setColor(o.material.shader, "lineColor", o.color);
                 rl.gl.rlSetCullFace(@backingInt(rl.gl.rlCullMode.rl_cull_face_front));
                 defer rl.gl.rlSetCullFace(@backingInt(rl.gl.rlCullMode.rl_cull_face_back));
                 rl.drawMesh(mesh, o.material, rl.Matrix.identity());
                 return 1;
             },
             .sticker => |s| {
-                drawBorder(s.sticker, .along(view.eye, view.dir, near * near_margin));
+                drawBorder(s.sticker, .along(view.eye, view.dir, near * near_margin), o.color);
                 // The same vertices through the same shader land at the same
                 // depth, so the prop covers all of the border inside its
                 // silhouette, and nothing that stands in front of it.
@@ -169,7 +171,7 @@ pub const Outline = struct {
 
 /// Fills the sticker's borders, hidden by what stands in front but leaving
 /// no depth, so the prop can be drawn over them.
-fn drawBorder(sticker: core.Sticker, v: core.Sticker.View) void {
+fn drawBorder(sticker: core.Sticker, v: core.Sticker.View, color: u32) void {
     // rlgl batches: flush what came before with its depth writes on, and
     // these with them off.
     rl.gl.rlDrawRenderBatchActive();
@@ -178,7 +180,7 @@ fn drawBorder(sticker: core.Sticker, v: core.Sticker.View) void {
         rl.gl.rlDrawRenderBatchActive();
         rl.gl.rlEnableDepthMask();
     }
-    const c = rl.getColor(core.palette.focus_outline);
+    const c = rl.getColor(color);
     rl.gl.rlBegin(rl.gl.rl_triangles);
     defer rl.gl.rlEnd();
     rl.gl.rlColor4ub(c.r, c.g, c.b, c.a);

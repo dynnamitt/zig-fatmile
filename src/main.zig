@@ -262,6 +262,7 @@ fn frame() void {
     const at = ecs.get(world, player, game.player.Position).?.at;
     stream.update(at.x, at.z, .{});
     outline.update(world, stream.style());
+    outline.color = if (stream.toon) core.palette.focus_outline_toon else core.palette.focus_outline;
 
     rl.beginDrawing();
     defer rl.endDrawing();
