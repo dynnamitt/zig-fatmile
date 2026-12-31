@@ -40,11 +40,13 @@ pub const Stones = struct {
     amount: f32 = 1,
     /// How far they spread past their clusters (`widened`).
     spread: f32 = 0,
+    /// Times each stone's reach (`stones.Pool.min_reach` and `max_reach`).
+    size: f32 = 1,
     /// Times each mineral's share (`stones.Pool.minerals`): a rare one can take over.
     minerals: std.enums.EnumFieldStruct(minerals.Kind, f32, 1) = .{},
 
-    pub const ranges = .{ .amount = amounts, .spread = spreads, .minerals = [2]f32{ 0, 100 } };
-    pub const brief = "Stones: amount x the pool's max_cover, spread shifts its noise levels, minerals x its shares";
+    pub const ranges = .{ .amount = amounts, .spread = spreads, .size = [2]f32{ 0.25, 2 }, .minerals = [2]f32{ 0, 100 } };
+    pub const brief = "Stones: amount x the pool's max_cover, spread shifts its noise levels, size x its reach, minerals x its shares";
 };
 
 pub const ShroomInfant = struct {
@@ -191,8 +193,7 @@ pub const biomes: Table = .init(.{
     },
     .yellow = .{
         .tree_growth = .{ .size = 0.33, .air = 0.33 },
-        .stones = .{ .minerals = .{ .sulphur = 12 } },
-        .shroom_infant = .{ .amount = 2, .spread = 0.05 },
+        .stones = .{ .amount = 2, .size = 1.6, .minerals = .{ .sulphur = 12 } },
     },
     .cyan = .{
         .shroom_adult = .{ .amount = 3, .spread = 0.1 },
@@ -206,7 +207,7 @@ pub const briefs: std.enums.EnumArray(Biome, [:0]const u8) = .init(.{
     .blue = "Trees that hang to the ground, thickets round them, hardly a stone",
     .purple = "Bent, leaning trees, white quartz, nothing growing under them",
     .red = "Rock fields of green malachite, and not a shroom",
-    .yellow = "Trees a third of the size, yellow sulphur, carpets of infant shrooms",
+    .yellow = "Trees a third of the size, fields of big yellow sulphur stones",
     .cyan = "Ancient and adult shrooms in crowds, a few rose rhodonite stones",
 });
 
@@ -244,7 +245,7 @@ fn extremes(t: Traits) std.enums.EnumSet(Extreme) {
     var set: std.enums.EnumSet(Extreme) = .empty;
     const eql = std.meta.eql;
     set.setPresent(.trees, t.tree_pose != null or !eql(t.tree_growth, none.tree_growth));
-    set.setPresent(.stone_cover, t.stones.amount != 1 or t.stones.spread != 0);
+    set.setPresent(.stone_cover, t.stones.amount != 1 or t.stones.spread != 0 or t.stones.size != 1);
     set.setPresent(.mineral, !eql(t.stones.minerals, none.stones.minerals));
     for (std.enums.values(Age)) |age| {
         if (!eql(t.shroom(age), none.shroom(age))) set.insert(.shrooms);

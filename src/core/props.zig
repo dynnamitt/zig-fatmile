@@ -139,6 +139,19 @@ test "neutral traits change nothing: the fixture's props as they were before bio
     for (sums, [_]f32{ 604.04, -115.07, 251.75 }) |got, was| try testing.expectApproxEqAbs(was, got, 0.05);
 }
 
+/// Sum of the stones' reach squared: how much ground they cover.
+fn coverSum(p: Placed) f32 {
+    var sum: f32 = 0;
+    for (p.stones.items) |s| sum += s.form.reach * s.form.reach;
+    return sum;
+}
+
+fn meanReach(p: Placed) f32 {
+    var sum: f32 = 0;
+    for (p.stones.items) |s| sum += s.form.reach;
+    return sum / @as(f32, @floatFromInt(p.stones.items.len));
+}
+
 test "each biome shows its extremes on the same ground" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
     var woods: test_data.Woods = try .init(test_data.wooded);
@@ -147,10 +160,18 @@ test "each biome shows its extremes on the same ground" {
     defer placed.deinit(testing.allocator);
     try forChunk(.{}, &.neutral, chunk, test_data.NoEdits{}, &.empty, woods.grove(), testing.allocator, &placed);
     const plain: Counts = .of(placed);
+    const plain_reach = meanReach(placed);
+    const plain_cover = coverSum(placed);
+    var yellow_reach: f32 = 0;
+    var yellow_cover: f32 = 0;
     var all: std.EnumArray(Biome, Counts) = undefined;
     for (std.enums.values(Biome)) |b| {
         try forChunk(.{}, &allAs(b), chunk, test_data.NoEdits{}, &.empty, woods.grove(), testing.allocator, &placed);
         all.set(b, .of(placed));
+        if (b == .yellow) {
+            yellow_reach = meanReach(placed);
+            yellow_cover = coverSum(placed);
+        }
         // A rare mineral with a home there is the commonest.
         var minerals: std.EnumArray(rock.Kind, usize) = .initFill(0);
         for (placed.stones.items) |s| minerals.getPtr(s.form.mineral).* += 1;
@@ -167,7 +188,7 @@ test "each biome shows its extremes on the same ground" {
     try testing.expectEqual(0, all.get(.purple).plants);
     try testing.expect(all.get(.red).stones > 2 * plain.stones);
     try testing.expectEqual(@as([4]usize, @splat(0)), all.get(.red).shrooms);
-    try testing.expect(all.get(.yellow).shrooms[0] > 2 * plain.shrooms[0]);
+    try testing.expect(yellow_cover > plain_cover and yellow_reach > 1.4 * plain_reach);
     const old = all.get(.cyan).shrooms;
     try testing.expect(old[2] + old[3] > 3 * (plain.shrooms[2] + plain.shrooms[3]) and old[3] > 0);
 }

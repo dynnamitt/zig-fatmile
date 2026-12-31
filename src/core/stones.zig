@@ -217,7 +217,7 @@ comptime {
     // A cell `near_cells + 1` away lies at least 1.5·(near_cells + 1) hex
     // sizes from the stone's cell's centre: past the stone's own hexagon (1)
     // and `nearCell`'s reach.
-    std.debug.assert(1 + Pool.ranges.max_reach[1] / world.hex_size + touch_radius < 1.5 * (near_cells + 1));
+    std.debug.assert(1 + Pool.ranges.max_reach[1] * Traits.Stones.ranges.size[1] / world.hex_size + touch_radius < 1.5 * (near_cells + 1));
 }
 
 /// How much of `part` its stones' bases cover, by the noise at its centroid.
@@ -249,7 +249,7 @@ pub fn forPart(s: Settings, part: Part, cell: Hex, index: u8, gpa: std.mem.Alloc
     const target = cover(s, part, traits) * area;
     if (!(target > 0)) return;
     var rng = Rng.init(s.seed, cell.key(), index);
-    var placer: Placer = .{ .pool = &s.pool, .shares = shares(s, traits), .minerals = .init(s.seed, cell.key(), mineral_stream + index), .cell = cell, .index = index, .gpa = gpa, .out = out, .first = out.items.len };
+    var placer: Placer = .{ .pool = &s.pool, .shares = shares(s, traits), .size = traits.size, .minerals = .init(s.seed, cell.key(), mineral_stream + index), .cell = cell, .index = index, .gpa = gpa, .out = out, .first = out.items.len };
     try scatter.fill(&part, up, &rng, target, s.pool.attempts, s.pool.clump, &placer);
 }
 
@@ -258,6 +258,8 @@ const Placer = struct {
     pool: *const Pool,
     /// How many are of each mineral here.
     shares: std.EnumArray(rock.minerals.Kind, f32),
+    /// Times each reach drawn (`Traits.Stones.size`).
+    size: f32,
     /// Draws each stone's mineral.
     minerals: Rng,
     cell: Hex,
@@ -275,7 +277,7 @@ const Placer = struct {
 
     pub fn draw(p: *const Placer, rng: *Rng) Drawn {
         const s = p.pool;
-        const reach = s.min_reach * @exp(@log(s.max_reach / s.min_reach) * std.math.pow(f32, rng.unit(), s.small_bias));
+        const reach = p.size * s.min_reach * @exp(@log(s.max_reach / s.min_reach) * std.math.pow(f32, rng.unit(), s.small_bias));
         return .{ .reach = reach, .margin = rng.range(.{ 0, s.max_margin }) };
     }
 
@@ -283,7 +285,7 @@ const Placer = struct {
         const s = p.pool;
         const placed = p.out.items[p.first..];
         // As drawn, or once more a step smaller.
-        const reach, const at = for ([_]f32{ d.reach, @max(s.min_reach, d.reach * s.size_step) }) |reach| {
+        const reach, const at = for ([_]f32{ d.reach, @max(s.min_reach * p.size, d.reach * s.size_step) }) |reach| {
             const at = switch (spot) {
                 .beside => |b| beside: {
                     const o = placed[b.index];
