@@ -1,6 +1,5 @@
-//! Fills a part of the terrain with small things, as stones (`stones`) and
-//! infant shrooms (`shrooms`) are placed: one at a time until their bases
-//! cover a target area, or until `attempts` tries in a row fail. With odds
+//! Fills a part of the terrain with small things, as stones (`stones`) are
+//! placed: one at a time until their bases cover a target area, or until `attempts` tries in a row fail. With odds
 //! `clump` a new one is tried just clear of one already in the part, else
 //! anywhere in it: tight groups with open ground between them.
 const std = @import("std");

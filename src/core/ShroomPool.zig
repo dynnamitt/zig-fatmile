@@ -1,7 +1,7 @@
 //! Where the shrooms of one age grow and how often: the game's side of a species,
 //! whose shapes are the `shroom` library's (`Species.Look`). This one is the
-//! obstacles' (`Shroom.isObstacle`), which cells roll for; `Infants` are placed by
-//! cover (`shrooms`). `Ages` is a species' whole set.
+//! obstacles' (`Shroom.isObstacle`), which cells roll for; `Infants` stray round
+//! them (`shrooms`). `Ages` is a species' whole set.
 const std = @import("std");
 const shroom = @import("shroom");
 const ground = @import("ground.zig");
@@ -40,36 +40,31 @@ pub const ranges = .{
 };
 pub const brief = "Where shrooms of one age grow: odds per cell inside a patch, the noise levels patches lie between, slope in degrees, room under the cap in m";
 
-/// Every age in the same patches, so the obstacles stand among the infants.
+/// Every obstacle age in the same patches.
 const patch_levels: [2]f32 = .{ 0.55, 0.72 };
 
-/// Infants: small things placed part by part, like stones.
+/// Infants: strays round each youth, adult and ancient (`shrooms`).
 pub const Infants = struct {
-    /// Most of a part's area their caps cover: a sixth of the stones'.
-    max_cover: f32 = 0.0075,
-    levels: [2]f32 = patch_levels,
+    /// Most round one shroom, whatever its size; each draws `0..ring_max` alike.
+    ring_max: u32 = 12,
+    /// How far past the stem they scatter, in metres.
+    ring_scatter: f32 = 0.8,
     max_slope: f32 = 45,
     /// How far their size leans small: the size draw is `u^small_bias`.
     small_bias: f32 = 1,
     size_step: f32 = 0.6,
     /// Most clear ground one keeps round it, in metres; each draws its own.
     max_margin: f32 = 0.08,
-    /// Odds that a new one is drawn just clear of one already in its part.
-    clump: f32 = 0.8,
-    /// Failed tries in a row before a part takes no more.
-    attempts: u32 = 12,
 
     pub const ranges = .{
-        .max_cover = [2]f32{ 0, 0.1 },
-        .levels = [2]f32{ 0, 1 },
+        .ring_max = [2]f32{ 0, 24 },
+        .ring_scatter = [2]f32{ 0, 4 },
         .max_slope = [2]f32{ 0, 80 },
         .small_bias = [2]f32{ 0.2, 5 },
         .size_step = [2]f32{ 0.1, 1 },
         .max_margin = [2]f32{ 0, 1 },
-        .clump = [2]f32{ 0, 1 },
-        .attempts = [2]f32{ 1, 40 },
     };
-    pub const brief = "Where infant shrooms grow: how much ground they cover inside a patch, the noise levels patches lie between, how they clump";
+    pub const brief = "Infant shrooms round each older one: how many at most, how far past its stem in m";
 };
 
 /// One species' pools, by age.

@@ -11,8 +11,10 @@
 //! parent (`game.chunk`) a while after it loads (`tree_seeds_per_frame`, then
 //! `prop_loads_per_frame`, nearest first: new chunks load far off, in the
 //! fog), and are deleted with it; a dig keeps them, but for
-//! the ones round the dug cell. Its prop meshes: stones and shrooms each at
-//! the far level, and at the near level while the eye is close; and its
+//! the ones round the dug cell. Its decor (`core.props.isDecor`: pebbles and
+//! infant shrooms) takes no entity: it is a list kept with the chunk, drawn
+//! in the same meshes, and a dig clears it by the same rules. Its prop
+//! meshes: stones and shrooms each at the far level, and at the near level while the eye is close; and its
 //! infant shrooms while the eye is within `core.shroom_mesh.infant_distance`
 //! (`core.PropMesh.wanted`).
 //! The world has no edge within any walkable distance
@@ -72,6 +74,8 @@ const Loaded = struct {
     props: ?ecs.entity_t = null,
     /// Its undergrowth, grown and still to grow; none until `props` is set.
     sprouts: core.Sprouts = .{},
+    /// Its pebbles and infant shrooms, which have no entity; none until `props` is set.
+    decor: core.props.Placed = .{},
     /// Its props' meshes, one piece per `Kind`.
     trees: props_render.Piece = .{},
     stones: props_render.Piece = .{},
@@ -533,6 +537,9 @@ fn addProps(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     const own = try s.forest.over(chunk.coord, s.gpa, &s.planted_buf);
     // With the trees round the chunk, whose crowns may reach over it.
     try core.props.forChunk(s.seeds, &s.params, chunk, &s.edits, &s.picked, .{ .trees = s.planted_buf.items }, s.gpa, &s.placed);
+    var decor: core.props.Placed = .{};
+    errdefer decor.deinit(s.gpa);
+    try core.props.splitDecor(&s.params.stones, &s.placed, s.gpa, &decor);
     var sprouts: core.Sprouts = try .init(s.gpa, s.placed.plants.items);
     errdefer sprouts.deinit(s.gpa, grower);
     s.tree_buf.clearRetainingCapacity();
@@ -551,10 +558,12 @@ fn addProps(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
     // The props just spawned are still in the buffers.
     const trees = try s.farTrees(s.planted_buf.items[0..own], core.tree_mesh.near_distance);
     errdefer trees.unload();
+    try s.withDecor(&decor);
     try s.farMeshes(i);
     // Nothing may fail from here on: the chunk holds the meshes.
     s.loaded.items(.trees)[i] = trees;
     s.loaded.items(.sprouts)[i] = sprouts;
+    s.loaded.items(.decor)[i] = decor;
     s.loaded.items(.props)[i] = parent;
 }
 
@@ -602,14 +611,22 @@ fn farStones(s: *const TerrainStream) error{OutOfMemory}!props_render.Piece {
     return .{ .bounds = mesh.bounds(), .far = props_render.upload(mesh) };
 }
 
+/// Appends `decor`'s stones and shrooms to `placed`, after the chunk's
+/// entities, so its meshes hold both.
+fn withDecor(s: *TerrainStream, decor: *const core.props.Placed) error{OutOfMemory}!void {
+    try s.placed.stones.appendSlice(s.gpa, decor.stones.items);
+    try s.placed.shrooms.appendSlice(s.gpa, decor.shrooms.items);
+}
+
 /// What a chunk keeps of its props over a dig's reload: the parent of their
-/// entities, the trees' mesh, as no dig changes a tree, and its undergrowth with
-/// its mesh.
+/// entities, the trees' mesh, as no dig changes a tree, its undergrowth with
+/// its mesh, and its decor.
 const Kept = struct {
     parent: ?ecs.entity_t,
     trees: props_render.Piece,
     sprouts: core.Sprouts,
     undergrowth: props_render.Piece,
+    decor: core.props.Placed,
 
     /// Gives them up.
     fn drop(k: Kept, gpa: std.mem.Allocator, world: *ecs.world_t) void {
@@ -617,6 +634,8 @@ const Kept = struct {
         k.undergrowth.unload();
         var sprouts = k.sprouts;
         sprouts.deinit(gpa, grower);
+        var decor = k.decor;
+        decor.deinit(gpa);
         if (k.parent) |p| game.chunk.despawn(world, p);
     }
 };
@@ -624,11 +643,12 @@ const Kept = struct {
 /// Takes chunk `i`'s props out of it and frees their other meshes.
 /// @returns {Kept} the caller's, to give back (`keepProps`) or `drop`.
 fn takeProps(s: *TerrainStream, i: usize) Kept {
-    const kept: Kept = .{ .parent = s.loaded.items(.props)[i], .trees = s.loaded.items(.trees)[i], .sprouts = s.loaded.items(.sprouts)[i], .undergrowth = s.loaded.items(.undergrowth)[i] };
+    const kept: Kept = .{ .parent = s.loaded.items(.props)[i], .trees = s.loaded.items(.trees)[i], .sprouts = s.loaded.items(.sprouts)[i], .undergrowth = s.loaded.items(.undergrowth)[i], .decor = s.loaded.items(.decor)[i] };
     s.loaded.items(.props)[i] = null;
     s.loaded.items(.trees)[i] = .{};
     s.loaded.items(.sprouts)[i] = .{};
     s.loaded.items(.undergrowth)[i] = .{};
+    s.loaded.items(.decor)[i] = .{};
     s.blockers.remove(s.loaded.items(.coord)[i]);
     s.brush.remove(s.loaded.items(.coord)[i]);
     for (std.enums.values(Kind)) |kind| {
@@ -639,8 +659,8 @@ fn takeProps(s: *TerrainStream, i: usize) Kept {
     return kept;
 }
 
-/// After a dig of `cell`, gives reloaded chunk `i` back its prop entities
-/// and its undergrowth, but for what stands on parts touching `cell`, and
+/// After a dig of `cell`, gives reloaded chunk `i` back its prop entities,
+/// undergrowth and decor, but for what stands on parts touching `cell`, and
 /// rebuilds its far meshes from them; `update` that of an undergrowth that
 /// lost a plant.
 /// @param kept {Kept} with a `parent`.
@@ -649,6 +669,8 @@ fn keepProps(s: *TerrainStream, i: usize, kept: Kept, cell: core.Hex) error{OutO
     s.loaded.items(.props)[i] = parent;
     s.loaded.items(.trees)[i] = kept.trees;
     s.loaded.items(.sprouts)[i] = kept.sprouts;
+    const decor = &s.loaded.items(.decor)[i];
+    decor.* = kept.decor;
     const piece = &s.loaded.items(.undergrowth)[i];
     piece.* = kept.undergrowth;
     const sprouts = &s.loaded.items(.sprouts)[i];
@@ -660,10 +682,19 @@ fn keepProps(s: *TerrainStream, i: usize, kept: Kept, cell: core.Hex) error{OutO
     const cleared: Cleared = .{ .terrain = &s.terrain, .cell = cell };
     try game.chunk.despawnWhere(s.world, parent, core.Stone, s.gpa, cleared);
     try game.chunk.despawnWhere(s.world, parent, core.Shroom, s.gpa, cleared);
+    inline for (.{ &decor.stones, &decor.shrooms }) |list| {
+        var n: usize = 0;
+        for (list.items) |p| if (!cleared.picks(p)) {
+            list.items[n] = p;
+            n += 1;
+        };
+        list.items.len = n;
+    }
     try s.collect(parent, core.Tree, &s.tree_buf);
     try s.collect(parent, core.Stone, &s.placed.stones);
     try s.collect(parent, core.Shroom, &s.placed.shrooms);
     try s.blockers.set(s.loaded.items(.coord)[i], s.tree_buf.items, s.placed.shrooms.items);
+    try s.withDecor(decor);
     try s.farMeshes(i);
 }
 
@@ -690,7 +721,7 @@ fn collect(s: *TerrainStream, parent: ecs.entity_t, comptime T: type, buf: *std.
 
 /// The near mesh of the props of `kind` of loaded chunk `i`: the trees from the
 /// forest and the undergrowth from its `sprouts`, which have their shapes, the
-/// rest from their entities under `parent` (only that kind's).
+/// rest from their entities under `parent` (only that kind's) and its decor.
 fn nearMesh(s: *TerrainStream, i: usize, kind: Kind) error{OutOfMemory}!core.PropMesh {
     const parent = s.loaded.items(.props)[i].?;
     switch (kind) {
@@ -698,12 +729,15 @@ fn nearMesh(s: *TerrainStream, i: usize, kind: Kind) error{OutOfMemory}!core.Pro
         .undergrowth => return core.tree_mesh.build(s.gpa, s.loaded.items(.sprouts)[i].grown.items, s.nearTrees(), s.style()),
         .stones => {
             try s.collect(parent, core.Stone, &s.placed.stones);
+            try s.withDecor(&s.loaded.items(.decor)[i]);
             return core.stone_mesh.build(s.gpa, s.placed.stones.items, .near, s.style());
         },
-        .shrooms, .infants => {
+        // Shroom entities are obstacles only, the infants all decor.
+        .shrooms => {
             try s.collect(parent, core.Shroom, &s.placed.shrooms);
-            return core.shroom_mesh.build(s.gpa, s.placed.shrooms.items, if (kind == .infants) .infants else .near, s.style());
+            return core.shroom_mesh.build(s.gpa, s.placed.shrooms.items, .near, s.style());
         },
+        .infants => return core.shroom_mesh.build(s.gpa, s.loaded.items(.decor)[i].shrooms.items, .infants, s.style()),
     }
 }
 
@@ -752,7 +786,7 @@ pub const Target = union(enum) {
     /// No prop, and no ground or only a gap or junction; or a tree. A ray
     /// passes the undergrowth.
     nothing,
-    /// A stone or shroom, of any age.
+    /// A stone or shroom with an entity: no decor.
     prop: ecs.entity_t,
     /// The flat top of this cell.
     cell: core.Hex,
@@ -852,6 +886,7 @@ pub fn pickUp(s: *TerrainStream, prop: ecs.entity_t) error{OutOfMemory}!?core.St
         _ = stones.swapRemove(n);
         break;
     };
+    try s.withDecor(&s.loaded.items(.decor)[i]);
     const new = try s.farStones();
     errdefer new.unload();
     try s.picked.add(s.gpa, stone);
@@ -875,6 +910,8 @@ fn unload(s: *TerrainStream, i: usize) void {
     for (std.enums.values(Kind)) |kind| kind.pieces(s)[i].unload();
     var sprouts = l.sprouts;
     sprouts.deinit(s.gpa, grower);
+    var decor = l.decor;
+    decor.deinit(s.gpa);
     gen_free(l.bytes.ptr, l.bytes.len);
     s.loaded.swapRemove(i);
     s.stale = true;

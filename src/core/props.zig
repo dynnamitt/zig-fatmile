@@ -73,6 +73,37 @@ pub fn nearMesh(gpa: std.mem.Allocator, prop: anytype, style: ChunkMesh.Style) e
     };
 }
 
+/// Whether `prop`, a `Stone` or a `Shroom`, is decor: a pebble under
+/// `pool.decor_reach`, or an infant shroom. Decor takes no entity, focus or pick-up.
+pub fn isDecor(pool: *const stones.Pool, prop: anytype) bool {
+    return switch (@TypeOf(prop)) {
+        Stone => prop.form.reach < pool.decor_reach,
+        Shroom => !prop.isObstacle(),
+        else => @compileError("not a prop"),
+    };
+}
+
+/// Moves the decor of `placed` to `decor`, each list keeping its order.
+/// @param decor {*Placed} cleared first; its plants stay empty.
+pub fn splitDecor(pool: *const stones.Pool, placed: *Placed, gpa: std.mem.Allocator, decor: *Placed) error{OutOfMemory}!void {
+    decor.stones.clearRetainingCapacity();
+    decor.shrooms.clearRetainingCapacity();
+    decor.plants.clearRetainingCapacity();
+    inline for (.{ "stones", "shrooms" }) |field| {
+        const list = &@field(placed, field);
+        var kept: usize = 0;
+        for (list.items) |p| {
+            if (isDecor(pool, p)) {
+                try @field(decor, field).append(gpa, p);
+            } else {
+                list.items[kept] = p;
+                kept += 1;
+            }
+        }
+        list.items.len = kept;
+    }
+}
+
 const testing = std.testing;
 const Biome = @import("Biomes.zig").Biome;
 const Hex = @import("Hex.zig");
@@ -82,7 +113,7 @@ const test_data = @import("test_data.zig");
 
 test "among trees: no stone or shroom meets a trunk, branch or leaf, and no plant a trunk" {
     const chunk = try Chunk.parse(test_data.chunk_bytes);
-    // A thick grove of thick trunks, so both stones and shrooms meet some.
+    // A thick grove of thick trunks, so stones meet some.
     var woods: test_data.Woods = try .init(.{ .pool = .{ .trunk_margin = 0.1, .min_trunk = 1, .wood_levels = test_data.everywhere, .clump_levels = test_data.everywhere, .wood_odds = 1 } });
     defer woods.deinit();
     const grove = woods.grove();
@@ -99,7 +130,8 @@ test "among trees: no stone or shroom meets a trunk, branch or leaf, and no plan
         for (placed.stones.items) |st| try testing.expect(!g.meets(st.center, st.form.reach, st.center.y + st.form.height));
         for (placed.shrooms.items) |sh| try testing.expect(!g.meets(sh.center, sh.reach(), sh.topY()));
     }
-    try testing.expect(with[0] < without[0] and with[1] < without[1]);
+    // Since the infants stray round the older shrooms, none here stands near a trunk.
+    try testing.expect(with[0] < without[0] and with[1] <= without[1]);
 }
 
 /// Every biome with `b`'s traits, so the fixture is all of it.
@@ -130,13 +162,26 @@ test "neutral traits change nothing: the fixture's props as they were before bio
     defer placed.deinit(testing.allocator);
     try forChunk(.{}, &.neutral, chunk, test_data.NoEdits{}, &.empty, woods.grove(), testing.allocator, &placed);
     try testing.expectEqual(23, woods.list.items.len);
-    try testing.expectEqual(Counts{ .stones = 593, .shrooms = .{ 270, 5, 2, 0 }, .plants = 19 }, Counts.of(placed));
+    try testing.expectEqual(Counts{ .stones = 593, .shrooms = .{ 24, 5, 2, 0 }, .plants = 19 }, Counts.of(placed));
     // Where they stand and how big they are, all in one.
     var sums: [3]f32 = @splat(0);
     for (placed.stones.items) |s| sums[0] += s.form.reach * (s.center.x - s.center.z);
     for (placed.shrooms.items) |s| sums[1] += s.reach() * (s.center.x - s.center.z);
     for (placed.plants.items) |s| sums[2] += s.height * (s.at.x - s.at.z);
-    for (sums, [_]f32{ 604.04, -115.07, 251.75 }) |got, was| try testing.expectApproxEqAbs(was, got, 0.05);
+    for (sums, [_]f32{ 604.04, -82.00, 251.75 }) |got, was| try testing.expectApproxEqAbs(was, got, 0.05);
+}
+
+/// Sum of the stones' reach squared: how much ground they cover.
+fn coverSum(p: Placed) f32 {
+    var sum: f32 = 0;
+    for (p.stones.items) |s| sum += s.form.reach * s.form.reach;
+    return sum;
+}
+
+fn meanReach(p: Placed) f32 {
+    var sum: f32 = 0;
+    for (p.stones.items) |s| sum += s.form.reach;
+    return sum / @as(f32, @floatFromInt(p.stones.items.len));
 }
 
 test "each biome shows its extremes on the same ground" {
@@ -147,10 +192,18 @@ test "each biome shows its extremes on the same ground" {
     defer placed.deinit(testing.allocator);
     try forChunk(.{}, &.neutral, chunk, test_data.NoEdits{}, &.empty, woods.grove(), testing.allocator, &placed);
     const plain: Counts = .of(placed);
+    const plain_reach = meanReach(placed);
+    const plain_cover = coverSum(placed);
+    var yellow_reach: f32 = 0;
+    var yellow_cover: f32 = 0;
     var all: std.EnumArray(Biome, Counts) = undefined;
     for (std.enums.values(Biome)) |b| {
         try forChunk(.{}, &allAs(b), chunk, test_data.NoEdits{}, &.empty, woods.grove(), testing.allocator, &placed);
         all.set(b, .of(placed));
+        if (b == .yellow) {
+            yellow_reach = meanReach(placed);
+            yellow_cover = coverSum(placed);
+        }
         // A rare mineral with a home there is the commonest.
         var minerals: std.EnumArray(rock.Kind, usize) = .initFill(0);
         for (placed.stones.items) |s| minerals.getPtr(s.form.mineral).* += 1;
@@ -167,7 +220,7 @@ test "each biome shows its extremes on the same ground" {
     try testing.expectEqual(0, all.get(.purple).plants);
     try testing.expect(all.get(.red).stones > 2 * plain.stones);
     try testing.expectEqual(@as([4]usize, @splat(0)), all.get(.red).shrooms);
-    try testing.expect(all.get(.yellow).shrooms[0] > 2 * plain.shrooms[0]);
+    try testing.expect(yellow_cover > plain_cover and yellow_reach > 1.4 * plain_reach);
     const old = all.get(.cyan).shrooms;
     try testing.expect(old[2] + old[3] > 3 * (plain.shrooms[2] + plain.shrooms[3]) and old[3] > 0);
 }
@@ -196,4 +249,28 @@ test "a dig only takes props away, in every biome" {
             try testing.expect(left.stones.items.len <= all.stones.items.len);
         }
     }
+}
+
+test "splitDecor: pebbles and infants out, in order, nothing lost" {
+    const chunk = try Chunk.parse(test_data.chunk_bytes);
+    var placed: Placed = .{};
+    defer placed.deinit(testing.allocator);
+    try forChunk(.{}, &.neutral, chunk, test_data.NoEdits{}, &.empty, .none, testing.allocator, &placed);
+    const pool: stones.Pool = .{};
+    const n_stones = placed.stones.items.len;
+    const n_shrooms = placed.shrooms.items.len;
+    var expected: std.ArrayListUnmanaged(Stone) = .empty;
+    defer expected.deinit(testing.allocator);
+    for (placed.stones.items) |s| if (s.form.reach < pool.decor_reach) try expected.append(testing.allocator, s);
+    var decor: Placed = .{};
+    defer decor.deinit(testing.allocator);
+    try splitDecor(&pool, &placed, testing.allocator, &decor);
+    try testing.expectEqual(n_stones, placed.stones.items.len + decor.stones.items.len);
+    try testing.expectEqual(n_shrooms, placed.shrooms.items.len + decor.shrooms.items.len);
+    for (decor.stones.items) |s| try testing.expect(isDecor(&pool, s));
+    for (decor.shrooms.items) |s| try testing.expect(isDecor(&pool, s));
+    for (placed.stones.items) |s| try testing.expect(!isDecor(&pool, s));
+    for (placed.shrooms.items) |s| try testing.expect(!isDecor(&pool, s));
+    try testing.expectEqualSlices(Stone, expected.items, decor.stones.items);
+    try testing.expect(decor.stones.items.len * 10 > n_stones * 4);
 }
