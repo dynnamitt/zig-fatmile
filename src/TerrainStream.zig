@@ -606,7 +606,7 @@ fn farMeshes(s: *TerrainStream, i: usize) error{OutOfMemory}!void {
 
 /// The piece of the stones in `placed`, with its far mesh.
 fn farStones(s: *const TerrainStream) error{OutOfMemory}!props_render.Piece {
-    const mesh = try core.stone_mesh.build(s.gpa, s.placed.stones.items, .far, s.style());
+    const mesh = try core.stone_mesh.build(s.gpa, s.placed.stones.items, .far, s.style(), s.params.stones.decor_reach);
     defer mesh.deinit(s.gpa);
     return .{ .bounds = mesh.bounds(), .far = props_render.upload(mesh) };
 }
@@ -730,7 +730,7 @@ fn nearMesh(s: *TerrainStream, i: usize, kind: Kind) error{OutOfMemory}!core.Pro
         .stones => {
             try s.collect(parent, core.Stone, &s.placed.stones);
             try s.withDecor(&s.loaded.items(.decor)[i]);
-            return core.stone_mesh.build(s.gpa, s.placed.stones.items, .near, s.style());
+            return core.stone_mesh.build(s.gpa, s.placed.stones.items, .near, s.style(), s.params.stones.decor_reach);
         },
         // Shroom entities are obstacles only, the infants all decor.
         .shrooms => {

@@ -67,7 +67,7 @@ pub fn forChunk(seeds: world.Seeds, params: *const Params, chunk: Chunk, edits: 
 /// @returns {PropMesh} free with `deinit`.
 pub fn nearMesh(gpa: std.mem.Allocator, prop: anytype, style: ChunkMesh.Style) error{OutOfMemory}!PropMesh {
     return switch (@TypeOf(prop)) {
-        Stone => stone_mesh.build(gpa, &.{prop}, .near, style),
+        Stone => stone_mesh.build(gpa, &.{prop}, .near, style, 0), // only entities come here, never a pebble
         Shroom => shroom_mesh.build(gpa, &.{prop}, .closeUp(prop), style),
         else => @compileError("not a prop"),
     };
