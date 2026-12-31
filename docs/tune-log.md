@@ -172,6 +172,16 @@ Ten young species, drawn as the trees are.
 | line alpha | `render/terrain.zig`: `line_alpha` | 0.36 | one more `mix` a fragment |
 | dig arrows | `render/arrows.zig`: `pad` (0.08), `lean` (0.3), `thick` (0.16), `tip_from` (0.4), `shade` (0.4) × `ground_alpha` (0.5) / `rock_alpha` (0.7), `outline` (0.4), `rate` (0.9 Hz), `fade` (0.15), `core.dig.max_targets` (6) | 0 tris | one more varying in the terrain and prop shaders; while the shovel can dig, a circle test a fragment, and a loop over up to 6 targets inside the circle round the dug cell's face |
 
+## Ink (`core.ink`, `render/Ink.zig`), toon look only
+
+| knob | where | value | cost |
+|---|---|---|---|
+| the pass | `render/Ink.zig` | toon on and depth textures available | 0 tris; the 3D scene into an RGBA8 colour texture + a depth texture at screen size, then one full-screen draw: 5 depth and 1–3 colour reads a pixel |
+| edge | `core.ink.edge_min` | 0.05 | fragment work only |
+| width | `core.ink.near_px`, `far_px`, `thin_to` | 2 px, 1 px, 30 m | fragment work only (sample offsets) |
+| ink colour | `core.ink.shade` | 0.3 × the colour under it | none |
+| hex lines in ink | `render/terrain.zig` `inkLines` (toon) | `core.ink.shade`, solid | one more `mix` a fragment |
+
 ## Others
 
 | feature | knob | where | value | cost |
@@ -184,6 +194,16 @@ Ten young species, drawn as the trees are.
 | sky | — | `render/Sky.zig` | 2 tris | fragment cost: every uncovered pixel |
 
 ## Log
+
+### 2026-12-31: toon look: bands and ink (#85)
+
+- Bands (`core.ChunkMesh.Style.toon`): colours only, the same tris. No change.
+- Ink: one full-screen pass while the toon look is on (`render/Ink.zig`): the scene renders
+  into a screen-sized colour + depth texture pair (about 8 B a pixel), then 5 depth and up to
+  3 colour reads a pixel. One more draw call a frame. Off without depth textures. Estimated,
+  not measured (frame time not taken).
+- Terrain lines in ink: one more `mix` a fragment. Focus outline: the hull's colour uniform is
+  set each draw.
 
 ### 2026-12-31: pebbles and infants are decor, not entities (#84)
 
