@@ -27,7 +27,8 @@ keeps 3 (up to 37). The fog hides everything past `sky.fog_end` = 110 m.
 The fixture chunk, measured on 2026-12-02; stones and infants on 2026-12-21
 (before trees, which take a few of their places), trees on 2026-12-23, undergrowth on
 2026-12-25, trees again that day, by biome (91 of the chunk's cells are yellow, 36 cyan); stones and
-shrooms again on 2026-12-30, by biome, with its trees standing.
+shrooms again on 2026-12-30, by biome, with its trees standing; stones, infants and shrooms
+again on 2026-12-31 (decor), neutral, trees standing.
 
 | what | tris per unit | units in the chunk | tris in the chunk | drawn |
 |---|---|---|---|---|
@@ -38,13 +39,17 @@ shrooms again on 2026-12-30, by biome, with its trees standing.
 | trees, near, full pine needles on | 5,492 on average here | 3 | 16,477 | instead of the above |
 | undergrowth, far | 415 on average here, 540 over 19 chunks | 5 | 2,077 | sent to the fog; each shown to 100 m per m of its height |
 | undergrowth, near | 989 on average here, 1,060 over 19 chunks | 5 | 4,946 | within 15 m (+8 m kept) |
-| stones, far | 16 | 480 | 7,680 | sent to the fog; each shown to 250 × its reach |
-| stones, near | 28 | 480 | 13,440 | within 20 m (+8 m kept) |
-| shrooms, far (youth to ancient) | 48 | 13 | 624 | always, to the fog |
-| shrooms, near | 96 | 13 | 1,248 | within 20 m (+8 m kept) |
-| infant shrooms | 48 | 643 | 30,864 | within 37.5 m (+8 m kept); each shown to 250 × its cap reach |
+| stones, far (entities, reach ≥ 0.25 m) | 16 | 203 | 3,248 | sent to the fog; each shown to 250 × its reach |
+| stones, near (entities) | 28 | 203 | 5,684 | within 20 m (+8 m kept) |
+| pebbles, far (decor, reach < 0.25 m, no entity) | 16 | 388 | 6,208 | in the stones' mesh, as above |
+| pebbles, near (decor) | 28 | 388 | 10,864 | in the stones' mesh, as above |
+| shrooms, far (youth to ancient) | 48 | 7 | 336 | always, to the fog |
+| shrooms, near | 96 | 7 | 672 | within 20 m (+8 m kept) |
+| infant shrooms (decor, no entity) | 48 | 24 | 1,152 | within 37.5 m (+8 m kept); each shown to 250 × its cap reach |
 | dig burst chips | 4 per chip | 288 chips a burst | 1,152 a burst | 1.1 s per dig |
 | sky | 2 | 1 quad | 2 | always, full screen |
+
+Pebbles and infants are not flecs entities: they are in the stones' and infants' pieces all the same, so draw calls are unchanged.
 
 Draw calls per chunk: terrain up to 2 (own and seams), trees up to 2,
 undergrowth up to 2, stones up to 2 (far and near),
@@ -56,14 +61,15 @@ pair. The fixture view at the spawn point drew 23 meshes before shrooms and 38 a
 
 What each biome changes, in `Traits.biomes`; the pools below are what it changes it from.
 Props on the fixture chunk with the biome forced on all of it, trees where they stand there
-(measured). With neutral traits it has 594 stones, 271 infants, 7 older shrooms and 5 young trees.
+(measured). With neutral traits it has 591 stones (203 entities, 388 pebbles), 24 infants, 7 older shrooms and 5 young trees
+(measured, 2026-12-31; trees standing).
 
 | biome | its extremes | on the fixture chunk | cost |
 |---|---|---|---|
 | blue | `TreePose.droop` 1–12 and `TreeGrowth.air` 0.12; `Stones` `amount` 0.3, `spread` -0.12; `YoungTrees` `amount` 3, `spread` 1 m | 59 stones, 25 young trees | stones a tenth; young trees up to 5 times, the dearest of them all in a wood |
 | purple | `TreePose` `lean` 0–20°, `bend` 35–110°, `bends` 1.5–5, `air` 0.5; quartz × 15; `YoungTrees.amount` 0 | 594 stones, no young trees | the least: no undergrowth, for trees of a few more tris |
 | red | `Stones` `amount` 2, `spread` 0.04; malachite × 8; every shroom's `amount` 0 (and `droop` -1–4) | 1,427 stones, no shrooms | stones 2.4 times (+13,328 tris far), all shrooms saved |
-| yellow | `TreeGrowth.size` 0.33 (`air` 0.33); `ShroomInfant` `amount` 2, `spread` 0.05; sulphur × 12 | 828 infants | infants 3.1 times (+26,736 tris, within 37.5 m) |
+| yellow | `TreeGrowth.size` 0.33 (`air` 0.33); `Stones` `amount` 2, `size` 1.6; sulphur × 12 | 554 stones (326 entities, 228 pebbles), 25 infants | stones: 326 entities 5,216 far, 9,128 near (203: 3,248, 5,684 neutral), mean reach of all stones 1.45 × plain (0.342 / 0.235 m), stone cover (sum of reach²) 79.7 vs 40.8; no infant carpet |
 | cyan | `ShroomAncient` `amount` 10, `spread` 0.15; `ShroomAdult` `amount` 3, `spread` 0.1; `Stones` `amount` 0.5, `spread` -0.05; rhodonite × 12 | 223 stones, 14 ancients, 13 adults | far fewer stones (-5,936 far); an older shroom is 48 tris, 96 near |
 
 `Stones.amount` below 1 barely thins stones, as any part with some cover gets at least one:
@@ -131,7 +137,7 @@ Ten young species, drawn as the trees are.
 | infant draw distance | `shroom_mesh.infant_distance` = `cull_per_metre` × the largest infant cap reach | 37.5 m | how far infant meshes are built, where the size cull ends the biggest infant |
 | near/far switch | `PropMesh.near_distance` | 20 m | shared with stones |
 | near mesh kept | `PropMesh.hysteresis` | 8 m | fewer rebuilds, more memory |
-| infant density | `ShroomPool.Infants.max_cover` (0.0075), `levels` ({0.55, 0.72}), `clump` (0.8), `small_bias` (1) | 643 infants in the fixture (271 neutral) | the biggest shroom cost |
+| infant rings | `ShroomPool.Infants.ring_max` (12), `ring_scatter` (0.8 m), `small_bias` (1) | each youth, adult and ancient draws 0..`ring_max` infants at stem reach + margin + u × `ring_scatter`; 24 in the fixture (25 yellow) | 48 tris each, within 37.5 m; was the biggest shroom cost (270 neutral) |
 | obstacle shroom odds | `ShroomPool.odds` | youth 0.65, adult 0.17, ancient 0.1 | few, cheap |
 | cap tone | `Species.tone` ({0.82, 1.15}), `tone_bias` (1) | 0 tris | a colour only |
 | props per frame | `TerrainStream.prop_loads_per_frame` | 1 chunk | CPU and upload per frame, not tris |
@@ -142,8 +148,10 @@ Ten young species, drawn as the trees are.
 |---|---|---|---|
 | near level | `stone_mesh.tris(.near)` | 28 tris | per stone within `near_distance` |
 | far level | `stone_mesh.tris(.far)` | 16 tris | per stone, to the fog |
-| density | `stones.Pool.max_cover` (0.045), `levels` ({0.52, 0.72}), `clump` (0.6) | 480 stones in the fixture (594 neutral) | the biggest prop cost per chunk; an overhanging stone's whole base counts to its own part's cover |
+| density | `stones.Pool.max_cover` (0.045), `levels` ({0.52, 0.72}), `clump` (0.6) | 591 stones in the fixture, neutral (554 yellow) | the biggest prop cost per chunk; an overhanging stone's whole base counts to its own part's cover |
 | overhang | `stones.Pool.inside` | 0.5 | centre at least this × reach inside its part; lower fits bigger stones, so fewer fill the cover |
+| decor cut | `stones.Pool.decor_reach` | 0.25 m | stones below it are pebbles: 388 of 591 neutral, drawn in the same pieces, but no entity, focus, outline or pick-up (CPU, not tris) |
+| size by biome | `Traits.Stones.size` | yellow 1.6 | × `min_reach` and `max_reach`: bigger, so fewer pebbles, same tris per stone |
 | sizes | `stones.Pool.min_reach`, `max_reach`, `small_bias` | 0.12 m, 0.6 m, 1.5 | smaller stones: more of them for the same cover |
 | draw distance | `PropMesh.far_distance` = `sky.fog_end` | 110 m | far mesh sent to the fog |
 | size cull | `PropMesh.cull_per_metre` (250), `max_size` (1 m) | stone shown to 250 × reach (min about 30 m); those of 0.44 m and up reach the fog | 0 B a vertex (alpha byte); vertices still sent, fragments saved |
@@ -169,13 +177,30 @@ Ten young species, drawn as the trees are.
 | feature | knob | where | value | cost |
 |---|---|---|---|---|
 | dig burst chips | chips a burst | `DigBurst.n_chips` | 288 × 4 tris | immediate mode, rebuilt every frame while alive |
-| focus outline | sticker tris (O key) | `core.Sticker` (`max_turn` 30°) + `props.nearMesh` | border: the silhouette's corners + up to 10 a piece (a shroom has 2); redraw: stone 28, shroom 96, infant 48 | immediate mode, rebuilt every frame; one more draw for the redraw |
-| focus outline | hull tris | `core.Hull` (`stone_mesh.tris(.near)` + `floor_tris`; `shroom_mesh.tris`) | stone 32, shroom 96, infant 48 | one draw while a prop is in focus |
+| focus outline | sticker tris (O key) | `core.Sticker` (`max_turn` 30°) + `props.nearMesh` | border: the silhouette's corners + up to 10 a piece (a shroom has 2); redraw: stone 28, shroom 96 | immediate mode, rebuilt every frame; one more draw for the redraw |
+| focus outline | hull tris | `core.Hull` (`stone_mesh.tris(.near)` + `floor_tris`; `shroom_mesh.tris`) | stone 32, shroom 96 | one draw while a prop is in focus |
 | focus outline | width | `render/outline.zig`: `width` | 0.005 of the distance | fragments only |
 | dig burst chips | lifetime | `DigBurst.lifetime` | 1.1 s | how long the cost lasts |
 | sky | — | `render/Sky.zig` | 2 tris | fragment cost: every uncovered pixel |
 
 ## Log
+
+### 2026-12-31: pebbles and infants are decor, not entities (#84)
+
+- Stones under `stones.Pool.decor_reach` (0.25 m) and infant shrooms are kept per chunk
+  (`TerrainStream` `Loaded.decor`), not as flecs entities. They are in the same `stones` and
+  `infants` pieces: draw calls are unchanged, tris per prop too. Neutral fixture: 591 stones,
+  of which 203 entities and 388 pebbles. Measured.
+- Infants: the carpet is gone; each youth, adult and ancient draws 0..`ShroomPool.Infants.ring_max`
+  (12) of them at stem reach + margin + u × `ring_scatter` (0.8 m). Neutral fixture 270 → 24
+  infants (far 12,960 → 1,152 tris). `ShroomInfant` now scales `ring_max` and `spread` adds to
+  `ring_scatter`. `max_cover`, `levels`, `clump` and `attempts` of `Infants` are gone. Measured.
+- Yellow: no infant carpet; stones `amount` 2, `Traits.Stones.size` 1.6. Fixture, yellow
+  everywhere: infants 828 → 25 (far 39,744 → 1,200 tris); stones 591 → 554, with 326 entities
+  (far 5,216, near 9,128) and 228 pebbles (far 3,648, near 6,384); mean reach of all stones 1.45 × plain
+  (0.342 / 0.235 m) and stone cover (sum of reach²) 79.7 vs 40.8 neutral. Measured.
+- Entities and decor on the neutral fixture, tris far / near: stone entities 3,248 / 5,684,
+  pebbles 6,208 / 10,864, infants 1,152, shrooms 336 / 672. Measured.
 
 ### 2026-12-30: two to four extremes a biome
 
