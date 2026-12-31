@@ -8,7 +8,7 @@
 const std = @import("std");
 const geom = @import("geom");
 const Form = @import("Form.zig");
-const minerals = @import("minerals.zig");
+const Material = @import("Material.zig");
 const Lod = geom.Lod;
 const Vec3 = geom.Vec3;
 
@@ -28,9 +28,8 @@ pub fn tris(lod: Lod) usize {
 /// @param w {anytype} takes them, each corner a point in the world:
 ///   `fn band(lo: [6]Vec3, hi: [6]Vec3, color: u32) void`, the 12 between two rings;
 ///   `fn tri(corners: [3]Vec3, color: u32) void`.
-/// @param ground {u32} the ground's colour under it.
-pub fn write(w: anytype, f: Form, center: Vec3, ground: u32, lod: Lod) void {
-    const c = minerals.of(f.mineral).material.on(ground);
+/// @param c {Material.Colors} its colours, as its mineral's `Material.on` the ground gives them.
+pub fn write(w: anytype, f: Form, center: Vec3, c: Material.Colors, lod: Lod) void {
     const base = f.ring(center, .base);
     const top = f.ring(center, .top);
     switch (lod) {
@@ -49,7 +48,7 @@ const testing = std.testing;
 test "any writer gets `tris` tris, from the base to the top" {
     for (std.enums.values(Lod)) |lod| {
         var p: geom.Probe = .{};
-        write(&p, .forTest(0.5, 0.3), .{ .x = 3, .y = 2, .z = -1 }, 0xFFFFFFFF, lod);
+        write(&p, .forTest(0.5, 0.3), .{ .x = 3, .y = 2, .z = -1 }, .{ .side = 0, .bevel = 0, .top = 0 }, lod);
         try testing.expectEqual(tris(lod), p.tris);
         try testing.expectApproxEqAbs(2, p.lo, 1e-6);
         try testing.expectApproxEqAbs(2.3, p.hi, 1e-6);
