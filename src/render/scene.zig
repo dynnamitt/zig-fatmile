@@ -9,6 +9,7 @@ const Sky = @import("Sky.zig");
 const chips = @import("chips.zig");
 const props = @import("props.zig");
 const Outline = @import("outline.zig").Outline;
+const Ink = @import("Ink.zig");
 const ecs = @import("zflecs");
 
 const p = game.player;
@@ -44,13 +45,25 @@ pub fn viewThrough(v: p.View, at: rl.Vector2) p.View {
 /// them, the dig bursts' chips at their age `alpha` of the way into the
 /// current step, then the sky behind them and the `outline` round the prop
 /// in focus, all through `view`; dig arrows on `dig_face`, over the terrain
-/// and the stones.
+/// and the stones. With `toon`, inked (`Ink.zig`) where the GPU allows.
 /// @returns {usize} how many terrain and prop meshes were drawn.
-pub fn draw(view: p.View, sky: Sky, pieces: []const terrain.Piece, material: terrain.Material, stone_pieces: []const props.Piece, other_pieces: []const []const props.Piece, prop_material: props.Material, outline: Outline, world: *ecs.world_t, alpha: f32, dig_face: ?core.dig.Face) usize {
+pub fn draw(view: p.View, sky: Sky, pieces: []const terrain.Piece, material: terrain.Material, stone_pieces: []const props.Piece, other_pieces: []const []const props.Piece, prop_material: props.Material, outline: Outline, world: *ecs.world_t, alpha: f32, dig_face: ?core.dig.Face, toon: bool, ink: *Ink) usize {
     const height = @max(0, view.eye.y);
     const near_plane = @max(near, height * near_per_height);
-    rl.gl.rlSetClipPlanes(near_plane, far + height); // read by beginMode3D
+    const far_plane = far + height;
+    const inked = toon and ink.begin();
+    prop_material.setFoliageMark(inked);
+    const n = draw3D(view, sky, pieces, material, stone_pieces, other_pieces, prop_material, outline, world, alpha, dig_face, near_plane, far_plane, inked);
+    if (inked) ink.end(near_plane, far_plane);
+    return n;
+}
+
+fn draw3D(view: p.View, sky: Sky, pieces: []const terrain.Piece, material: terrain.Material, stone_pieces: []const props.Piece, other_pieces: []const []const props.Piece, prop_material: props.Material, outline: Outline, world: *ecs.world_t, alpha: f32, dig_face: ?core.dig.Face, near_plane: f32, far_plane: f32, inked: bool) usize {
+    rl.gl.rlSetClipPlanes(near_plane, far_plane); // read by beginMode3D
     rl.beginMode3D(camera(view));
+    // Foliage's alpha 0 is a mark for the ink, not a blend; endMode3D flushes rlgl's batch first.
+    if (inked) rl.gl.rlDisableColorBlend();
+    defer if (inked) rl.gl.rlEnableColorBlend();
     defer rl.endMode3D();
     const view_proj = glsl.viewProj();
     const frustum = terrain.frustumOf(view_proj);

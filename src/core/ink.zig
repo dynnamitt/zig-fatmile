@@ -2,8 +2,8 @@
 //! buffer. Its shader mirrors `edge`.
 const std = @import("std");
 
-/// Inked where `edge` exceeds this.
-pub const edge_min: f32 = 0.3;
+/// Inked where `edge` is further than this from 0 (`inks`).
+pub const edge_min: f32 = 0.05;
 /// Line width in pixels: `near_px` at the eye, thinning to `far_px` at
 /// `thin_to` metres.
 pub const near_px: f32 = 2;
@@ -20,9 +20,17 @@ pub const shade: f32 = 0.3;
 /// @param a {f32} depth of the sample on one side, > 0.
 /// @param c {f32} depth at the pixel, > 0.
 /// @param b {f32} depth of the sample on the other side, > 0.
-/// @returns {f32} inked when above `edge_min`.
+/// @returns {f32} the near side when above `edge_min`, the far side when
+///   below `-edge_min`.
 pub fn edge(a: f32, c: f32, b: f32) f32 {
     return 2 - c / a - c / b;
+}
+
+/// Whether the pixel at depth `c`, between `a` and `b`, is inked: on
+/// either side of a silhouette, so the line shows against both.
+/// @returns {bool} `edge` further than `edge_min` from 0.
+pub fn inks(a: f32, c: f32, b: f32) bool {
+    return @abs(edge(a, c, b)) > edge_min;
 }
 
 test "a plane never inks, however slanted" {
@@ -33,10 +41,14 @@ test "a plane never inks, however slanted" {
     }
 }
 
-test "the near side of a silhouette inks, the far side doesn't" {
+test "both sides of a silhouette ink, and tell which they are" {
     try testing.expect(edge(10, 10, 100) > edge_min); // on the trunk, sky behind
-    try testing.expect(edge(10, 100, 100) < 0); // on the sky beside it
-    try testing.expect(edge(10, 10, 10.5) < edge_min); // a slight crease
+    try testing.expect(edge(10, 100, 100) < -edge_min); // on the sky beside it
+    try testing.expect(inks(10, 10, 11) and inks(10, 11, 11)); // a stone 10% in front of the ground
+}
+
+test "a slight crease doesn't ink" {
+    try testing.expect(!inks(10, 10, 10.2));
 }
 
 const testing = std.testing;
