@@ -55,6 +55,25 @@ pub fn partAt(c: *const CellParts, x: f32, z: f32) ?u8 {
     return null;
 }
 
+/// A spot of ground: the cell and its part it is on, its height as generated.
+pub const Ground = struct { cell: Hex, part: u8, at: Vec3, slope: f32 };
+
+/// The chunk's own ground under `xz`, or null where it is another's, or nobody's:
+/// the seams between chunks.
+/// @param edits {anytype} has `fn original(Hex) ?f32` (`Edits`).
+pub fn groundAt(hex_size: f32, chunk: Chunk, edits: anytype, xz: [2]f32) ?Ground {
+    // A gap belongs to one of the cells it lies between.
+    const home = Hex.fromWorld(xz[0], xz[1], hex_size);
+    for ([_]Hex{home} ++ home.neighbors()) |cell| {
+        const i = chunk.cellIndex(cell) orelse continue;
+        const c: CellParts = .of(hex_size, chunk, i, edits);
+        const k = c.partAt(xz[0], xz[1]) orelse continue;
+        const n = c.parts[k].normal();
+        return .{ .cell = cell, .part = k, .at = .{ .x = xz[0], .y = c.parts[k].heightAt(n, xz[0], xz[1]), .z = xz[1] }, .slope = Part.tanSlope(n) };
+    }
+    return null;
+}
+
 const testing = std.testing;
 const test_data = @import("test_data.zig");
 const world = @import("world.zig");

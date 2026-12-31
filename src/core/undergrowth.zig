@@ -206,7 +206,7 @@ pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, grove: trees.Grove, o
     for (grove.trees) |t| {
         var spots: Spots = .init(&s, t.tree);
         while (spots.next()) |spot| {
-            const ground = groundAt(s, chunk, edits, spot.xz) orelse continue;
+            const ground = CellParts.groundAt(s.hex_size, chunk, edits, spot.xz) orelse continue;
             if (ground.cell.distance(.zero) <= spawn_clear_rings) continue;
             var rng = spot.rng;
             var p = plantOn(s, t, ground, &rng) orelse continue;
@@ -286,26 +286,8 @@ const Spots = struct {
     }
 };
 
-/// A spot of ground: the cell and its part it is on, its height as generated.
-const Ground = struct { cell: Hex, part: u8, at: Vec3, slope: f32 };
-
-/// The chunk's own ground under `xz`, or null where it is another's, or nobody's:
-/// the seams between chunks.
-fn groundAt(s: Settings, chunk: Chunk, edits: anytype, xz: [2]f32) ?Ground {
-    // A gap belongs to one of the cells it lies between.
-    const home = Hex.fromWorld(xz[0], xz[1], s.hex_size);
-    for ([_]Hex{home} ++ home.neighbors()) |cell| {
-        const i = chunk.cellIndex(cell) orelse continue;
-        const c: CellParts = .of(s.hex_size, chunk, i, edits);
-        const k = c.partAt(xz[0], xz[1]) orelse continue;
-        const n = c.parts[k].normal();
-        return .{ .cell = cell, .part = k, .at = .{ .x = xz[0], .y = c.parts[k].heightAt(n, xz[0], xz[1]), .z = xz[1] }, .slope = Part.tanSlope(n) };
-    }
-    return null;
-}
-
 /// The plant drawn for a spot by tree `by`, as tall as it would be under open sky.
-fn plantOn(s: Settings, by: trees.Planted, g: Ground, rng: *Rng) ?Plant {
+fn plantOn(s: Settings, by: trees.Planted, g: CellParts.Ground, rng: *Rng) ?Plant {
     const species = s.speciesAt(by.shape.species, g.at, g.slope, rng.unit()) orelse return null;
     const kind = kindOf(species);
     // The young don't outgrow the old: this matters by small trees only.

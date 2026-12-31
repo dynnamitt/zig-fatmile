@@ -50,13 +50,13 @@ pub const Stones = struct {
 };
 
 pub const ShroomInfant = struct {
-    /// Times how much of the ground they cover (`ShroomPool.Infants.max_cover`).
+    /// Times the most round one shroom (`ShroomPool.Infants.ring_max`, rounded).
     amount: f32 = 1,
-    /// How far they spread past their patches (`widened`).
+    /// Metres added to how far they scatter (`ShroomPool.Infants.ring_scatter`).
     spread: f32 = 0,
 
-    pub const ranges = patches;
-    pub const brief = "Infant shrooms: amount x the pool's max_cover, spread shifts its noise levels";
+    pub const ranges = .{ .amount = [2]f32{ 0, 6 }, .spread = [2]f32{ -0.8, 3 } };
+    pub const brief = "Infant shrooms: amount x the pool's ring_max, spread m added to its ring_scatter";
 };
 
 pub const ShroomYouth = struct {

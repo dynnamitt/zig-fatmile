@@ -2,8 +2,8 @@
 //!
 //! The game's own noise (`Settings.noise`, an `Fbm` like the stones', with
 //! its own seed) gives a `level` in `0..1` everywhere: 0 outside a patch,
-//! rising to 1 inside. Every age grows only in patches, so the obstacles
-//! stand among the infants.
+//! rising to 1 inside. Youth, adults and ancients grow only in patches, and
+//! the infants round them.
 //!
 //! **Youth, adults and ancients** (`placeObstacles`): each cell rolls once per age, at
 //! `ShroomPool.odds` × the level at its centre, and takes the oldest age
@@ -20,17 +20,20 @@
 //! one stands wholly under the older's cap; the older wins, then the one
 //! met first.
 //!
-//! **Infants** are placed part by part like stones (`stones.forPart`): the
-//! level at a part's centroid sets how much of it they cover, up to
-//! `ShroomPool.Infants.max_cover`, in tight troops (`clump`). They keep clear of the part's
-//! stones and of every obstacle: its stem, and its cap unless they fit
-//! under it. Stones under an obstacle's stem or cap go, and so do stones
-//! hanging over (`stones.hangsOver`) onto an infant of another part: an
-//! infant never depends on another part's stones, so a dig, which clears
+//! **Infants** (`strays`) stray round every youth, adult and ancient: each
+//! draws `0..ShroomPool.Infants.ring_max` of them, whatever its size, at
+//! random angles, `ring_scatter` at most past its stem (and their own margin).
+//! One stands wholly inside a part no steeper than `max_slope`, clear of the
+//! part's stones and infants, of every obstacle (its stem, and its cap unless
+//! it fits under it) and of the trunks; a spot that fails is tried once
+//! smaller, then given up. Stones under an obstacle's stem or cap go, and so
+//! do stones hanging over (`stones.hangsOver`) onto an infant of another part:
+//! an infant never depends on another part's stones, so a dig, which clears
 //! such a stone (`stones.clears`), can't add one.
 //!
-//! A biome changes each age's odds or cover, and how far its patches spread
-//! (`Traits`), whatever the species.
+//! A biome changes each obstacle age's odds and how far its patches spread,
+//! and how many infants stray round one and how far (`Traits`, of the
+//! obstacle's cell), whatever the species.
 //!
 //! Trees (`trees`) stand first: no shroom meets a trunk, and an obstacle's cap
 //! keeps under what hangs over it. (Infants are lower than any branch.)
@@ -38,10 +41,12 @@
 //! **Digs only take shrooms away.** Obstacles are placed on the ground as
 //! generated: every part a dug cell touches is put back at the cell's
 //! `Edits.original` height first. So a dig never moves or adds one, and
-//! infants and stones are checked against the same set. Then, as for
-//! stones, a shroom whose part touches a dug cell is dropped, and `clearedBy`
-//! names the ones a new dig clears. Every draw is seeded by `Settings.noise.seed`
-//! and a cell (and part), so a chunk built again gives the same shrooms.
+//! infants and stones are checked against the same set, and an obstacle dug
+//! away keeps its infants. Then, as for stones, a shroom whose part touches a
+//! dug cell is dropped, and `clearedBy` names the ones a new dig clears. Each
+//! infant draws from a stream of its own and keeps clear of its own part's
+//! alone, so one dropped moves no other. Every draw is seeded by
+//! `Settings.noise.seed` and a cell, so a chunk built again gives the same shrooms.
 const std = @import("std");
 const CellParts = @import("CellParts.zig");
 const Chunk = @import("Chunk.zig");
@@ -56,7 +61,6 @@ const Stone = @import("Stone.zig");
 const Terrain = @import("Terrain.zig");
 const Traits = @import("Traits.zig");
 const Vec3 = @import("geom").Vec3;
-const scatter = @import("scatter.zig");
 const Grove = @import("trees.zig").Grove;
 const world = @import("world.zig");
 const Form = @import("shroom").Form;
@@ -78,8 +82,7 @@ pub const Settings = struct {
     species: Species.Kind = .steinsopp,
     /// The species' own numbers, by age.
     pools: ShroomPool.Ages = .of(.steinsopp),
-    /// What each biome changes: for an infant that of its part, for an
-    /// obstacle that of its cell.
+    /// What each biome changes: that of an obstacle's cell, for its infants too.
     land: Traits.Map = .{},
     /// Ground kept between a stem and its part's edges, or anything else.
     stem_margin: f32 = 0.1,
@@ -93,10 +96,6 @@ pub const Settings = struct {
     }
 };
 
-/// Slack on a clumped infant's distance, as for stones.
-const clump_slack: f32 = 1e-3;
-/// A regular hexagon's area over its reach squared.
-const hexagon_area: f32 = 1.5 * std.math.sqrt(3.0);
 /// The ages that `placeObstacles` places, oldest first: the order cells roll and
 /// conflicts resolve in.
 pub const obstacle_ages = [_]Age{ .ancient, .adult, .youth };
@@ -132,8 +131,7 @@ pub fn obstacleRng(s: Settings, cell: Hex) Rng {
 /// @param grove {Grove} the trees over the chunk.
 /// @param obstacles {[]const Shroom} its obstacles, as `placeObstacles` gives them.
 /// @param stone_list {*std.ArrayListUnmanaged(Stone)} the chunk's stones,
-///   as `stones.forChunk` gives them with the same edits: cell by cell,
-///   part by part.
+///   as `stones.forChunk` gives them with the same edits.
 pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, grove: Grove, obstacles: []const Shroom, stone_list: *std.ArrayListUnmanaged(Stone), gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Shroom)) error{OutOfMemory}!void {
     var kept: usize = 0;
     for (stone_list.items) |st| {
@@ -148,21 +146,8 @@ pub fn forChunk(s: Settings, chunk: Chunk, edits: anytype, grove: Grove, obstacl
         if (!touches(s, chunk, b.cell, b.part, edits)) try out.append(gpa, b);
     }
 
-    // The stones come part by part: each part's are the next run of them.
-    const all = stone_list.items;
-    var next: usize = 0;
-    for (chunk.cells, 0..) |c, i| {
-        const cell = c.hex();
-        const tris = chunk.cellTris(i);
-        for (0..Part.per_cell) |k| {
-            const from = next;
-            while (next < all.len and all[next].cell.eql(cell) and all[next].part == k) next += 1;
-            const part: Part = .of(tris, @intCast(k));
-            if (part.touchesEdit(s.hex_size, edits)) continue;
-            try infants(s, part, cell, @intCast(k), all[from..next], obstacles, grove, gpa, out);
-        }
-    }
-    std.debug.assert(next == all.len);
+    const first = out.items.len;
+    for (obstacles) |b| try strays(s, chunk, edits, b, stone_list.items, obstacles, grove, gpa, out, first);
 
     kept = 0;
     for (stone_list.items) |st| {
@@ -355,79 +340,55 @@ comptime {
     for (Species.steinsopp.ages.values) |a| std.debug.assert(a.cap_reach[1] <= 1.5 * world.hex_size);
 }
 
-/// Appends one part's infants to `out` (`scatter.fill`).
-/// @param part {Part} as it is now: it touches no edited cell.
-/// @param part_stones {[]const Stone} the part's stones.
+/// Appends the infants round obstacle `b` to `out`, but those on a part touching
+/// an edit. Each spot draws from a stream of its own, and an infant keeps clear
+/// of its own part's stones and infants alone, so one left out moves no other.
+/// @param all_stones {[]const Stone} the chunk's stones.
 /// @param obstacles {[]const Shroom} every obstacle of the chunk (`placeObstacles`).
-fn infants(s: Settings, part: Part, cell: Hex, index: u8, part_stones: []const Stone, obstacles: []const Shroom, grove: Grove, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Shroom)) error{OutOfMemory}!void {
-    const up = part.normal();
+/// @param first {usize} the chunk's first infant in `out`.
+fn strays(s: Settings, chunk: Chunk, edits: anytype, b: Shroom, all_stones: []const Stone, obstacles: []const Shroom, grove: Grove, gpa: std.mem.Allocator, out: *std.ArrayListUnmanaged(Shroom), first: usize) error{OutOfMemory}!void {
     const pool = &s.pools.infant;
-    if (!s.pools.grows(.infant, up)) return;
-    const area = part.fan()[part.n - 3];
-    if (!(area > 0)) return;
-    const mid = part.centroid();
-    const here = s.land.ofPart(cell, index).shroom(.infant);
-    const target = s.noise.level(Traits.widened(pool.levels, here.spread), mid.x, mid.z) * pool.max_cover * here.amount * area;
-    if (!(target > 0)) return;
-    var rng = Rng.init(s.noise.seed, cell.key(), index);
-    var placer: InfantPlacer = .{ .s = &s, .cell = cell, .index = index, .stones = part_stones, .obstacles = obstacles, .grove = grove, .gpa = gpa, .out = out, .first = out.items.len };
-    try scatter.fill(&part, up, &rng, target, pool.attempts, pool.clump, &placer);
+    const here = s.land.at(b.cell).shroom(.infant);
+    // After the obstacle's own stream.
+    var rng: Rng = .init(s.noise.seed, b.cell.key(), Part.per_cell + 1);
+    const most: u32 = @intFromFloat(@round(@as(f32, @floatFromInt(pool.ring_max)) * here.amount));
+    const scatter = @max(0, pool.ring_scatter + here.spread);
+    for (0..rng.index(most + 1)) |_| {
+        var spot: Rng = .{ .inner = .init(rng.inner.next()) };
+        const size = std.math.pow(f32, spot.unit(), pool.small_bias);
+        const margin = spot.range(.{ 0, pool.max_margin });
+        const angle = spot.range(.{ 0, std.math.tau });
+        const d = b.form.stem_reach + margin + spot.unit() * scatter;
+        const xz: [2]f32 = .{ b.center.x + d * @cos(angle), b.center.z + d * @sin(angle) };
+        const g = CellParts.groundAt(s.hex_size, chunk, edits, xz) orelse continue;
+        const part: Part = .ofCell(chunk, g.cell, g.part);
+        if (part.touchesEdit(s.hex_size, edits)) continue;
+        const n = part.normal();
+        if (!s.pools.grows(.infant, n)) continue;
+        const edges = part.inward(n);
+        const m = for ([_]f32{ size, size * pool.size_step }) |sz| {
+            const m: Measures = .draw(s.species, .infant, sz, &spot);
+            const reach = m.reach();
+            if (part.insideBy(&edges, g.at, reach) and clear(g, reach, margin, all_stones, out.items[first..]) and
+                !blocked(s, obstacles, g.at, reach, g.at.y + m.top) and !grove.atTrunk(g.at, reach)) break m;
+        } else continue;
+        try out.append(gpa, make(s, .infant, g.cell, g.part, g.at, n, m, &spot) orelse continue);
+    }
 }
 
-/// Places one part's infants for `scatter.fill`.
-const InfantPlacer = struct {
-    s: *const Settings,
-    cell: Hex,
-    index: u8,
-    stones: []const Stone,
-    obstacles: []const Shroom,
-    grove: Grove,
-    gpa: std.mem.Allocator,
-    out: *std.ArrayListUnmanaged(Shroom),
-    /// The part's first infant in `out`.
-    first: usize,
-
-    const Drawn = struct { size: f32, margin: f32 };
-
-    pub fn count(p: *const InfantPlacer) usize {
-        return p.out.items.len - p.first;
+/// Whether an infant at `g` of `reach` and `margin` keeps clear of the stones
+/// and infants on its part.
+fn clear(g: CellParts.Ground, reach: f32, margin: f32, all_stones: []const Stone, infants: []const Shroom) bool {
+    for (all_stones) |o| {
+        if (o.part != g.part or !o.cell.eql(g.cell)) continue;
+        if (g.at.sub(o.center).length() < reach + o.form.reach + @max(margin, o.margin)) return false;
     }
-
-    pub fn draw(p: *const InfantPlacer, rng: *Rng) Drawn {
-        const pool = &p.s.pools.infant;
-        const size = std.math.pow(f32, rng.unit(), pool.small_bias);
-        return .{ .size = size, .margin = rng.range(.{ 0, pool.max_margin }) };
+    for (infants) |o| {
+        if (o.part != g.part or !o.cell.eql(g.cell)) continue;
+        if (g.at.sub(o.center).length() < reach + o.reach() + margin) return false;
     }
-
-    pub fn place(p: *InfantPlacer, rng: *Rng, drawn: Drawn, spot: scatter.Spot, plane: *const scatter.Plane) error{OutOfMemory}!?f32 {
-        const s = p.s;
-        const placed = p.out.items[p.first..];
-        const m, const at = for ([_]f32{ drawn.size, drawn.size * s.pools.infant.size_step }) |sz| {
-            const m: Measures = .draw(s.species, .infant, sz, rng);
-            const reach = m.reach();
-            const at = switch (spot) {
-                .beside => |b| placed[b.index].center.add(b.dir.scale(placed[b.index].reach() + reach + drawn.margin + clump_slack)),
-                .at => |at| at,
-            };
-            if (plane.part.insideBy(&plane.edges, at, reach) and p.clear(at, reach, drawn.margin) and
-                !blocked(s.*, p.obstacles, at, reach, at.y + m.top) and !p.grove.atTrunk(at, reach)) break .{ m, at };
-        } else return null;
-        try p.out.append(p.gpa, make(s.*, .infant, p.cell, p.index, at, plane.up, m, rng) orelse return null);
-        return hexagon_area * m.cap_reach * m.cap_reach;
-    }
-
-    /// Whether an infant at `at` of `reach` and `margin` keeps clear of the
-    /// part's stones and the infants already in it.
-    fn clear(p: *const InfantPlacer, at: Vec3, reach: f32, margin: f32) bool {
-        for (p.stones) |o| {
-            if (at.sub(o.center).length() < reach + o.form.reach + @max(margin, o.margin)) return false;
-        }
-        for (p.out.items[p.first..]) |o| {
-            if (at.sub(o.center).length() < reach + o.reach() + margin) return false;
-        }
-        return true;
-    }
-};
+    return true;
+}
 
 const testing = std.testing;
 const test_data = @import("test_data.zig");
@@ -461,16 +422,13 @@ fn buildBy(params: *const Params, chunk: Chunk, edits: anytype) !Placed {
     return p;
 }
 
-test "rarity: infants' patches are common, then youth, adults, ancients" {
+test "rarity: youth are common, then adults, ancients" {
     const s: Settings = .{};
     // 40 chunks' worth of cells.
     var buf: [Hex.rangeCount(40)]Hex = undefined;
     const cells = Hex.spiral(.zero, 40, &buf);
     var first: [obstacle_ages.len]f32 = @splat(0);
-    var patch: f32 = 0;
     for (cells) |c| {
-        const at = c.toWorld(s.hex_size);
-        if (s.noise.level(s.pools.infant.levels, at[0], at[1]) > 0) patch += 1;
         var rng = obstacleRng(s, c);
         for (rolls(s, c, &rng), 0..) |r, k| if (r) {
             first[k] += 1;
@@ -478,8 +436,6 @@ test "rarity: infants' patches are common, then youth, adults, ancients" {
         };
     }
     const per_chunk = @as(f32, @floatFromInt(Hex.rangeCount(s.chunk_radius))) / @as(f32, @floatFromInt(cells.len));
-    // In patches: some open ground, mostly not.
-    try testing.expect(patch / @as(f32, @floatFromInt(cells.len)) > 0.1 and patch / @as(f32, @floatFromInt(cells.len)) < 0.5);
     const youth = first[2] * per_chunk;
     const adult = first[1] * per_chunk;
     const ancient = first[0] * per_chunk;
@@ -554,8 +510,89 @@ test "the fixture's shrooms: the same each build, where their rules allow" {
     for (a.shrooms.items) |sh| if (sh.isObstacle()) try obstacles.append(testing.allocator, sh);
     for (a.stones.items) |st| try testing.expect(!blocked(s, obstacles.items, st.center, st.form.reach, st.center.add(st.form.up.scale(st.form.height)).y));
     for (a.shrooms.items) |sh| if (!sh.isObstacle()) try testing.expect(!blocked(s, obstacles.items, sh.center, sh.reach(), sh.topY()));
-    try testing.expect(counts[0] > 20);
     try testing.expect(counts[1] + counts[2] + counts[3] > 2);
+}
+
+test "infants cluster round obstacles: at most ring_max each, near a stem" {
+    const chunk = try Chunk.parse(test_data.chunk_bytes);
+    var a = try build(chunk, NoEdits{});
+    defer a.deinit(testing.allocator);
+    const s: Settings = .{};
+    const pool = &s.pools.infant;
+    var obstacles: std.ArrayListUnmanaged(Shroom) = .empty;
+    defer obstacles.deinit(testing.allocator);
+    for (a.shrooms.items) |sh| if (sh.isObstacle()) try obstacles.append(testing.allocator, sh);
+    var n: usize = 0;
+    for (a.shrooms.items) |sh| {
+        if (sh.isObstacle()) continue;
+        n += 1;
+        try testing.expect(!blocked(s, obstacles.items, sh.center, sh.reach(), sh.topY()));
+        for (obstacles.items) |b| {
+            if (b.center.planDistance(sh.center) <= b.form.stem_reach + pool.max_margin + pool.ring_scatter + sh.reach()) break;
+        } else return error.TestUnexpectedResult;
+    }
+    try testing.expect(n > 0 and n <= pool.ring_max * obstacles.items.len);
+}
+
+test "an infant's parent dug away keeps its strays" {
+    const chunk = try Chunk.parse(test_data.chunk_bytes);
+    var plain = try build(chunk, NoEdits{});
+    defer plain.deinit(testing.allocator);
+    const s: Settings = .{};
+    const parent = for (plain.shrooms.items) |sh| {
+        if (sh.isObstacle()) break sh;
+    } else return error.TestUnexpectedResult;
+    const height = chunk.cells[chunk.cellIndex(parent.cell).?].height;
+    const dug, const cells, const tris = try dugCopy(chunk, parent.cell, 1);
+    defer testing.allocator.free(cells);
+    defer testing.allocator.free(tris);
+    const edit: OneDig = .{ .cell = parent.cell, .height = height };
+    var after = try build(dug, edit);
+    defer after.deinit(testing.allocator);
+    // Each list's infants off the dug parts are in the other.
+    var kept: usize = 0;
+    for ([_][]const Shroom{ plain.shrooms.items, after.shrooms.items }, [_][]const Shroom{ after.shrooms.items, plain.shrooms.items }) |from, in| {
+        for (from) |sh| {
+            if (sh.isObstacle() or touches(s, chunk, sh.cell, sh.part, edit)) continue;
+            kept += 1;
+            for (in) |o| {
+                if (std.meta.eql(o, sh)) break;
+            } else return error.TestUnexpectedResult;
+        }
+    }
+    try testing.expect(kept > 0);
+}
+
+test "shrooms keep clear of trunks: an obstacle's and an infant's spot taken by one" {
+    const chunk = try Chunk.parse(test_data.chunk_bytes);
+    var plain = try build(chunk, NoEdits{});
+    defer plain.deinit(testing.allocator);
+    // An infant out of reach of every obstacle's cap, and an obstacle of another cell.
+    const thin = 0.05;
+    const stray = for (plain.shrooms.items) |sh| {
+        if (sh.isObstacle()) continue;
+        for (plain.shrooms.items) |b| {
+            if (b.isObstacle() and b.center.planDistance(sh.center) < thin + b.form.cap_reach + 0.1) break;
+        } else break sh;
+    } else return error.TestUnexpectedResult;
+    const parent = for (plain.shrooms.items) |b| {
+        if (b.isObstacle() and b.center.planDistance(stray.center) > 3) break b;
+    } else return error.TestUnexpectedResult;
+    // Thin trunks with no crown, standing just there.
+    var woods: test_data.Woods = try .init(test_data.wooded);
+    defer woods.deinit();
+    var two: [2]@import("trees.zig").Planted = .{ woods.list.items[0], woods.list.items[0] };
+    for (&two, [_]Vec3{ parent.center, stray.center }) |*t, at| {
+        t.tree.base = at;
+        t.tree.radius = thin;
+        t.shape.reach = 0;
+    }
+    const grove: Grove = .{ .trees = &two };
+    var p: Placed = .{};
+    defer p.deinit(testing.allocator);
+    try @import("props.zig").forChunk(.{}, &.neutral, chunk, NoEdits{}, &.empty, grove, testing.allocator, &p);
+    for (p.shrooms.items) |sh| try testing.expect(!grove.meets(sh.center, sh.reach(), sh.topY()));
+    try testing.expect(p.shrooms.items.len > 0);
 }
 
 /// `chunk` with `cell` dug `depth` lower, as apicult would build it: every
