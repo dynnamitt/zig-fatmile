@@ -388,12 +388,12 @@ pub fn setFullNeedles(s: *TerrainStream, on: bool) void {
     };
 }
 
-/// Sets `toon`. The light is baked into the meshes, so everything loaded
-/// is dropped (`regrow`, by the same numbers) and the next `update` builds
-/// it again, the same props as before.
+/// Sets `toon`. The light is baked into the meshes, so every loaded chunk
+/// is dropped and the next `update` builds it again, the same props as
+/// before. The grown trees stay: the light isn't in their shapes.
 pub fn setToon(s: *TerrainStream, on: bool) void {
     s.toon = on;
-    s.regrow(s.params);
+    while (s.loaded.len > 0) s.unload(0);
 }
 
 /// Builds each chunk's near meshes while an eye at `x`, `z` is within the

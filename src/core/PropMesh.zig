@@ -181,11 +181,18 @@ pub const Writer = struct {
     pub fn needle(w: *Writer, base: Vec3, tip: Vec3, width: f32, rank: ?usize, color: u32) void {
         const along = tip.sub(base).normalize();
         w.aside(.{ .zero, along.scale(width), .zero }, if (rank) |r| @floatFromInt(r + 1) else 0);
-        w.lit(.{ base, base.lerp(tip, needle_widest), tip }, @splat(color), w.style.cardLight(skyward(along)));
+        w.lit(.{ base, base.lerp(tip, needle_widest), tip }, @splat(color), w.cardLight(along));
     }
 
     /// How far along a needle it is widest.
     const needle_widest = 0.4;
+
+    /// The light on a card or needle along `along`, lit as if it faced the
+    /// sky; in the toon look always `toon_side`, so cards turned to the eye
+    /// keep one tone.
+    fn cardLight(w: *const Writer, along: Vec3) f32 {
+        return if (w.style.toon) ChunkMesh.toon_side else w.style.light(skyward(along));
+    }
 
     /// The normal of a card along `along` that faces the sky as far as it can.
     fn skyward(along: Vec3) Vec3 {
@@ -198,7 +205,7 @@ pub const Writer = struct {
     /// Lit as if it faced the sky, as far as its line lets it. Only in a mesh of `initCards`.
     pub fn card(w: *Writer, base: Vec3, tip: Vec3, width: f32, widest: f32, color: u32) void {
         const along = tip.sub(base).normalize();
-        const light = w.style.cardLight(skyward(along));
+        const light = w.cardLight(along);
         const middle = base.lerp(tip, widest);
         const right = along.scale(width / 2);
         const left = right.scale(-1);
@@ -214,7 +221,7 @@ pub const Writer = struct {
         for (by, 0..) |a, k| w.mesh.asides[(w.n * 3 + k) * 4 ..][0..4].* = .{ a.x, a.y, a.z, last };
     }
 
-    /// One tri, each vertex's colour lit by `light` (`ChunkMesh.Style.light`).
+    /// One tri, each vertex's colour lit by `by` (`ChunkMesh.Style.light`).
     fn lit(w: *Writer, v: [3]Vec3, colors: [3]u32, by: f32) void {
         const light = by * w.shade;
         const first = geom.color.shade(colors[0], light); // most tris have one colour

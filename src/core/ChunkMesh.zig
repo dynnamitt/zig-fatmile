@@ -29,6 +29,10 @@ pub const toon_shadow: f32 = 0.55;
 /// The least upward part of a normal that still makes a top (about 25° off level).
 const toon_top_min_y: f32 = 0.9;
 
+comptime {
+    std.debug.assert(toon_shadow >= (Style{}).ambient); // the partition lines stay readable
+}
+
 pub const Style = struct {
     /// Height that maps to the top of the colour ramp.
     max_height: f32 = world.max_height,
@@ -70,14 +74,6 @@ pub const Style = struct {
         if (!s.toon) return s.ambient + (1 - s.ambient) * @max(0, normal.dot(s.sun.normalize()));
         if (normal.y >= toon_top_min_y) return toon_top;
         return if (normal.x * s.sun.x + normal.z * s.sun.z > 0) toon_side else toon_shadow;
-    }
-
-    /// The light on a leaf or needle card lit as if facing `normal`: with
-    /// `toon` always `toon_side`, so cards turned to the eye keep one tone.
-    /// @param normal {Vec3} the unit normal it is lit by.
-    /// @returns {f32} the light.
-    pub fn cardLight(s: Style, normal: Vec3) f32 {
-        return if (s.toon) toon_side else s.light(normal);
     }
 
     /// The colour of `cell`'s face (flat and level) at `height`.
@@ -562,9 +558,4 @@ test "toon: steep faces towards the sun are sides, away from it shadow" {
     try testing.expectEqual(toon_side, s.light(towards));
     try testing.expectEqual(toon_shadow, s.light(towards.scale(-1)));
     try testing.expectEqual(toon_shadow, s.light(Vec3.up.scale(-1)));
-    try testing.expectEqual(toon_side, s.cardLight(Vec3.up));
-}
-
-test "toon: the darkest tone keeps the partition lines readable" {
-    try testing.expect(toon_shadow >= (Style{}).ambient);
 }

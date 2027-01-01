@@ -185,8 +185,7 @@ fn enter(playing: bool) void {
 fn regrow() void {
     game.focus.set(world, null); // on a prop that goes
     stream.regrow(game.params.snapshot(world));
-    const at = ecs.get(world, player, game.player.Position).?.at;
-    stream.update(at.x, at.z, .all);
+    loadRound();
 }
 
 /// Switches the toon look (`TerrainStream.setToon`) and builds everything
@@ -194,6 +193,11 @@ fn regrow() void {
 fn toggleToon() void {
     game.focus.set(world, null); // on a prop that goes
     stream.setToon(!stream.toon);
+    loadRound();
+}
+
+/// Loads everything round the player at once.
+fn loadRound() void {
     const at = ecs.get(world, player, game.player.Position).?.at;
     stream.update(at.x, at.z, .all);
 }
