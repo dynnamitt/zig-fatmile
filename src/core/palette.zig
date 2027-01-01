@@ -36,6 +36,8 @@ pub const crosshair: u32 = cream;
 pub const crosshair_idle: u32 = 0xFFFFFFFF;
 /// The outline round the prop in focus.
 pub const focus_outline: u32 = 0x000000FF;
+/// The same in the toon look, where black would read as just more ink.
+pub const focus_outline_toon: u32 = crosshair;
 /// The outline of a shovel that can't dig the cell under it.
 pub const shovel_blocked: u32 = 0xD8322AFF; // signal red
 

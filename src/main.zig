@@ -18,6 +18,7 @@ const scene = @import("render/scene.zig");
 const Sky = @import("render/Sky.zig");
 const Shovel = @import("render/Shovel.zig");
 const Outline = @import("render/outline.zig").Outline;
+const Ink = @import("render/Ink.zig");
 const TerrainStream = @import("TerrainStream.zig");
 
 // The size the window is made with. Natively `desktop.fitWindow` then fits
@@ -62,6 +63,7 @@ var stream: TerrainStream = undefined;
 var sky: Sky = undefined;
 var shovel: Shovel = undefined;
 var outline: Outline = undefined;
+var ink: Ink = undefined;
 var fonts: Fonts = undefined;
 var around: game.player.Surroundings = undefined;
 var clock: core.FixedClock = .{};
@@ -117,6 +119,8 @@ pub fn main() !void {
     defer fonts.unload();
     outline = try .load(std.heap.c_allocator);
     defer outline.unload();
+    ink = try .load();
+    defer ink.unload();
     world = ecs.init();
     defer _ = ecs.fini(world);
     // Before the world ends: it holds the stream's prop entities.
@@ -267,7 +271,7 @@ fn frame() void {
         .can_dig => |d| core.dig.face(&stream.terrain, cell.?, d.toward),
         else => null,
     };
-    const draws = scene.draw(view, sky, stream.loaded.items(.piece), stream.material, stream.loaded.items(.stones), &stream.plainPieces(), stream.prop_material, outline, world, clock.alpha(), dig_face);
+    const draws = scene.draw(view, sky, stream.loaded.items(.piece), stream.material, stream.loaded.items(.stones), &stream.plainPieces(), stream.prop_material, outline, world, clock.alpha(), dig_face, stream.toon, &ink);
 
     // CPU work = ECS steps + chunk loads + issuing draw calls, up to here.
     // Flush raylib's last draw batch first so it counts. GPU time isn't

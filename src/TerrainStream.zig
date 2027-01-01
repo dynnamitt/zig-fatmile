@@ -222,6 +222,7 @@ pub fn init(gpa: std.mem.Allocator, world: *ecs.world_t, number: u32) !TerrainSt
     const params: core.Params = .{};
     const material = try terrain_render.loadMaterial();
     errdefer material.unload();
+    material.setInkLines(true); // as `toon` starts
     return .{
         .forest = .init(gpa, .of(seeds, &params)),
         .gpa = gpa,
@@ -393,6 +394,7 @@ pub fn setFullNeedles(s: *TerrainStream, on: bool) void {
 /// before. The grown trees stay: the light isn't in their shapes.
 pub fn setToon(s: *TerrainStream, on: bool) void {
     s.toon = on;
+    s.material.setInkLines(on);
     while (s.loaded.len > 0) s.unload(0);
 }
 

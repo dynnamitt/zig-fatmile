@@ -35,6 +35,7 @@ const vs_body =
     \\OUT float fog;
     \\OUT float shown;
     \\OUT vec2 local;
+    \\OUT float foliage;
     \\void main() {
     \\    // By the prop's centre, so a prop shows whole or not at all.
     \\    float d = length(vertexTexCoord - viewPos.xz);
@@ -50,6 +51,8 @@ const vs_body =
     \\    // it (core.PropMesh.asides); zero for all else.
     \\    vec3 p = vertexPosition;
     \\    float aside = hasCards * length(vertexTangent.xyz);
+    \\    // Needles and leaf cards (core.PropMesh.asides): no ink (Ink.zig).
+    \\    foliage = aside;
     \\    if (aside > 0.0) {
     \\        vec3 eye = viewPos - p;
     \\        // core.tree_mesh.needleWidth, for a near tuft's needles. By the
@@ -70,7 +73,9 @@ const fs_body =
     \\IN float fog;
     \\IN float shown;
     \\IN vec2 local;
+    \\IN float foliage;
     \\uniform vec4 fogColor;
+    \\uniform float markFoliage;
     \\// A pixel's rank in a 2 by 2 Bayer matrix, in quarters.
     \\float bayer2(vec2 p) {
     \\    p = mod(floor(p), 2.0);
@@ -85,7 +90,8 @@ const fs_body =
 const fs_main =
     \\void main() {
     \\    if (shown < 1.0 && bayer8(gl_FragCoord.xy) >= shown) discard;
-    \\    FRAG_COLOR = vec4(mix(arrows(color.rgb, local), fogColor.rgb, fog), 1.0);
+    \\    // Alpha 0 marks foliage for the ink pass, while it runs (setFoliageMark).
+    \\    FRAG_COLOR = vec4(mix(arrows(color.rgb, local), fogColor.rgb, fog), 1.0 - markFoliage * step(1e-6, foliage));
     \\}
 ;
 
@@ -114,6 +120,7 @@ pub const Material = struct {
     show_range: c_int,
     has_cards: c_int,
     needles: c_int,
+    mark_foliage: c_int,
     arrows: arrows.Locs,
 
     /// Call after the window opens.
@@ -134,6 +141,7 @@ pub const Material = struct {
             .show_range = rl.getShaderLocation(shader, "showRange"),
             .has_cards = rl.getShaderLocation(shader, "hasCards"),
             .needles = rl.getShaderLocation(shader, "needles"),
+            .mark_foliage = rl.getShaderLocation(shader, "markFoliage"),
             .arrows = .load(shader, arrows.rock_alpha),
         };
         m.setNeedles(.near);
@@ -145,6 +153,13 @@ pub const Material = struct {
     pub fn setNeedles(m: Material, lod: core.tree_mesh.Lod) void {
         const v: [2]f32 = .{ core.tree_mesh.leastWidth(lod), core.tree_mesh.far_needles };
         rl.setShaderValue(m.material.shader, m.needles, &v, .vec2);
+    }
+
+    /// Whether foliage writes alpha 0, for the ink pass (`Ink.zig`). Only
+    /// while colour blending is off, or the foliage would vanish.
+    pub fn setFoliageMark(m: Material, on: bool) void {
+        const v: f32 = if (on) 1 else 0;
+        rl.setShaderValue(m.material.shader, m.mark_foliage, &v, .float);
     }
 
     pub fn unload(m: Material) void {

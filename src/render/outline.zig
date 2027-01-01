@@ -74,6 +74,10 @@ pub const Outline = struct {
     material: rl.Material,
     /// Change it freely: `update` remakes the shape.
     look: Look = .sticker,
+    /// Its colour (0xRRGGBBAA), by the style `update` was last given.
+    color: u32 = core.palette.focus_outline,
+    /// The hull shader's `lineColor`.
+    line_color: c_int,
     /// The shape and the prop it was made for.
     made: ?struct { entity: ecs.entity_t, shape: Shape } = null,
 
@@ -82,10 +86,9 @@ pub const Outline = struct {
         const shader = try glsl.load(vs, fs);
         errdefer rl.unloadShader(shader);
         glsl.setFloat(shader, "width", width);
-        glsl.setColor(shader, "lineColor", core.palette.focus_outline);
         var material = try rl.loadMaterialDefault();
         material.shader = shader;
-        return .{ .gpa = gpa, .material = material };
+        return .{ .gpa = gpa, .material = material, .line_color = rl.getShaderLocation(shader, "lineColor") };
     }
 
     pub fn unload(o: *Outline) void {
@@ -107,9 +110,10 @@ pub const Outline = struct {
 
     /// Makes the shape of the prop in focus in `world`, if that or the look
     /// changed. Out of memory, it has no outline until a retry next frame
-    /// works.
+    /// works. Its colour is cream in the toon look, else black.
     /// @param style {core.ChunkMesh.Style} how the prop itself is lit.
     pub fn update(o: *Outline, world: *ecs.world_t, style: core.ChunkMesh.Style) void {
+        o.color = if (style.toon) core.palette.focus_outline_toon else core.palette.focus_outline;
         const now = game.focus.get(world);
         if (o.made) |m| if (now == m.entity and m.shape == o.look) return;
         o.clear();
@@ -146,17 +150,22 @@ pub const Outline = struct {
     /// @param frustum {core.Frustum} the same, for the prop's second draw.
     /// @param m {props.Material} the props'.
     /// @param near {f32} the near plane's distance, m.
+    /// @param inked {bool} drawn into `Ink`'s target: marked so it takes no ink.
     /// @returns {usize} how many meshes were drawn.
-    pub fn draw(o: Outline, view: game.player.View, frustum: core.Frustum, m: props.Material, near: f32) usize {
+    pub fn draw(o: Outline, view: game.player.View, frustum: core.Frustum, m: props.Material, near: f32, inked: bool) usize {
+        // Blending is off while inked, so alpha 0 is only a mark: no ink (`Ink.zig`).
+        const color = if (inked) o.color & 0xFFFFFF00 else o.color;
         switch ((o.made orelse return 0).shape) {
             .hull => |mesh| {
+                const v = glsl.color(color);
+                rl.setShaderValue(o.material.shader, o.line_color, &v, .vec4);
                 rl.gl.rlSetCullFace(@backingInt(rl.gl.rlCullMode.rl_cull_face_front));
                 defer rl.gl.rlSetCullFace(@backingInt(rl.gl.rlCullMode.rl_cull_face_back));
                 rl.drawMesh(mesh, o.material, rl.Matrix.identity());
                 return 1;
             },
             .sticker => |s| {
-                drawBorder(s.sticker, .along(view.eye, view.dir, near * near_margin));
+                drawBorder(s.sticker, .along(view.eye, view.dir, near * near_margin), color);
                 // The same vertices through the same shader land at the same
                 // depth, so the prop covers all of the border inside its
                 // silhouette, and nothing that stands in front of it.
@@ -169,7 +178,7 @@ pub const Outline = struct {
 
 /// Fills the sticker's borders, hidden by what stands in front but leaving
 /// no depth, so the prop can be drawn over them.
-fn drawBorder(sticker: core.Sticker, v: core.Sticker.View) void {
+fn drawBorder(sticker: core.Sticker, v: core.Sticker.View, color: u32) void {
     // rlgl batches: flush what came before with its depth writes on, and
     // these with them off.
     rl.gl.rlDrawRenderBatchActive();
@@ -178,7 +187,7 @@ fn drawBorder(sticker: core.Sticker, v: core.Sticker.View) void {
         rl.gl.rlDrawRenderBatchActive();
         rl.gl.rlEnableDepthMask();
     }
-    const c = rl.getColor(core.palette.focus_outline);
+    const c = rl.getColor(color);
     rl.gl.rlBegin(rl.gl.rl_triangles);
     defer rl.gl.rlEnd();
     rl.gl.rlColor4ub(c.r, c.g, c.b, c.a);

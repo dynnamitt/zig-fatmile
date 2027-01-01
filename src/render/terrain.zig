@@ -5,7 +5,8 @@
 //! edge distances in `core.ChunkMesh.rims` and `.bridges`: on the surface,
 //! so they can't float above the ground, and the faces stay clean. Aligned
 //! gap quads and junctions (the colour's alpha byte, `core.ChunkMesh.colors`) glow brighter and
-//! pulse. Lines are blended over the ground by `line_alpha`. While the shovel
+//! pulse. Lines are blended over the ground by `line_alpha`; in the toon
+//! look they are ink (`core.ink.shade` × the ground's colour), solid. While the shovel
 //! can dig, the dig arrows (`arrows.zig`) run over the dug cell's face towards
 //! its targets. Then it
 //! fades everything into the horizon haze by distance (`core.sky.fog`).
@@ -74,6 +75,8 @@ const fs_body =
     \\uniform float lineBlendFrom;
     \\uniform float lineBlendTo;
     \\uniform float lineAlpha;
+    \\uniform float inkLines;
+    \\uniform float inkShade;
     \\
 ;
 const fs_main =
@@ -82,11 +85,11 @@ const fs_main =
     \\    float px = fwidth(d);
     \\    float width = max(lineWidth, px * minLinePx);
     \\    float up = smoothstep(lineBlendFrom, lineBlendTo, height);
-    \\    vec3 line = mix(lineColor.rgb, color.rgb * lineHighShade, up);
+    \\    vec3 line = mix(mix(lineColor.rgb, color.rgb * lineHighShade, up), color.rgb * inkShade, inkLines);
     \\    // Alpha is the aligned flag (core.ChunkMesh.colors): 0 aligned, 1 plain.
     \\    vec3 base = arrows(color.rgb * mix(alignedGlow, 1.0, color.a), local);
     \\    // Over the unglowing colour, so the lines over aligned tris stay.
-    \\    vec3 over = mix(color.rgb, line, lineAlpha);
+    \\    vec3 over = mix(color.rgb, line, mix(lineAlpha, 1.0, inkLines));
     \\    vec3 lit = mix(over, base, smoothstep(width - px, width, d));
     \\    FRAG_COLOR = vec4(mix(lit, fogColor.rgb, fog), 1.0);
     \\}
@@ -107,6 +110,14 @@ pub fn upload(m: core.ChunkMesh) rl.Mesh {
 pub const Material = struct {
     material: rl.Material,
     arrows: arrows.Locs,
+    ink_lines: c_int,
+
+    /// Whether the partition lines are solid ink (the toon look) or blended
+    /// over the ground.
+    pub fn setInkLines(m: Material, on: bool) void {
+        const v: f32 = if (on) 1 else 0;
+        rl.setShaderValue(m.material.shader, m.ink_lines, &v, .float);
+    }
 
     /// Frees the material and its shader.
     pub fn unload(m: Material) void {
@@ -131,11 +142,12 @@ pub fn loadMaterial() !Material {
     glsl.setFloat(shader, "lineBlendFrom", line_blend_from * core.world.max_height);
     glsl.setFloat(shader, "lineBlendTo", line_blend_to * core.world.max_height);
     glsl.setFloat(shader, "lineAlpha", line_alpha);
+    glsl.setFloat(shader, "inkShade", core.ink.shade);
     const locs: arrows.Locs = .load(shader, arrows.ground_alpha);
 
     var material = try rl.loadMaterialDefault();
     material.shader = shader;
-    return .{ .material = material, .arrows = locs };
+    return .{ .material = material, .arrows = locs, .ink_lines = rl.getShaderLocation(shader, "inkLines") };
 }
 
 const view_pos_slot = @backingInt(rl.ShaderLocationIndex.vector_view);

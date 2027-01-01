@@ -5,6 +5,7 @@ pub const FrameStats = @import("FrameStats.zig");
 pub const palette = @import("palette.zig");
 pub const sprite = @import("sprite.zig");
 pub const sky = @import("sky.zig");
+pub const ink = @import("ink.zig");
 pub const Vec3 = @import("geom").Vec3;
 pub const Aabb = @import("Aabb.zig");
 pub const Frustum = @import("Frustum.zig");
