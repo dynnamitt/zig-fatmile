@@ -1,8 +1,9 @@
 //! Ink lines round silhouettes (`core.ink`): the 3D scene is drawn into a
 //! target whose depth the shader can sample, then to the screen through the
 //! ink shader, which darkens the pixels on both sides of a silhouette
-//! (`core.ink.inks`) unless the nearer surface is foliage (alpha 0,
-//! `props.zig`), fading out with the fog. Without a sampleable depth texture (WebGL 1 without
+//! (`core.ink.inks`), fading out with the fog. Alpha 0 marks what takes no
+//! ink, nor puts any beside it: foliage (`props.zig`) and the focus outline
+//! (`outline.zig`). Without a sampleable depth texture (WebGL 1 without
 //! WEBGL_depth_texture) there is no target, and the frame is drawn to the
 //! screen without ink.
 const std = @import("std");
@@ -11,9 +12,6 @@ const core = @import("core");
 const glsl = @import("glsl.zig");
 const Ink = @This();
 
-/// The alpha the focus outline writes into the target (`outline.zig`), which
-/// the ink shader leaves clean: between foliage's 0 and the rest's 1.
-pub const outline_alpha: u8 = 0x80;
 /// raylib's own format number for a depth texture (`LoadRenderTexture`); only the id is read.
 const depth_format = 19;
 
@@ -58,10 +56,10 @@ const fs =
     \\    float d = TEX(depthTex, p).r * 2.0 - 1.0;
     \\    return 2.0 * clip.x * clip.y / (clip.y + clip.x - d * (clip.y - clip.x));
     \\}
-    \\// Alpha 1 takes ink; 0 is foliage (props.zig) and outline_alpha the
-    \\// focus outline (outline.zig), which don't.
+    \\// Alpha 1 takes ink; 0 is foliage (props.zig) or the focus outline
+    \\// (outline.zig), which don't.
     \\float inkable(float a) {
-    \\    return step(0.75, a);
+    \\    return step(0.5, a);
     \\}
     \\// core.ink.edge
     \\float edge(float a, float c, float b) {
@@ -79,16 +77,14 @@ const fs =
     \\    float u = depthAt(uv + dy);
     \\    float ex = edge(l, c, r);
     \\    float ey = edge(d, c, u);
-    \\    // core.ink.inks, on both sides of a silhouette; none where the nearer
-    \\    // surface isn't inkable: the pixel itself on the near side, its
-    \\    // nearer neighbour on the far side. Never on the focus outline.
-    \\    float nearSide = step(edgeMin, max(ex, ey)) * inkable(here.a);
+    \\    // core.ink.inks, on both sides of a silhouette, where the pixel itself
+    \\    // is inkable, and on the far side its nearer neighbour too.
+    \\    float nearSide = step(edgeMin, max(ex, ey));
     \\    float farX = step(edgeMin, -ex) * inkable(TEX(texture0, l < r ? uv - dx : uv + dx).a);
     \\    float farY = step(edgeMin, -ey) * inkable(TEX(texture0, d < u ? uv - dy : uv + dy).a);
-    \\    float outline = step(0.25, here.a) * (1.0 - step(0.75, here.a));
     \\    // Faded by the nearer surface's distance, not the sky's behind it.
     \\    float z = min(c, min(min(l, r), min(d, u)));
-    \\    float ink = max(nearSide, max(farX, farY)) * (1.0 - outline) * (1.0 - smoothstep(fogStart, fogEnd, z));
+    \\    float ink = max(nearSide, max(farX, farY)) * inkable(here.a) * (1.0 - smoothstep(fogStart, fogEnd, z));
     \\    FRAG_COLOR = vec4(mix(here.rgb, here.rgb * inkShade, ink), 1.0);
     \\}
 ;
@@ -201,7 +197,7 @@ fn make(w: i32, h: i32) error{ NoFramebuffer, NoDepthTexture }!rl.RenderTexture2
 /// Whether `rlLoadTextureDepth` makes a texture, by rlgl's own rule: always
 /// on GL 3.3+ and GLES 3, by extension on GL 2.1 and GLES 2.
 fn depthTextures() bool {
-    return switch (@as(rl.gl.rlGlVersion, @fromBackingInt(@intCast(rl.gl.rlGetVersion())))) {
+    return switch (glsl.version()) {
         .rl_opengl_33, .rl_opengl_43, .rl_opengl_es_30 => true,
         .rl_opengl_11, .rl_opengl_software => false,
         .rl_opengl_21, .rl_opengl_es_20 => {

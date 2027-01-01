@@ -112,6 +112,13 @@ pub const Material = struct {
     arrows: arrows.Locs,
     ink_lines: c_int,
 
+    /// Whether the partition lines are solid ink (the toon look) or blended
+    /// over the ground.
+    pub fn setInkLines(m: Material, on: bool) void {
+        const v: f32 = if (on) 1 else 0;
+        rl.setShaderValue(m.material.shader, m.ink_lines, &v, .float);
+    }
+
     /// Frees the material and its shader.
     pub fn unload(m: Material) void {
         rl.unloadMaterial(m.material);
@@ -169,12 +176,9 @@ pub fn frustumOf(m: rl.Matrix) core.Frustum {
 /// doesn't wholly hide (`core.sky.hiddenByFog`).
 /// @param face {?core.dig.Face} the face to draw dig arrows on
 ///   (`arrows.set`); null when the shovel can't dig.
-/// @param toon {bool} lines in ink.
 /// @returns {usize} how many meshes were drawn.
-pub fn draw(pieces: []const Piece, frustum: core.Frustum, eye: core.Vec3, terrain_material: Material, face: ?core.dig.Face, toon: bool) usize {
+pub fn draw(pieces: []const Piece, frustum: core.Frustum, eye: core.Vec3, terrain_material: Material, face: ?core.dig.Face) usize {
     const material = terrain_material.material;
-    const ink: f32 = if (toon) 1 else 0;
-    rl.setShaderValue(material.shader, terrain_material.ink_lines, &ink, .float);
     rl.setShaderValue(material.shader, material.shader.locs[view_pos_slot], &eye, .vec3); // for the fog
     arrows.set(material.shader, terrain_material.arrows, eye, face);
     const factor = glow.aligned();

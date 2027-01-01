@@ -52,7 +52,7 @@ const vs_body =
     \\    vec3 p = vertexPosition;
     \\    float aside = hasCards * length(vertexTangent.xyz);
     \\    // Needles and leaf cards (core.PropMesh.asides): no ink (Ink.zig).
-    \\    foliage = hasCards * step(1e-6, length(vertexTangent.xyz));
+    \\    foliage = aside;
     \\    if (aside > 0.0) {
     \\        vec3 eye = viewPos - p;
     \\        // core.tree_mesh.needleWidth, for a near tuft's needles. By the

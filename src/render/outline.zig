@@ -17,7 +17,6 @@ const game = @import("game");
 const glsl = @import("glsl.zig");
 const mesh_upload = @import("mesh.zig");
 const props = @import("props.zig");
-const Ink = @import("Ink.zig");
 
 comptime {
     std.debug.assert(game.player.Tuning.ranges.reach[1] < core.sky.fog_start);
@@ -75,8 +74,10 @@ pub const Outline = struct {
     material: rl.Material,
     /// Change it freely: `update` remakes the shape.
     look: Look = .sticker,
-    /// Its colour (0xRRGGBBAA); change it freely.
+    /// Its colour (0xRRGGBBAA), by the style `update` was last given.
     color: u32 = core.palette.focus_outline,
+    /// The hull shader's `lineColor`.
+    line_color: c_int,
     /// The shape and the prop it was made for.
     made: ?struct { entity: ecs.entity_t, shape: Shape } = null,
 
@@ -87,7 +88,7 @@ pub const Outline = struct {
         glsl.setFloat(shader, "width", width);
         var material = try rl.loadMaterialDefault();
         material.shader = shader;
-        return .{ .gpa = gpa, .material = material };
+        return .{ .gpa = gpa, .material = material, .line_color = rl.getShaderLocation(shader, "lineColor") };
     }
 
     pub fn unload(o: *Outline) void {
@@ -109,9 +110,10 @@ pub const Outline = struct {
 
     /// Makes the shape of the prop in focus in `world`, if that or the look
     /// changed. Out of memory, it has no outline until a retry next frame
-    /// works.
+    /// works. Its colour is cream in the toon look, else black.
     /// @param style {core.ChunkMesh.Style} how the prop itself is lit.
     pub fn update(o: *Outline, world: *ecs.world_t, style: core.ChunkMesh.Style) void {
+        o.color = if (style.toon) core.palette.focus_outline_toon else core.palette.focus_outline;
         const now = game.focus.get(world);
         if (o.made) |m| if (now == m.entity and m.shape == o.look) return;
         o.clear();
@@ -151,11 +153,12 @@ pub const Outline = struct {
     /// @param inked {bool} drawn into `Ink`'s target: marked so it takes no ink.
     /// @returns {usize} how many meshes were drawn.
     pub fn draw(o: Outline, view: game.player.View, frustum: core.Frustum, m: props.Material, near: f32, inked: bool) usize {
-        // Blending is off while inked, so the alpha is only a mark.
-        const color = if (inked) o.color & 0xFFFFFF00 | Ink.outline_alpha else o.color;
+        // Blending is off while inked, so alpha 0 is only a mark: no ink (`Ink.zig`).
+        const color = if (inked) o.color & 0xFFFFFF00 else o.color;
         switch ((o.made orelse return 0).shape) {
             .hull => |mesh| {
-                glsl.setColor(o.material.shader, "lineColor", color);
+                const v = glsl.color(color);
+                rl.setShaderValue(o.material.shader, o.line_color, &v, .vec4);
                 rl.gl.rlSetCullFace(@backingInt(rl.gl.rlCullMode.rl_cull_face_front));
                 defer rl.gl.rlSetCullFace(@backingInt(rl.gl.rlCullMode.rl_cull_face_back));
                 rl.drawMesh(mesh, o.material, rl.Matrix.identity());
