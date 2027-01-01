@@ -2,7 +2,8 @@
 //! upload: terrain tris coloured by biome and height with the sun's light baked in per
 //! triangle, and per vertex its distances to the four edges of the gap quad
 //! it lies in, from which the terrain shader outlines every gap quad.
-//! Faces stay clean.
+//! Faces stay clean. With `Style.toon` the light comes in three tones by
+//! facing (top, side, shadow) instead of smoothly from the sun.
 const std = @import("std");
 const Chunk = @import("Chunk.zig");
 const Hex = @import("Hex.zig");
@@ -20,6 +21,17 @@ pub const no_rim = 1e3;
 /// The colour's alpha byte: the aligned flag (`colors`).
 pub const plain_alpha: u8 = 0xFF;
 pub const aligned_alpha: u8 = 0x00;
+/// The toon tones (`Style.toon`): tops, sides facing the sun's bearing, and
+/// sides facing away (no darker than `Style.ambient`, so lines stay readable).
+pub const toon_top: f32 = 0.9;
+pub const toon_side: f32 = 0.72;
+pub const toon_shadow: f32 = 0.55;
+/// The least upward part of a normal that still makes a top (about 25° off level).
+const toon_top_min_y: f32 = 0.9;
+
+comptime {
+    std.debug.assert(toon_shadow >= (Style{}).ambient); // the partition lines stay readable
+}
 
 pub const Style = struct {
     /// Height that maps to the top of the colour ramp.
@@ -32,6 +44,9 @@ pub const Style = struct {
     /// Which biome each cell lies in: the ground's hue. It depends on the
     /// world's seed.
     biomes: Biomes = .{},
+    /// Banded toon light (`toon_top`, `toon_side`, `toon_shadow`) instead
+    /// of the smooth one.
+    toon: bool = false,
 
     /// A tri's colour: `biome`'s ground colour at `height`, lit by the sun on
     /// a surface facing unit `normal`.
@@ -50,9 +65,15 @@ pub const Style = struct {
     }
 
     /// The light on a surface facing unit `normal`, as a fraction (`0..1`):
-    /// the one lighting rule, for the terrain and what lies on it.
+    /// the one lighting rule, for the terrain and what lies on it. With
+    /// `toon`, a top (`toon_top_min_y`) gets `toon_top`, any other face
+    /// `toon_side` if it faces the sun's bearing, else `toon_shadow`.
+    /// @param normal {Vec3} unit normal of the surface.
+    /// @returns {f32} the light.
     pub fn light(s: Style, normal: Vec3) f32 {
-        return s.ambient + (1 - s.ambient) * @max(0, normal.dot(s.sun.normalize()));
+        if (!s.toon) return s.ambient + (1 - s.ambient) * @max(0, normal.dot(s.sun.normalize()));
+        if (normal.y >= toon_top_min_y) return toon_top;
+        return if (normal.x * s.sun.x + normal.z * s.sun.z > 0) toon_side else toon_shadow;
     }
 
     /// The colour of `cell`'s face (flat and level) at `height`.
@@ -520,4 +541,21 @@ test "aligned: 0.0001 m apart is not level" {
     // Control: exactly level.
     try setHeights(&chunk, &pair, h);
     try testing.expectEqual(2, try alignedCount(&chunk, null, &pair, edits));
+}
+
+test "toon: tops take the top tone at any sun bearing" {
+    for ([_]f32{ 0, 90, 180, 270 }) |az| {
+        const s: Style = .{ .toon = true, .sun = sky.direction(az, 30) };
+        try testing.expectEqual(toon_top, s.light(Vec3.up));
+        // 20° off level: still a top.
+        try testing.expectEqual(toon_top, s.light(.{ .x = @sin(0.35), .y = @cos(0.35), .z = 0 }));
+    }
+}
+
+test "toon: steep faces towards the sun are sides, away from it shadow" {
+    const s: Style = .{ .toon = true };
+    const towards = (Vec3{ .x = s.sun.x, .y = 0, .z = s.sun.z }).normalize();
+    try testing.expectEqual(toon_side, s.light(towards));
+    try testing.expectEqual(toon_shadow, s.light(towards.scale(-1)));
+    try testing.expectEqual(toon_shadow, s.light(Vec3.up.scale(-1)));
 }

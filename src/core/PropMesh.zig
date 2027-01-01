@@ -166,7 +166,7 @@ pub const Writer = struct {
     /// One tri, each vertex's colour lit by the tri's normal; the GPU
     /// blends them across it.
     pub fn blend(w: *Writer, v: [3]Vec3, colors: [3]u32) void {
-        w.lit(v, colors, v[1].sub(v[0]).cross(v[2].sub(v[0])).normalize());
+        w.lit(v, colors, w.style.light(v[1].sub(v[0]).cross(v[2].sub(v[0])).normalize()));
     }
 
     /// Tris `card` takes.
@@ -181,11 +181,18 @@ pub const Writer = struct {
     pub fn needle(w: *Writer, base: Vec3, tip: Vec3, width: f32, rank: ?usize, color: u32) void {
         const along = tip.sub(base).normalize();
         w.aside(.{ .zero, along.scale(width), .zero }, if (rank) |r| @floatFromInt(r + 1) else 0);
-        w.lit(.{ base, base.lerp(tip, needle_widest), tip }, @splat(color), skyward(along));
+        w.lit(.{ base, base.lerp(tip, needle_widest), tip }, @splat(color), w.cardLight(along));
     }
 
     /// How far along a needle it is widest.
     const needle_widest = 0.4;
+
+    /// The light on a card or needle along `along`, lit as if it faced the
+    /// sky; in the toon look always `toon_side`, so cards turned to the eye
+    /// keep one tone.
+    fn cardLight(w: *const Writer, along: Vec3) f32 {
+        return if (w.style.toon) ChunkMesh.toon_side else w.style.light(skyward(along));
+    }
 
     /// The normal of a card along `along` that faces the sky as far as it can.
     fn skyward(along: Vec3) Vec3 {
@@ -198,15 +205,15 @@ pub const Writer = struct {
     /// Lit as if it faced the sky, as far as its line lets it. Only in a mesh of `initCards`.
     pub fn card(w: *Writer, base: Vec3, tip: Vec3, width: f32, widest: f32, color: u32) void {
         const along = tip.sub(base).normalize();
-        const lit_by = skyward(along);
+        const light = w.cardLight(along);
         const middle = base.lerp(tip, widest);
         const right = along.scale(width / 2);
         const left = right.scale(-1);
         // Counter-clockwise as the eye sees them.
         w.aside(.{ left, right, .zero }, 0);
-        w.lit(.{ middle, middle, tip }, @splat(color), lit_by);
+        w.lit(.{ middle, middle, tip }, @splat(color), light);
         w.aside(.{ left, .zero, right }, 0);
-        w.lit(.{ middle, base, middle }, @splat(color), lit_by);
+        w.lit(.{ middle, base, middle }, @splat(color), light);
     }
 
     /// Sets how far aside the next tri's corners lie, and its `last` (`asides`).
@@ -214,9 +221,9 @@ pub const Writer = struct {
         for (by, 0..) |a, k| w.mesh.asides[(w.n * 3 + k) * 4 ..][0..4].* = .{ a.x, a.y, a.z, last };
     }
 
-    /// One tri, each vertex's colour lit by `normal`.
-    fn lit(w: *Writer, v: [3]Vec3, colors: [3]u32, normal: Vec3) void {
-        const light = w.style.light(normal) * w.shade;
+    /// One tri, each vertex's colour lit by `by` (`ChunkMesh.Style.light`).
+    fn lit(w: *Writer, v: [3]Vec3, colors: [3]u32, by: f32) void {
+        const light = by * w.shade;
         const first = geom.color.shade(colors[0], light); // most tris have one colour
         for (v, colors, 0..) |p, color, k| {
             const i = w.n * 3 + k;
@@ -303,4 +310,15 @@ test "a prop's size rides in the alpha byte, clamped below 0xFF, which null take
     try testing.expectEqual(0x7F, w.alpha);
     w.prop(.zero, 1, 0);
     try testing.expectEqual(0, w.alpha);
+}
+
+test "under toon, leaf cards and needles take the side tone" {
+    const style: ChunkMesh.Style = .{ .toon = true };
+    var w = try Writer.initCards(testing.allocator, Writer.card_tris + 1, style);
+    w.card(.zero, Vec3.up, 0.2, 0.5, palette.sand);
+    w.needle(.zero, .{ .x = 1, .y = 0, .z = 0 }, 0.05, null, palette.sand);
+    const m = w.finish();
+    defer m.deinit(testing.allocator);
+    const want = geom.color.shade(palette.sand, ChunkMesh.toon_side);
+    for (0..m.vertexCount()) |i| try testing.expectEqual(want, std.mem.readInt(u32, m.colors[i * 4 ..][0..4], .big));
 }

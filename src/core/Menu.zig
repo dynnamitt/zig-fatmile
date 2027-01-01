@@ -30,6 +30,7 @@ pub const Item = enum {
     fullscreen,
     outline,
     full_needles,
+    toon,
 
     digits,
     random_seed,
@@ -50,6 +51,7 @@ pub const Item = enum {
             .fullscreen => 'L',
             .outline => 'O',
             .full_needles => 'N',
+            .toon => 'T',
             .info => 'I',
             .free_mouse => 'M',
             .hint => 'H',
@@ -103,7 +105,7 @@ pub fn items(m: Menu) []const Item {
             &.{ .@"resume", .back_to_spawn, .display, .seed, .sound, .controls, .end_game }
         else
             &.{ .start, .display, .seed, .sound, .controls, .quit },
-        .display => &.{ .fullscreen, .outline, .full_needles, .back },
+        .display => &.{ .fullscreen, .outline, .full_needles, .toon, .back },
         // The number is fixed once its world is being played.
         .seed => if (m.playing) &.{.back} else &.{ .digits, .random_seed, .default_seed, .back },
         .sound => &.{.back},

@@ -208,6 +208,8 @@ near_failure_logged: bool = false,
 /// Whether pines near the eye go up to their finest needles
 /// (`core.tree_mesh.full_needles`); set by `setFullNeedles`.
 full_needles: bool = false,
+/// Banded toon light (`core.ChunkMesh.Style.toon`); set by `setToon`.
+toon: bool = true,
 material: terrain_render.Material,
 prop_material: props_render.Material,
 
@@ -277,7 +279,7 @@ pub fn regrow(s: *TerrainStream, params: core.Params) void {
 /// How this world's terrain is coloured and lit, and what lies on it; dig
 /// bursts take their colour from it too.
 pub fn style(s: *const TerrainStream) core.ChunkMesh.Style {
-    return .{ .biomes = s.biomes() };
+    return .{ .biomes = s.biomes(), .toon = s.toon };
 }
 
 /// Which biome lies where in this world.
@@ -384,6 +386,14 @@ pub fn setFullNeedles(s: *TerrainStream, on: bool) void {
         rl.unloadMesh(m);
         p.near = null;
     };
+}
+
+/// Sets `toon`. The light is baked into the meshes, so every loaded chunk
+/// is dropped and the next `update` builds it again, the same props as
+/// before. The grown trees stay: the light isn't in their shapes.
+pub fn setToon(s: *TerrainStream, on: bool) void {
+    s.toon = on;
+    while (s.loaded.len > 0) s.unload(0);
 }
 
 /// Builds each chunk's near meshes while an eye at `x`, `z` is within the

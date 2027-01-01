@@ -185,6 +185,19 @@ fn enter(playing: bool) void {
 fn regrow() void {
     game.focus.set(world, null); // on a prop that goes
     stream.regrow(game.params.snapshot(world));
+    loadRound();
+}
+
+/// Switches the toon look (`TerrainStream.setToon`) and builds everything
+/// round the player again. Holds up the frame, like `regrow`.
+fn toggleToon() void {
+    game.focus.set(world, null); // on a prop that goes
+    stream.setToon(!stream.toon);
+    loadRound();
+}
+
+/// Loads everything round the player at once.
+fn loadRound() void {
     const at = ecs.get(world, player, game.player.Position).?.at;
     stream.update(at.x, at.z, .all);
 }
@@ -271,6 +284,7 @@ fn frame() void {
         .free_mouse = aim.free,
         .outline = @tagName(outline.look),
         .full_needles = stream.full_needles,
+        .toon = stream.toon,
         .fullscreen = rl.isWindowState(.{ .borderless_windowed_mode = true }),
         .info = show_info,
         .hint = show_hint,
@@ -339,6 +353,7 @@ fn pick(item: core.Menu.Item) void {
         },
         .outline => outline.look = outline.look.next(),
         .full_needles => stream.setFullNeedles(!stream.full_needles),
+        .toon => toggleToon(),
         .fullscreen => {
             // On the web the page makes itself fullscreen, buttons and all,
             // where raylib would only take the canvas (web/shell.html).
